@@ -211,6 +211,10 @@ pub const SQUARE: &str = "\u{e45e}";
 pub const SQUARES_FOUR: &str = "\u{e464}";
 /// The `film-strip` icon.
 pub const FILM_STRIP: &str = "\u{e792}";
+/// The `video-camera` icon.
+pub const VIDEO_CAMERA: &str = "\u{e4da}";
+/// The `speaker-high` icon.
+pub const SPEAKER_HIGH: &str = "\u{e44a}";
 /// The `paperclip` icon.
 pub const PAPERCLIP: &str = "\u{e39a}";
 /// The `arrows-horizontal` icon.
@@ -343,3 +347,7 @@ pub const DIAMONDS_FOUR: &str = "\u{e8f4}";
 pub const DIAMOND: &str = "\u{e1ec}";
 /// The `arrow-square-out` icon.
 pub const ARROW_SQUARE_OUT: &str = "\u{e5de}";
+/// The `sun-dim` icon: a glow.
+pub const SUN_DIM: &str = "\u{e474}";
+/// The `wind` icon: a directional blur.
+pub const WIND: &str = "\u{e5d2}";

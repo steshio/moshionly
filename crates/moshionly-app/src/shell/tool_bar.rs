@@ -5,10 +5,11 @@ use egui::{
     Vec2, WidgetInfo, pos2,
 };
 
+use super::parts::command_item;
 use crate::{
-    commands::CommandId,
+    commands::{CommandId, CommandRegistry},
     theme::{Theme, icons},
-    widgets::{MenuItem, ToolButton, paint, popup_frame, tooltip},
+    widgets::{MenuItem, ToolButton, context_menu, paint, popup_frame, tooltip},
 };
 
 /// What a click or drag on the canvas does.
@@ -135,11 +136,19 @@ const AI_WIDTH: f32 = 82.0;
 const SHAPE_CARET: f32 = 16.0;
 
 /// Draws the tool bar over `canvas` and returns the command of the button
-/// that was clicked, if any: a tool command or [`CommandId::AskAi`].
+/// that was clicked, if any: a tool command, [`CommandId::AskAi`], or an
+/// import from the image tool's menu (a right click), which also offers
+/// video and sound.
 ///
 /// `shape` is the primitive last chosen from the shape button. The button
 /// shows that shape's icon, unless `active` is itself a shape.
-pub fn tool_bar(ui: &mut Ui, canvas: Rect, active: Tool, shape: Tool) -> Option<CommandId> {
+pub fn tool_bar(
+    ui: &mut Ui,
+    canvas: Rect,
+    active: Tool,
+    shape: Tool,
+    commands: &CommandRegistry,
+) -> Option<CommandId> {
     let theme = Theme::of(ui);
     let c = &theme.color;
     let size = &theme.size;
@@ -172,7 +181,7 @@ pub fn tool_bar(ui: &mut Ui, canvas: Rect, active: Tool, shape: Tool) -> Option<
     bar.spacing_mut().item_spacing.x = theme.space.xxs;
     bar.add_space((size.tool_bar - size.tool_button) / 2.0);
     for tool in BEFORE_SHAPES {
-        if tool_button(&mut bar, tool, active) {
+        if tool_button(&mut bar, tool, active).clicked() {
             clicked = Some(tool.command());
         }
     }
@@ -184,8 +193,18 @@ pub fn tool_bar(ui: &mut Ui, canvas: Rect, active: Tool, shape: Tool) -> Option<
         clicked = Some(command);
     }
     for tool in AFTER_SHAPES {
-        if tool_button(&mut bar, tool, active) {
+        let response = tool_button(&mut bar, tool, active);
+        if response.clicked() {
             clicked = Some(tool.command());
+        }
+        if tool == Tool::Image {
+            context_menu(&response, |ui| {
+                for import in [CommandId::ImportImage, CommandId::ImportMedia] {
+                    if command_item(ui, import, commands, None) {
+                        clicked = Some(import);
+                    }
+                }
+            });
         }
     }
 
@@ -205,8 +224,8 @@ pub fn tool_bar(ui: &mut Ui, canvas: Rect, active: Tool, shape: Tool) -> Option<
     clicked
 }
 
-/// One tool button. Returns whether it was clicked.
-fn tool_button(ui: &mut Ui, tool: Tool, active: Tool) -> bool {
+/// One tool button.
+fn tool_button(ui: &mut Ui, tool: Tool, active: Tool) -> egui::Response {
     let command = tool.command();
     let shortcut = command.shortcut_label().unwrap_or_default();
     let icon = command.icon().unwrap_or(icons::CURSOR);
@@ -214,7 +233,7 @@ fn tool_button(ui: &mut Ui, tool: Tool, active: Tool) -> bool {
     if !shortcut.is_empty() {
         button = button.shortcut(&shortcut);
     }
-    ui.add(button).clicked()
+    ui.add(button)
 }
 
 /// The shape button: the icon of `shape` activates that tool, and the caret

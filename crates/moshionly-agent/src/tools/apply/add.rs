@@ -90,6 +90,18 @@ pub(super) fn add(batch: &mut Batch, args: &Args) -> Result<(), ToolError> {
                 ));
             }
         },
+        // Sound changes no layer, so it has no target to find its
+        // timeline by.
+        Family::Animation if ty == NodeType::Audio => match &placement.parent {
+            Parent::Given(parent) => Some(parent.clone()),
+            _ => {
+                return Err(args.missing(
+                    "parent",
+                    "the id of the artboard (or animation_group) whose timeline the sound goes \
+                     on",
+                ));
+            }
+        },
         Family::Animation => {
             let target = read_target(batch, &mut node, &node_field)?;
             fill_in_timing(ty, &mut node);
@@ -120,7 +132,7 @@ pub(super) fn add(batch: &mut Batch, args: &Args) -> Result<(), ToolError> {
     batch.commit(vec![Edit::add(node)], Owner::Node)?;
     match ty.family() {
         Family::Layer => warn::layer(batch, &id),
-        Family::Animation => warn::animation(batch, &id),
+        Family::Animation => warn::late(batch, &id),
     }
     batch.created(&id, temp.as_deref(), None);
     Ok(())
@@ -273,8 +285,8 @@ fn read_target(
 }
 
 /// The component `node.component` names, written back as its real id. What
-/// the new instance leaves out of its name, size, opacity, blend mode, blur
-/// and shadow is taken from the component, so it looks like it.
+/// the new instance leaves out of its name, size, opacity, blend mode and
+/// effects is taken from the component, so it looks like it.
 fn read_component(
     batch: &Batch,
     node: &mut Map<String, Value>,
@@ -315,6 +327,9 @@ fn read_component(
             "blend_mode": layer.blend_mode,
             "blur": layer.blur,
             "shadow": layer.shadow,
+            "glow": layer.glow,
+            "noise": layer.noise,
+            "directional_blur": layer.directional_blur,
         })
     {
         for (name, value) in look {

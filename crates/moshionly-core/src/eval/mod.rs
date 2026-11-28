@@ -62,11 +62,23 @@
 //! scale that fits the instance's resting box. Every scene node drawn for
 //! an instance carries the instance's id, so the instance is one layer to
 //! hit testing and selection.
+//!
+//! # Video and sound
+//!
+//! A `video` layer shows the frame of its file at `trim_start + (t -
+//! start)` while its clip plays, from `start` up to `end`, and is left out
+//! of the scene the rest of the time; at rest it shows the frame at
+//! `trim_start`. The scene only says which moment of the file to show:
+//! reading the file is for whoever draws it. Sound is not part of a
+//! scene: [`sounds`] lists what plays over a stretch of the timeline.
 
 mod preset;
+mod sound;
 mod state;
 mod textfx;
 mod tween;
+
+pub use sound::{Sound, sounds};
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -78,8 +90,8 @@ use crate::document::Document;
 use crate::geometry::{Affine, Point, Rect};
 use crate::id::NodeId;
 use crate::model::{
-    AutoSize, CornerRadius, Family, Gradient, Instance, Node, NodeData, NodeType, Paint, Shadow,
-    Stroke, TextLayer,
+    AutoSize, CornerRadius, DirectionalBlur, Family, Glow, Gradient, Instance, Node, NodeData,
+    NodeType, Noise, Paint, Shadow, Stroke, TextLayer,
 };
 use crate::scene::{
     Clip, Content, Scene, SceneNode, ScenePaint, SceneStroke, TextContent, TextStyle,
@@ -134,13 +146,19 @@ pub enum Property {
     Blur,
     /// The drop shadow.
     Shadow,
+    /// The outer glow.
+    Glow,
+    /// The film grain.
+    Noise,
+    /// The directional blur.
+    DirectionalBlur,
     /// The text of a text layer, with counters applied.
     Content,
 }
 
 impl Property {
     /// Every property.
-    pub const ALL: [Property; 14] = [
+    pub const ALL: [Property; 17] = [
         Property::X,
         Property::Y,
         Property::Width,
@@ -154,6 +172,9 @@ impl Property {
         Property::CornerRadius,
         Property::Blur,
         Property::Shadow,
+        Property::Glow,
+        Property::Noise,
+        Property::DirectionalBlur,
         Property::Content,
     ];
 
@@ -174,6 +195,9 @@ impl Property {
             Property::CornerRadius => "corner_radius",
             Property::Blur => "blur",
             Property::Shadow => "shadow",
+            Property::Glow => "glow",
+            Property::Noise => "noise",
+            Property::DirectionalBlur => "directional_blur",
             Property::Content => "content",
         }
     }
@@ -201,8 +225,38 @@ pub enum PropertyValue {
     CornerRadius(CornerRadius),
     /// A shadow, or none.
     Shadow(Option<Shadow>),
+    /// A glow, or none.
+    Glow(Option<Glow>),
+    /// Noise, or none.
+    Noise(Option<Noise>),
+    /// A directional blur, or none.
+    DirectionalBlur(Option<DirectionalBlur>),
     /// Text.
     Text(String),
+}
+
+impl PropertyValue {
+    /// The value as JSON with every part written out, defaults included (a
+    /// shadow's offset of 4, a glow's radius of 20), whole numbers as
+    /// integers: what an inspector or an AI agent wants to read. `null` for
+    /// a fill, stroke or effect that is not there.
+    pub fn to_value(&self) -> serde_json::Value {
+        let written = crate::defaults::with_defaults(|| match self {
+            PropertyValue::Number(number) => serde_json::to_value(number),
+            PropertyValue::Flag(flag) => serde_json::to_value(flag),
+            PropertyValue::Paint(paint) => serde_json::to_value(paint),
+            PropertyValue::Stroke(stroke) => serde_json::to_value(stroke),
+            PropertyValue::CornerRadius(radius) => serde_json::to_value(radius),
+            PropertyValue::Shadow(shadow) => serde_json::to_value(shadow),
+            PropertyValue::Glow(glow) => serde_json::to_value(glow),
+            PropertyValue::Noise(noise) => serde_json::to_value(noise),
+            PropertyValue::DirectionalBlur(blur) => serde_json::to_value(blur),
+            PropertyValue::Text(text) => serde_json::to_value(text),
+        });
+        let mut value = written.unwrap_or_default();
+        crate::json::tidy_numbers(&mut value);
+        value
+    }
 }
 
 /// The length of an artboard's timeline in milliseconds. `None` when `id` is
@@ -270,6 +324,9 @@ pub fn value_at(
         Property::Visible => PropertyValue::Flag(state.visible),
         Property::Blur => PropertyValue::Number(state.blur),
         Property::Shadow => PropertyValue::Shadow(state.shadow),
+        Property::Glow => PropertyValue::Glow(state.glow),
+        Property::Noise => PropertyValue::Noise(state.noise),
+        Property::DirectionalBlur => PropertyValue::DirectionalBlur(state.directional_blur),
         Property::Content => PropertyValue::Text(state.content?),
         Property::Fill if has("fill") => PropertyValue::Paint(state.fill),
         Property::Stroke if has("stroke") => PropertyValue::Stroke(state.stroke),
@@ -278,6 +335,24 @@ pub fn value_at(
         }
         _ => return None,
     })
+}
+
+/// A layer's glow, grain and directional blur at `time_ms`, with every
+/// animation that targets the layer applied, also when they cannot be
+/// seen: a transparent glow, grain of amount 0 and a directional blur of
+/// amount 0 keep their other parts, and a layer without one of them has an
+/// invisible one, as an animation counts it. [`value_at`] reports those as
+/// `None`; this is the value an animation without a `from` starts from.
+///
+/// `None` when `layer` is not a layer.
+pub fn effects_at(
+    document: &Document,
+    layer: &NodeId,
+    time_ms: f64,
+) -> Option<(Glow, Noise, DirectionalBlur)> {
+    let node = document.get(layer)?;
+    let animations = document.animations_targeting(layer);
+    Some(Channels::of(animations).effects(node.layer()?, clean_time(time_ms)))
 }
 
 /// Evaluates an artboard at a time into a scene.
@@ -491,7 +566,27 @@ impl<'a> Evaluator<'a> {
                 radii: fitted(state.radii, state.width, state.height),
                 stroke: stroke(state.stroke.as_ref(), state.width, state.height),
             },
-            // Artboards are roots and never nested; animations are not drawn.
+            NodeData::Video(video) => {
+                // In the design a video shows where its clip begins; while
+                // animating it only shows while its clip plays.
+                let media_time_ms = if self.timelines.animate {
+                    if !video.clip.plays_at(self.time) {
+                        return None;
+                    }
+                    video.clip.media_time(self.time)
+                } else {
+                    video.clip.trim_start
+                };
+                Content::Video {
+                    source: video.source.clone(),
+                    media_time_ms,
+                    fit: video.fit,
+                    radii: fitted(state.radii, state.width, state.height),
+                    stroke: stroke(state.stroke.as_ref(), state.width, state.height),
+                }
+            }
+            // Artboards are roots and never nested; animations and sound
+            // are not drawn.
             _ => return None,
         };
         let layer = node.layer()?;
@@ -504,6 +599,9 @@ impl<'a> Evaluator<'a> {
             blend_mode: layer.blend_mode,
             blur: state.blur,
             shadow: state.shadow,
+            glow: state.glow,
+            noise: state.noise,
+            directional_blur: state.directional_blur,
             clip: state.reveal_rect().map(|rect| Clip {
                 rect,
                 radii: [0.0; 4],
@@ -717,6 +815,9 @@ fn plain(id: &NodeId, state: &LayerState, content: Content) -> SceneNode {
         blend_mode: crate::model::BlendMode::Normal,
         blur: 0.0,
         shadow: None,
+        glow: None,
+        noise: None,
+        directional_blur: None,
         clip: None,
         mask: None,
         content,

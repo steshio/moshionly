@@ -135,6 +135,15 @@ impl<'a> Converter<'a> {
         if !self.is_ever_visible(&node.id) {
             return (self.progress)(Step::Layer);
         }
+        // Grain is named here for every layer that is drawn, since some
+        // (a plain group, a picture) never get layer effects. Videos and
+        // instances are left out whole, with their own warning.
+        if !matches!(
+            node.data,
+            NodeData::Video(_) | NodeData::Instance(_) | NodeData::Artboard(_)
+        ) {
+            self.note_grain(node);
+        }
         match &node.data {
             NodeData::Rect(_) | NodeData::Ellipse(_) | NodeData::Star(_) | NodeData::Path(_) => {
                 let hints = self.timeline.hints(&node.id);
@@ -162,7 +171,13 @@ impl<'a> Converter<'a> {
             NodeData::MaskGroup(_) => self.add_mask_group(node, comp, parent_index, offset)?,
             NodeData::Text(text) => self.add_text(node, text, comp, parent_index, offset)?,
             NodeData::Image(image) => self.add_image(node, image, comp, parent_index, offset)?,
+            NodeData::Video(_) => self.warnings.layer(
+                node,
+                "is a video, which Lottie files cannot play, and is left out with its sound.",
+            ),
             // Artboards are never inside other layers.
+            NodeData::Artboard(_) => {}
+            // Animations and sound are not layers.
             _ => {}
         }
         (self.progress)(Step::Layer)
