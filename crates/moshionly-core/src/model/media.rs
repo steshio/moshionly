@@ -81,7 +81,7 @@ impl ClipTiming {
     /// clip is left after 0 it is not changed, and this returns `false`.
     pub fn shift(&mut self, offset: f64) -> bool {
         let (start, end) = (self.start + offset, self.end + offset);
-        if !(end > 0.0) {
+        if end.is_nan() || end <= 0.0 {
             return false;
         }
         if start < 0.0 {

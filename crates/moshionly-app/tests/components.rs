@@ -154,7 +154,7 @@ fn a_component_is_made_placed_edited_and_detached() {
     let card = card_component(&mut harness);
     // The group became a component in place.
     assert_eq!(type_of(&harness, &card), Some(NodeType::Component));
-    assert_eq!(selection(&harness), [card.clone()]);
+    assert_eq!(selection(&harness), std::slice::from_ref(&card));
     assert_eq!(
         harness.state().editor().undo_label().as_deref(),
         Some("Undo Create component")
@@ -174,7 +174,11 @@ fn a_component_is_made_placed_edited_and_detached() {
     for at in [pos2(950.0, 345.0), pos2(1050.0, 700.0)] {
         let point = screen(&harness, at);
         click(&mut harness, point);
-        assert_eq!(selection(&harness), [instance.clone()], "at {at:?}");
+        assert_eq!(
+            selection(&harness),
+            std::slice::from_ref(&instance),
+            "at {at:?}"
+        );
     }
     let dot = screen(&harness, pos2(1000.0, 600.0));
     harness.hover_at(dot);
@@ -195,7 +199,7 @@ fn a_component_is_made_placed_edited_and_detached() {
         harness.step();
     }
     harness.run();
-    assert_eq!(selection(&harness), [instance.clone()]);
+    assert_eq!(selection(&harness), std::slice::from_ref(&instance));
 
     // Editing a layer inside the main changes what the instance draws.
     let before = drawn(&mut harness, "scene", &instance);
@@ -295,7 +299,7 @@ fn the_components_list_places_instances_and_go_to_main_comes_back() {
 
     // Go to main selects the card on its own artboard.
     press_button(&mut harness, "Go to main");
-    assert_eq!(selection(&harness), [card.clone()]);
+    assert_eq!(selection(&harness), std::slice::from_ref(&card));
     assert_eq!(
         harness.state().editor().artboard(),
         Some(&NodeId::from("scene"))

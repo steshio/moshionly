@@ -414,7 +414,7 @@ where
 /// The left and right sample of `track` at fractional frame `at`, read
 /// between the frames on either side; silence outside the track.
 fn stereo_at(track: &[f32], at: f64) -> (f32, f32) {
-    if !(at >= 0.0) {
+    if at.is_nan() || at < 0.0 {
         return (0.0, 0.0);
     }
     let frames = track.len() / CHANNELS;
@@ -766,7 +766,7 @@ mod tests {
             range(2, SampleFormat::I32),
             range(2, SampleFormat::F32),
         ];
-        let chosen = choose_config(offered, default.clone());
+        let chosen = choose_config(offered, default);
         assert_eq!(
             (
                 chosen.channels(),
@@ -777,8 +777,8 @@ mod tests {
         );
         // Without stereo floats at that rate, the device's own choice.
         let mono = vec![range(1, SampleFormat::F32)];
-        assert_eq!(choose_config(mono, default.clone()), default);
-        assert_eq!(choose_config(Vec::new(), default.clone()), default);
+        assert_eq!(choose_config(mono, default), default);
+        assert_eq!(choose_config(Vec::new(), default), default);
     }
 
     #[test]

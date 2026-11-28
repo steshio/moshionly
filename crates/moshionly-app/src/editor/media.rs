@@ -114,7 +114,7 @@ pub fn media_edits(
     let mut last_end = 0.0f64;
     for file in files {
         let clip = ClipTiming::new(start, start + file.length());
-        if file.duration_ms.is_none_or(|ms| !(ms > 0.0)) {
+        if file.duration_ms.is_none_or(|ms| ms.is_nan() || ms <= 0.0) {
             made.unknown_length.push(file.name.clone());
         }
         let (id, more) = if file.has_video {

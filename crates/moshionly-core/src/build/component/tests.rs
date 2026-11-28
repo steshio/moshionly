@@ -882,7 +882,7 @@ fn a_size_follows_within_a_hundredth_and_the_last_one_counts() {
         Edit::set("dot", "width", 300),
     ] {
         assert_eq!(
-            instances_follow_mains(&document, &[edit.clone()]),
+            instances_follow_mains(&document, std::slice::from_ref(&edit)),
             [],
             "{edit:?}"
         );
