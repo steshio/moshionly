@@ -220,7 +220,7 @@ fn a_design_posted_from_figma_is_added_at_once_as_one_step() {
 /// server refuses more once a few are waiting.
 #[test]
 fn designs_posted_in_a_loop_are_added_a_few_a_minute() {
-    assert!(MAX_IMPORTS_PER_WINDOW >= MAX_WAITING && MAX_IMPORTS_PER_WINDOW < 2 * MAX_WAITING);
+    const { assert!(MAX_IMPORTS_PER_WINDOW >= MAX_WAITING && MAX_IMPORTS_PER_WINDOW < 2 * MAX_WAITING) };
     let (mut shell, address) = serving_shell();
     let post = || send(address, "/import", &[JSON, ("Origin", "null")], ENVELOPE);
     for _ in 0..2 {

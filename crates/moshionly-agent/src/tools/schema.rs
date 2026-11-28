@@ -7,6 +7,7 @@
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
+use moshionly_core::model::{Audio, ClipTiming};
 use moshionly_core::validate::animation_applies_to;
 use moshionly_core::{Family, Node, NodeId, NodeType, build, schema};
 use serde_json::{Map, Value, json};
@@ -116,7 +117,9 @@ fn describe_type(ty: NodeType) -> String {
          \"before\", \"after\" on the operation).\n",
     );
 
-    if ty.family() == Family::Animation && ty != NodeType::AnimationGroup {
+    // Folders and sound have no target.
+    if ty.family() == Family::Animation && !matches!(ty, NodeType::AnimationGroup | NodeType::Audio)
+    {
         let layers: Vec<&str> = NodeType::ALL
             .iter()
             .filter(|layer| animation_applies_to(ty, **layer))
@@ -129,8 +132,9 @@ fn describe_type(ty: NodeType) -> String {
     let used: BTreeSet<&str> = schema::fields(ty)
         .iter()
         .flat_map(|field| words(&field.value))
-        // `stroke`, `shadow` and `corner_radius` name an animation and the
-        // value it changes; whoever asks for one may mean the other.
+        // `stroke`, `shadow`, `glow`, `noise`, `directional_blur` and
+        // `corner_radius` name an animation and the value it changes;
+        // whoever asks for one may mean the other.
         .chain([ty.as_str()])
         .filter_map(|word| blocks.iter().find(|block| block.name == word))
         .map(|block| block.name)
@@ -154,6 +158,14 @@ fn example(ty: NodeType) -> Value {
     let target = NodeId::from("LAYER_ID");
     let data = match ty.family() {
         Family::Layer => build::default_layer(ty),
+        Family::Animation if ty == NodeType::Audio => Some(
+            Audio {
+                name: String::new(),
+                source: "assets/sound.mp3".into(),
+                clip: ClipTiming::new(0.0, 4000.0),
+            }
+            .into(),
+        ),
         Family::Animation => build::default_animation(ty, &target, 0.0),
     };
     let mut node = Map::new();
@@ -171,6 +183,10 @@ fn example(ty: NodeType) -> Value {
         NodeType::Artboard => {}
         NodeType::AnimationGroup => {
             node.insert("name".into(), json!("Intro"));
+            operation.insert("parent".into(), json!("ARTBOARD_ID"));
+        }
+        // Sound has no target to find its artboard by.
+        NodeType::Audio => {
             operation.insert("parent".into(), json!("ARTBOARD_ID"));
         }
         _ if ty.family() == Family::Layer => {
@@ -316,7 +332,7 @@ mod tests {
             json!({ "type": "corner_radius" }),
         );
         assert!(
-            text.contains("\nWorks on these layer types: group, rect, image, component.\n"),
+            text.contains("\nWorks on these layer types: group, rect, image, component, video.\n"),
             "{text}"
         );
     }
@@ -360,6 +376,10 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("\nstroke_change — "), "{text}");
+        let text = call_text(&demo_tools(), "get_schema", json!({ "type": "glow" }));
+        assert!(text.starts_with("glow (animation) — "), "{text}");
+        assert!(text.contains("\nglow — An outer glow"), "{text}");
+        assert!(text.contains("\nglow_change — "), "{text}");
     }
 
     #[test]
@@ -402,7 +422,7 @@ mod tests {
             "{error}"
         );
         assert!(
-            error.contains("The value types are: shadow, paint,"),
+            error.contains("The value types are: shadow, glow, noise, directional_blur, paint,"),
             "{error}"
         );
         // Case and stray spaces are forgiven.

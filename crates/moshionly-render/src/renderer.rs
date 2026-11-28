@@ -155,7 +155,9 @@ mod tests {
     fn renderer() -> Renderer {
         Renderer::new(FontLibrary::bundled(), AssetLoader::default())
     }
-    use moshionly_core::model::{BlendMode, GradientStop, ImageFit, Shadow};
+    use moshionly_core::model::{
+        BlendMode, DirectionalBlur, Glow, GradientStop, ImageFit, Noise, Shadow,
+    };
     use moshionly_core::scene::{Clip, Content, SceneNode, ScenePaint};
     use moshionly_core::{Affine, Color, NodeId, Point, Rect};
 
@@ -330,6 +332,9 @@ mod tests {
             blend_mode: BlendMode::Normal,
             blur: 0.0,
             shadow: None,
+            glow: None,
+            noise: None,
+            directional_blur: None,
             clip: None,
             mask: None,
             content,
@@ -525,6 +530,199 @@ mod tests {
     }
 
     #[test]
+    fn glows_surround_the_shape_behind_it() {
+        let red = Color::rgb(255, 0, 0);
+        let mut glowing = square("g", 16.0, 6.0, 8.0, Color::WHITE);
+        glowing.glow = Some(Glow {
+            color: red,
+            radius: 0.0,
+            spread: 3.0,
+        });
+        let frame = draw(vec![glowing.clone()]);
+        let pixel = |frame: &Frame, x, y| frame.premultiplied_pixel(x, y).unwrap();
+        assert_eq!(
+            pixel(&frame, 20, 10),
+            [255, 255, 255, 255],
+            "the layer on top"
+        );
+        assert_eq!(
+            pixel(&frame, 14, 10),
+            [255, 0, 0, 255],
+            "grown by the spread"
+        );
+        assert_eq!(pixel(&frame, 20, 4), [255, 0, 0, 255]);
+        assert_eq!(pixel(&frame, 11, 10), [0, 0, 0, 0], "past the spread");
+
+        // A radius softens it, and the glow covers a shadow below it.
+        glowing.glow = Some(Glow {
+            color: red,
+            radius: 6.0,
+            spread: 0.0,
+        });
+        glowing.shadow = Some(Shadow {
+            color: Color::BLACK,
+            x: 0.0,
+            y: 0.0,
+            blur: 0.0,
+        });
+        let frame = draw(vec![glowing]);
+        assert_eq!(pixel(&frame, 20, 10), [255, 255, 255, 255]);
+        let near = pixel(&frame, 14, 10);
+        let far = pixel(&frame, 11, 10);
+        assert!(near[0] > far[0] && far[0] > 0, "{near:?} {far:?}");
+        assert_eq!((near[1], near[2]), (0, 0), "red, not mixed with the shadow");
+    }
+
+    #[test]
+    fn grain_stays_inside_and_is_the_same_for_the_same_frame() {
+        let grey = Color::rgb(128, 128, 128);
+        let grainy = |id: &str, animated: bool| {
+            let mut node = square(id, 10.0, 0.0, 20.0, grey);
+            node.noise = Some(Noise {
+                amount: 1.0,
+                size: 1.0,
+                animated,
+            });
+            node
+        };
+        let at = |node: SceneNode, time_ms: f64| {
+            let mut scene = scene(None);
+            scene.time_ms = time_ms;
+            scene.nodes = vec![node];
+            renderer().render(&scene, &RenderOptions::new()).unwrap()
+        };
+        let frame = at(grainy("n", true), 40.0);
+        let mut shades = std::collections::HashSet::new();
+        for y in 0..20 {
+            for x in 0..40 {
+                let [r, g, b, a] = frame.premultiplied_pixel(x, y).unwrap();
+                let inside = (10..30).contains(&x);
+                assert_eq!(a, if inside { 255 } else { 0 }, "alpha kept at {x},{y}");
+                assert!(r == g && g == b, "grey grain");
+                if inside {
+                    shades.insert(r);
+                }
+            }
+        }
+        assert!(shades.len() > 100, "{} shades", shades.len());
+
+        let bytes = |frame: Frame| frame.into_premultiplied();
+        let first = bytes(at(grainy("n", true), 40.0));
+        assert_eq!(first, bytes(at(grainy("n", true), 40.0)), "same frame");
+        assert_ne!(first, bytes(at(grainy("n", true), 80.0)), "moving grain");
+        assert_ne!(
+            first,
+            bytes(at(grainy("other", true), 40.0)),
+            "another layer"
+        );
+        assert_eq!(
+            bytes(at(grainy("n", false), 40.0)),
+            bytes(at(grainy("n", false), 80.0)),
+            "still grain"
+        );
+    }
+
+    #[test]
+    fn grain_scales_with_the_layer() {
+        let mut grainy = square("n", 0.0, 0.0, 16.0, Color::rgb(128, 128, 128));
+        grainy.noise = Some(Noise {
+            amount: 1.0,
+            size: 4.0,
+            animated: false,
+        });
+        let mut scene = scene(None);
+        scene.nodes = vec![grainy];
+        let renderer = renderer();
+        let one = renderer.render(&scene, &RenderOptions::new()).unwrap();
+        let two = renderer
+            .render(&scene, &RenderOptions::new().with_scale(2.0))
+            .unwrap();
+        let mut differ = 0;
+        for cell_y in 0..4 {
+            for cell_x in 0..4 {
+                let small = one.premultiplied_pixel(cell_x * 4 + 2, cell_y * 4 + 2);
+                assert_eq!(small, one.premultiplied_pixel(cell_x * 4, cell_y * 4 + 3));
+                assert_eq!(
+                    small,
+                    two.premultiplied_pixel(cell_x * 8 + 5, cell_y * 8 + 3)
+                );
+                differ += usize::from(small != one.premultiplied_pixel(2, 2));
+            }
+        }
+        assert!(differ > 10, "cells differ from each other: {differ}");
+    }
+
+    #[test]
+    fn directional_blur_smears_along_its_angle() {
+        let smeared = |angle: f64| {
+            let mut node = square("d", 16.0, 6.0, 8.0, Color::BLACK);
+            node.directional_blur = Some(DirectionalBlur { amount: 8.0, angle });
+            draw(vec![node])
+        };
+        let alpha = |frame: &Frame, x, y| frame.premultiplied_pixel(x, y).unwrap()[3];
+        let across = smeared(0.0);
+        assert!(alpha(&across, 13, 10) > 20, "{}", alpha(&across, 13, 10));
+        assert!(alpha(&across, 26, 10) > 20, "{}", alpha(&across, 26, 10));
+        assert_eq!(alpha(&across, 20, 3), 0, "nothing above");
+        assert!(alpha(&across, 20, 10) < 255, "the middle thins out");
+        let down = smeared(90.0);
+        assert!(alpha(&down, 20, 3) > 20, "{}", alpha(&down, 20, 3));
+        assert!(alpha(&down, 20, 16) > 20, "{}", alpha(&down, 20, 16));
+        assert_eq!(alpha(&down, 13, 10), 0, "nothing beside");
+        // Opposite directions smear alike, give or take rounding.
+        let opposite = smeared(180.0);
+        let alike = opposite
+            .premultiplied()
+            .iter()
+            .zip(across.premultiplied())
+            .all(|(a, b)| a.abs_diff(*b) <= 2);
+        assert!(alike, "180 degrees is 0");
+    }
+
+    #[test]
+    fn bounds_reach_as_far_as_the_effects() {
+        let renderer = renderer();
+        let scene = scene(None);
+        let bounds = |node: SceneNode| {
+            let mut scene = scene.clone();
+            scene.nodes = vec![node];
+            renderer.bounds_of(&scene, &NodeId::from("e")).unwrap()
+        };
+        let plain = square("e", 10.0, 0.0, 10.0, Color::BLACK);
+        assert_eq!(
+            bounds(plain.clone()).visual,
+            Some(Rect::new(10.0, 0.0, 10.0, 10.0))
+        );
+        let mut glowing = plain.clone();
+        glowing.glow = Some(Glow {
+            color: Color::WHITE,
+            radius: 4.0,
+            spread: 0.0,
+        });
+        assert_eq!(
+            bounds(glowing).visual,
+            Some(Rect::new(4.0, -6.0, 22.0, 22.0)),
+            "the blur the glow is made from, sigma 2, spreads 6"
+        );
+        let mut grainy = plain.clone();
+        grainy.noise = Some(Noise::default());
+        assert_eq!(
+            bounds(grainy).visual,
+            Some(Rect::new(10.0, 0.0, 10.0, 10.0))
+        );
+        let mut smeared = plain;
+        smeared.directional_blur = Some(DirectionalBlur {
+            amount: 4.0,
+            angle: 0.0,
+        });
+        assert_eq!(
+            bounds(smeared).visual,
+            Some(Rect::new(4.0, 0.0, 22.0, 10.0)),
+            "along the angle only"
+        );
+    }
+
+    #[test]
     fn masks_keep_what_their_alpha_covers() {
         let content = square("content", 0.0, 0.0, 20.0, Color::rgb(0, 255, 0));
         let mut masked = group(vec![content]);
@@ -621,6 +819,169 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    /// A video provider that hands out a 20 by 10 frame, red on the left
+    /// half and blue on the right, and keeps what it was asked for. A
+    /// file whose name has "broken" in it has no frames.
+    #[derive(Default)]
+    struct FakeFrames {
+        asked: std::sync::Mutex<Vec<(std::path::PathBuf, f64, f64, f64)>>,
+    }
+
+    impl crate::VideoFrames for FakeFrames {
+        fn frame(&self, request: &crate::VideoRequest<'_>) -> Result<sk::Image, String> {
+            self.asked.lock().unwrap().push((
+                request.path.to_owned(),
+                request.time_ms,
+                request.width,
+                request.height,
+            ));
+            if request.path.to_string_lossy().contains("broken") {
+                return Err("the file has no video".into());
+            }
+            let mut pixels = Vec::new();
+            for _ in 0..10 {
+                for x in 0..20 {
+                    pixels.extend(if x < 10 {
+                        [255, 0, 0, 255]
+                    } else {
+                        [0, 0, 255, 255]
+                    });
+                }
+            }
+            crate::video::image_from_rgba(20, 10, pixels)
+        }
+    }
+
+    fn video(source: &str, width: f64, height: f64, fit: ImageFit, radii: [f64; 4]) -> SceneNode {
+        let content = Content::Video {
+            source: source.into(),
+            media_time_ms: 1250.0,
+            fit,
+            radii,
+            stroke: None,
+        };
+        node("film", Affine::IDENTITY, width, height, content)
+    }
+
+    fn with_frames(frames: &std::sync::Arc<FakeFrames>) -> Renderer {
+        let assets = AssetLoader::new(Some("/projects/p.moshi".into()))
+            .with_video(std::sync::Arc::clone(frames) as std::sync::Arc<dyn crate::VideoFrames>);
+        Renderer::new(FontLibrary::bundled(), assets)
+    }
+
+    #[test]
+    fn video_frames_fill_their_box_by_fit_and_corners() {
+        let frames = std::sync::Arc::new(FakeFrames::default());
+        let renderer = with_frames(&frames);
+        let render = |nodes: Vec<SceneNode>, scale: f64| {
+            let mut scene = scene(None);
+            scene.nodes = nodes;
+            renderer
+                .render(&scene, &RenderOptions::new().with_scale(scale))
+                .unwrap()
+        };
+        let pixel = |frame: &Frame, x, y| frame.premultiplied_pixel(x, y).unwrap();
+        let (red, blue) = ([255, 0, 0, 255], [0, 0, 255, 255]);
+
+        let stretched = render(
+            vec![video("clip.mp4", 40.0, 20.0, ImageFit::Stretch, [0.0; 4])],
+            1.0,
+        );
+        assert!(
+            stretched.warnings().is_empty(),
+            "{:?}",
+            stretched.warnings()
+        );
+        assert_eq!(pixel(&stretched, 5, 10), red);
+        assert_eq!(pixel(&stretched, 35, 10), blue);
+        let contain = render(
+            vec![video("clip.mp4", 20.0, 20.0, ImageFit::Contain, [0.0; 4])],
+            1.0,
+        );
+        assert_eq!(pixel(&contain, 2, 2), [0, 0, 0, 0]);
+        assert_eq!(pixel(&contain, 2, 10), red);
+        let rounded = render(
+            vec![video("clip.mp4", 20.0, 20.0, ImageFit::Cover, [8.0; 4])],
+            1.0,
+        );
+        assert_eq!(pixel(&rounded, 0, 0), [0, 0, 0, 0]);
+        assert_eq!(pixel(&rounded, 8, 8), red);
+
+        // The file is found next to the project, at the scene's moment, and
+        // the size asked for is the box's on the output.
+        render(
+            vec![video(
+                "media/clip.mp4",
+                40.0,
+                20.0,
+                ImageFit::Cover,
+                [0.0; 4],
+            )],
+            2.0,
+        );
+        let asked = frames.asked.lock().unwrap().last().cloned().unwrap();
+        assert_eq!(
+            asked,
+            ("/projects/media/clip.mp4".into(), 1250.0, 80.0, 40.0)
+        );
+    }
+
+    #[test]
+    fn a_video_without_a_frame_draws_a_placeholder_and_says_why() {
+        let frames = std::sync::Arc::new(FakeFrames::default());
+        let warning_of = |renderer: &Renderer, source: &str| {
+            let mut scene = scene(None);
+            scene.nodes = vec![video(source, 40.0, 20.0, ImageFit::Cover, [0.0; 4])];
+            let frame = renderer.render(&scene, &RenderOptions::new()).unwrap();
+            assert_eq!(frame.premultiplied_pixel(30, 4).unwrap()[3], 255, "drawn");
+            match frame.warnings() {
+                [
+                    RenderWarning::MissingVideo {
+                        node,
+                        source,
+                        reason,
+                    },
+                ] => {
+                    assert_eq!(node, &NodeId::from("film"));
+                    (source.clone(), reason.clone())
+                }
+                other => panic!("{other:?}"),
+            }
+        };
+        let (source, reason) = warning_of(&with_frames(&frames), "broken.mp4");
+        assert_eq!(
+            (source.as_str(), reason.as_str()),
+            ("broken.mp4", "the file has no video")
+        );
+        // Without a provider, the warning says what is missing.
+        let (_, reason) = warning_of(&renderer(), "clip.mp4");
+        assert!(reason.contains("ffmpeg"), "{reason}");
+        // Video is never embedded in the document.
+        let (_, reason) = warning_of(&with_frames(&frames), "data:video/mp4;base64,AAAA");
+        assert!(reason.contains("data:"), "{reason}");
+        assert_eq!(
+            frames.asked.lock().unwrap().len(),
+            1,
+            "only the file was asked for"
+        );
+    }
+
+    #[test]
+    fn videos_are_found_and_measured_like_images() {
+        let renderer = renderer();
+        let mut scene = scene(None);
+        let mut film = video("clip.mp4", 20.0, 10.0, ImageFit::Cover, [0.0; 4]);
+        film.transform = Affine::translate(10.0, 5.0);
+        scene.nodes = vec![film];
+        assert_eq!(
+            renderer.hit_test(&scene, Point::new(15.0, 10.0)),
+            [NodeId::from("film")]
+        );
+        assert!(renderer.hit_test(&scene, Point::new(5.0, 2.0)).is_empty());
+        let bounds = renderer.bounds_of(&scene, &NodeId::from("film")).unwrap();
+        assert_eq!(bounds.corners[0], Point::new(10.0, 5.0));
     }
 
     #[test]
