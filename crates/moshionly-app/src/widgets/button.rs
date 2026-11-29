@@ -102,6 +102,9 @@ impl Widget for IconButton<'_> {
                 (Color32::TRANSPARENT, c.text)
             };
             ui.painter().rect_filled(rect, theme.radius.sm, fill);
+            if response.has_focus() {
+                paint::focus_ring(ui.painter(), rect, theme.radius.sm, c.focus_ring);
+            }
             icons::paint(
                 ui.painter(),
                 rect.center(),
@@ -193,6 +196,9 @@ impl Widget for ToolButton<'_> {
                 (Color32::TRANSPARENT, c.text)
             };
             ui.painter().rect_filled(rect, theme.radius.sm + 1.0, fill);
+            if response.has_focus() {
+                paint::focus_ring(ui.painter(), rect, theme.radius.sm + 1.0, c.focus_ring);
+            }
             icons::paint(
                 ui.painter(),
                 rect.center(),
@@ -326,7 +332,7 @@ impl Widget for TextButton<'_> {
                     Stroke::NONE,
                 ),
                 ButtonKind::Secondary => (
-                    pick(down, hover, c.well_pressed, c.well_hover, c.surface),
+                    pick(down, hover, c.well_pressed, c.well_hover, c.well),
                     c.text,
                     Stroke::new(1.0, c.border_strong),
                 ),
@@ -343,6 +349,9 @@ impl Widget for TextButton<'_> {
                 ),
             };
             paint::panel(ui.painter(), rect, theme.radius.sm, fill, outline);
+            if response.has_focus() {
+                paint::focus_ring(ui.painter(), rect, theme.radius.sm, c.focus_ring);
+            }
 
             let content_width = label.size().x + icon_width;
             let mut x = rect.center().x - content_width / 2.0;

@@ -170,14 +170,25 @@ impl<'a> NumericField<'a> {
         let edit_id = id.with("edit");
         let width = self.width.unwrap_or_else(|| ui.available_width());
         let (_, rect) = ui.allocate_space(Vec2::new(width, theme.size.control));
-        let mut response = ui.interact(rect, id, Sense::click_and_drag());
-
         let mut editing: Option<Editing> = ui.data(|d| d.get_temp(id));
+        // While typing, the text field owns the rect. A click-and-drag sense
+        // here would take the second click of a double-click and end the edit
+        // before any letters arrive.
+        let mut response = ui.interact(
+            rect,
+            id,
+            if editing.is_some() {
+                Sense::hover()
+            } else {
+                Sense::click_and_drag()
+            },
+        );
         let mut changed = false;
         let mut finished = false;
         let multiplier = step_multiplier(ui.input(|i| i.modifiers));
 
-        if editing.is_none() && response.clicked() {
+        let opened = editing.is_none() && (response.clicked() || response.double_clicked());
+        if opened {
             editing = Some(Editing {
                 buffer: if self.mixed {
                     String::new()
@@ -201,11 +212,14 @@ impl<'a> NumericField<'a> {
             c.well
         };
         let outline = if editing.is_some() {
-            Stroke::new(1.0, c.focus_ring)
+            Stroke::new(1.0, c.border_strong)
         } else {
             Stroke::NONE
         };
         paint::panel(ui.painter(), rect, theme.radius.sm, fill, outline);
+        if editing.is_some() || response.has_focus() {
+            paint::focus_ring(ui.painter(), rect, theme.radius.sm, c.focus_ring);
+        }
 
         // Prefix: a label or an icon.
         let mut left = rect.left() + theme.space.md;
@@ -308,7 +322,9 @@ impl<'a> NumericField<'a> {
                 edit.select_all = false;
             }
 
-            if text_response.lost_focus() {
+            // The click that opened the field can also report a lost focus
+            // in the same frame. Ignore that, or a double-click never types.
+            if text_response.lost_focus() && !opened {
                 let cancelled = ui.input(|i| i.key_pressed(Key::Escape));
                 if !cancelled && let Ok(typed) = evaluate(&edit.buffer, &context) {
                     let next = clamp(typed, &self.range);
