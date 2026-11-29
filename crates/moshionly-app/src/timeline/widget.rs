@@ -270,7 +270,7 @@ impl<'a> Timeline<'a> {
                     }
                     let group = &groups[g];
                     if selected_group == Some(&group.key) {
-                        body_painter.rect_filled(row_rect, 0.0, c.accent_soft.gamma_multiply(0.5));
+                        body_painter.rect_filled(row_rect, 0.0, c.accent.gamma_multiply(0.08));
                     }
                     if let Some(span) = group.span() {
                         let bar_rect = layout.bar_rect(index, span.0, span.1);
@@ -342,7 +342,7 @@ impl<'a> Timeline<'a> {
                     }
                     let selected = selection.contains(&bar.key);
                     if selected {
-                        body_painter.rect_filled(row_rect, 0.0, c.accent_soft);
+                        body_painter.rect_filled(row_rect, 0.0, c.accent.gamma_multiply(0.08));
                     }
                     let sense = if editable {
                         Sense::click_and_drag()
@@ -364,7 +364,7 @@ impl<'a> Timeline<'a> {
                         faded: group.hidden || group.locked,
                         fixed: bar.fixed,
                     };
-                    bars::paint_bar(ui, &tracks_painter, bar_rect, &bar.label, bar.tone, look);
+                    bars::paint_bar(ui, &tracks_painter, bar_rect, &bar.label, bar.icon, look);
 
                     // The ends: grabbing one resizes the bar. A marker of
                     // an instant has no length to change: all of it moves.
