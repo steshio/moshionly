@@ -9,15 +9,44 @@
 use std::path::{Path, PathBuf};
 
 use egui::{Context, RichText};
+use moshionly_core::NodeId;
 use moshionly_core::io;
 
 use super::{InspectorTab, Shell, new_document};
 use crate::{
-    dialogs::file_name,
+    dialogs::{DialogAnswer, file_name},
     editor::assets,
     theme::Theme,
-    widgets::{ButtonKind, ModalFrame, TextButton, Toast, modal_footer},
+    widgets::{ButtonKind, ModalFrame, TextButton, TextField, Toast, modal_footer},
 };
+
+/// A file the person has to name because the system dialog could not open.
+#[derive(Clone, Debug)]
+pub(super) struct PathPrompt {
+    /// What the path is for.
+    pub job: PathJob,
+    /// What has been typed.
+    pub text: String,
+}
+
+/// Which dialog failed, so the typed path can finish that job.
+#[derive(Clone, Debug)]
+pub(super) enum PathJob {
+    /// Open a project.
+    OpenProject,
+    /// Save the project to a new file.
+    SaveProject,
+    /// Import images.
+    ImportImages,
+    /// Import video or sound.
+    ImportMedia,
+    /// Replace the selected images.
+    ReplaceImage,
+    /// Replace the selected video or sound.
+    ReplaceMedia(Vec<NodeId>),
+    /// Write the export that is already set up.
+    Export,
+}
 
 /// Something that replaces the document or ends the session.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -129,7 +158,17 @@ impl Shell {
                 self.after_replace();
             }
             FileAction::Open(path) => {
-                let path = path.or_else(|| self.dialogs.open_project());
+                let path = match path {
+                    Some(path) => Some(path),
+                    None => match self.dialogs.open_project_answer() {
+                        DialogAnswer::Chosen(path) => Some(path),
+                        DialogAnswer::Cancelled => None,
+                        DialogAnswer::Unavailable => {
+                            self.ask_for_path(PathJob::OpenProject, String::new());
+                            None
+                        }
+                    },
+                };
                 if let Some(path) = path {
                     self.open_path(&path);
                 }
@@ -186,9 +225,18 @@ impl Shell {
     pub fn save_as(&mut self) -> bool {
         self.finish_text_edit();
         let suggested = file_name(&self.project_name(), io::EXTENSION);
-        let Some(path) = self.dialogs.save_project(&suggested) else {
-            return false;
-        };
+        match self.dialogs.save_project_answer(&suggested) {
+            DialogAnswer::Chosen(path) => self.save_to(path),
+            DialogAnswer::Cancelled => false,
+            DialogAnswer::Unavailable => {
+                self.ask_for_path(PathJob::SaveProject, suggested);
+                false
+            }
+        }
+    }
+
+    /// Saves the project at `path`, the way Save As does after a dialog.
+    fn save_to(&mut self, path: PathBuf) -> bool {
         let path = std::path::absolute(&path).unwrap_or(path);
         let gathered = self.gather_files(&path);
         // An untitled project takes the name of its file.
@@ -329,6 +377,115 @@ impl Shell {
         if let Some(answer) = answer {
             self.answer(answer);
         }
+    }
+
+    /// Remembers that a file dialog could not open, and asks for a path.
+    pub(super) fn ask_for_path(&mut self, job: PathJob, text: String) {
+        self.path_prompt = Some(PathPrompt { job, text });
+    }
+
+    /// The path field shown when the system file dialog cannot open.
+    pub(super) fn path_prompt(&mut self, ctx: &Context) {
+        let Some(prompt) = self.path_prompt.clone() else {
+            return;
+        };
+        let theme = Theme::of_ctx(ctx);
+        let mut text = prompt.text.clone();
+        let mut submit = false;
+        let mut cancel = false;
+        let title = match prompt.job {
+            PathJob::SaveProject | PathJob::Export { .. } => "Save to a path",
+            _ => "Open a path",
+        };
+        let verb = if matches!(prompt.job, PathJob::SaveProject | PathJob::Export { .. }) {
+            "Save"
+        } else {
+            "Open"
+        };
+        let shown = ModalFrame::new(title).width(440.0).show(ctx, |ui| {
+            ui.label(
+                RichText::new(
+                    "Couldn't open the file picker. This desktop has no file chooser \
+                     (xdg-desktop-portal). Install one, or type the file's path.",
+                )
+                .font(theme.body())
+                .color(theme.color.text),
+            );
+            ui.add_space(theme.space.md);
+            TextField::new(&mut text)
+                .hint("Path")
+                .id(egui::Id::unique("moshionly-path-fallback"))
+                .show(ui);
+            modal_footer(ui, |ui| {
+                let ready = !text.trim().is_empty();
+                if ui.add_enabled(ready, TextButton::primary(verb)).clicked() {
+                    submit = true;
+                }
+                if ui.add(TextButton::new("Cancel")).clicked() {
+                    cancel = true;
+                }
+            });
+        });
+        if let Some(current) = self.path_prompt.as_mut() {
+            current.text = text.clone();
+        }
+        if shown.close_requested {
+            cancel = true;
+        }
+        if cancel && !submit {
+            self.path_prompt = None;
+            return;
+        }
+        if submit {
+            let path = PathBuf::from(text.trim());
+            self.path_prompt = None;
+            self.finish_path(ctx, prompt.job, path);
+        }
+    }
+
+    /// Carries out `job` with the path the person typed.
+    fn finish_path(&mut self, ctx: &Context, job: PathJob, path: PathBuf) {
+        match job {
+            PathJob::OpenProject => self.open_path(&path),
+            PathJob::SaveProject => {
+                self.save_to(path);
+            }
+            PathJob::ImportImages => self.import_images(&[path.as_path()], None),
+            PathJob::ImportMedia => self.import_media(&[path.as_path()], None),
+            PathJob::ReplaceImage => {
+                let images = self.selected_image_ids();
+                if let Err(problem) = self.editor.replace_image(&images, &path) {
+                    self.toasts.push(Toast::error(problem));
+                }
+            }
+            PathJob::ReplaceMedia(ids) => {
+                let Some(tools) = self.media.clone() else {
+                    self.toasts.push(Toast::info(crate::media::FFMPEG_NEEDED));
+                    return;
+                };
+                let probe = std::sync::Arc::new(crate::media::FfmpegProbe::with_tools(tools));
+                if let Err(problem) = self.editor.replace_media(&ids, &path, probe) {
+                    self.toasts.push(Toast::error(problem));
+                }
+            }
+            PathJob::Export => self.start_export(path, Some(ctx)),
+        }
+    }
+
+    /// The selected image layers, for replacing them from a typed path.
+    fn selected_image_ids(&self) -> Vec<NodeId> {
+        let document = self.editor.document();
+        self.editor
+            .selection
+            .ids()
+            .iter()
+            .filter(|id| {
+                document
+                    .get(id)
+                    .is_some_and(|node| node.node_type() == moshionly_core::NodeType::Image)
+            })
+            .cloned()
+            .collect()
     }
 }
 

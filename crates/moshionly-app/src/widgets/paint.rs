@@ -40,6 +40,48 @@ pub fn snap(pos: Pos2) -> Pos2 {
     Pos2::new(pos.x.round(), pos.y.round())
 }
 
+/// Thickness of a keyboard focus ring, and the gap between it and the control.
+const FOCUS_RING: f32 = 2.0;
+const FOCUS_GAP: f32 = 2.0;
+/// Inset ring used inside lists, where an outside ring would cover the next row.
+const FOCUS_INSET: f32 = 1.5;
+
+/// A 2px accent ring outside a 2px gap. Keyboard focus on a control.
+pub fn focus_ring(painter: &Painter, rect: Rect, radius: f32, color: Color32) {
+    let outer = rect.expand(FOCUS_GAP + FOCUS_RING / 2.0);
+    painter.rect_stroke(
+        outer,
+        corner(radius + FOCUS_GAP),
+        Stroke::new(FOCUS_RING, color),
+        StrokeKind::Middle,
+    );
+}
+
+/// A 1.5px accent ring drawn inside `rect`, for rows and headers.
+pub fn focus_ring_inset(painter: &Painter, rect: Rect, radius: f32, color: Color32) {
+    painter.rect_stroke(
+        rect.shrink(FOCUS_INSET / 2.0),
+        corner(radius),
+        Stroke::new(FOCUS_INSET, color),
+        StrokeKind::Inside,
+    );
+}
+
+/// Lays out text that wraps, stopping after `max_rows` lines.
+pub fn wrapped(
+    ui: &Ui,
+    text: &str,
+    font: FontId,
+    color: Color32,
+    max_width: f32,
+    max_rows: usize,
+) -> Arc<Galley> {
+    let mut job = LayoutJob::simple(text.to_owned(), font, color, max_width.max(0.0));
+    job.wrap.max_rows = max_rows;
+    job.wrap.overflow_character = Some('…');
+    ui.painter().layout_job(job)
+}
+
 /// Paints a filled, optionally outlined, rounded rectangle.
 pub fn panel(painter: &Painter, rect: Rect, radius: f32, fill: Color32, outline: Stroke) {
     painter.rect(rect, corner(radius), fill, outline, StrokeKind::Inside);

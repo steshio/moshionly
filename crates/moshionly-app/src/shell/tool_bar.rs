@@ -336,14 +336,17 @@ fn ai_entry(ui: &mut Ui) -> bool {
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
 
     let fill = if response.is_pointer_button_down_on() {
-        c.accent_soft.gamma_multiply(0.8)
+        c.ai_soft.gamma_multiply(0.8)
     } else if response.hovered() {
-        c.accent_soft
+        c.ai_soft
     } else {
-        c.accent_soft.gamma_multiply(0.6)
+        c.ai_soft.gamma_multiply(0.6)
     };
     ui.painter().rect_filled(rect, theme.radius.sm + 1.0, fill);
-    let label = paint::line(ui, name, theme.body_medium(), c.accent_text);
+    if response.has_focus() {
+        paint::focus_ring(ui.painter(), rect, theme.radius.sm + 1.0, c.ai);
+    }
+    let label = paint::line(ui, name, theme.body_medium(), c.ai_text);
     let icon_box = theme.size.icon;
     let content = icon_box + theme.space.xs + label.size().x;
     let left = rect.center().x - content / 2.0;
@@ -352,7 +355,7 @@ fn ai_entry(ui: &mut Ui) -> bool {
         pos2(left + icon_box / 2.0, rect.center().y),
         icons::SPARKLE,
         icon_box,
-        c.accent_text,
+        c.ai_text,
     );
     let text_rect =
         Rect::from_min_max(pos2(left + icon_box + theme.space.xs, rect.top()), rect.max);

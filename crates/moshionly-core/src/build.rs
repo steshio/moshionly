@@ -1276,6 +1276,14 @@ fn duplicate_animation(
 ) -> Result<(Vec<Edit>, HashMap<NodeId, NodeId>), BuildError> {
     let mut ids = HashMap::new();
     let mut top = copy_of(node, &mut ids);
+    if let NodeData::AnimationGroup(group) = &mut top.data {
+        let taken: Vec<String> = document
+            .nodes()
+            .filter(|other| other.node_type() == NodeType::AnimationGroup)
+            .map(|other| other.name().to_owned())
+            .collect();
+        group.name = unique_copy_name(&group.name, &taken);
+    }
     top.index = index_at(
         document,
         parent,

@@ -31,7 +31,7 @@ pub struct Toast {
 }
 
 impl Toast {
-    /// A neutral message shown for four seconds.
+    /// A neutral message shown for six seconds.
     pub fn info(text: impl Into<String>) -> Self {
         Self::new(ToastKind::Info, text)
     }
@@ -41,15 +41,18 @@ impl Toast {
         Self::new(ToastKind::Success, text)
     }
 
-    /// A warning.
+    /// A warning. It stays until it is dismissed, like an error.
     pub fn warning(text: impl Into<String>) -> Self {
-        Self::new(ToastKind::Warning, text)
+        Self {
+            duration: f64::INFINITY,
+            ..Self::new(ToastKind::Warning, text)
+        }
     }
 
-    /// An error, shown a little longer.
+    /// An error. It stays until it is dismissed.
     pub fn error(text: impl Into<String>) -> Self {
         Self {
-            duration: 7.0,
+            duration: f64::INFINITY,
             ..Self::new(ToastKind::Error, text)
         }
     }
@@ -58,7 +61,7 @@ impl Toast {
         Self {
             kind,
             text: text.into(),
-            duration: 4.0,
+            duration: 6.0,
         }
     }
 }
@@ -67,10 +70,19 @@ impl Toast {
 ///
 /// Keep one in the app, [`push`](Self::push) messages into it from anywhere,
 /// and call [`show`](Self::show) once per frame.
+/// One toast on screen, and whether its extra lines are open.
+#[derive(Clone, Debug)]
+struct ShownToast {
+    toast: Toast,
+    /// When it was first shown, in seconds. `None` until the first frame.
+    shown: Option<f64>,
+    /// The message is longer than four lines and the rest is open.
+    expanded: bool,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Toasts {
-    /// Each toast with the time it was first shown (`None` until then).
-    items: Vec<(Toast, Option<f64>)>,
+    items: Vec<ShownToast>,
 }
 
 /// Most toasts shown at once; older ones are dropped.
@@ -81,7 +93,11 @@ const FADE: f64 = 0.25;
 impl Toasts {
     /// Adds a message.
     pub fn push(&mut self, toast: Toast) {
-        self.items.push((toast, None));
+        self.items.push(ShownToast {
+            toast,
+            shown: None,
+            expanded: false,
+        });
         if self.items.len() > MAX_VISIBLE {
             let extra = self.items.len() - MAX_VISIBLE;
             self.items.drain(..extra);
@@ -90,7 +106,7 @@ impl Toasts {
 
     /// The messages currently queued, oldest first.
     pub fn iter(&self) -> impl Iterator<Item = &Toast> {
-        self.items.iter().map(|(toast, _)| toast)
+        self.items.iter().map(|item| &item.toast)
     }
 
     /// True when nothing is queued.
@@ -100,13 +116,17 @@ impl Toasts {
 
     /// Drops the toasts whose time is up at `now` (seconds).
     pub fn expire(&mut self, now: f64) {
-        self.items
-            .retain(|(toast, shown)| shown.is_none_or(|start| now - start < toast.duration));
+        self.items.retain(|item| {
+            item.shown.is_none_or(|start| {
+                !item.toast.duration.is_finite() || now - start < item.toast.duration
+            })
+        });
     }
 
     /// Draws the queue as a stack centred on `anchor`, growing upwards, and
     /// drops expired toasts. `anchor` is usually a point near the bottom of
-    /// the canvas. A click on a toast dismisses it.
+    /// the canvas. A toast wraps onto at most four lines, then offers
+    /// "Show details". Errors and warnings stay until the close button.
     pub fn show(&mut self, ctx: &Context, anchor: egui::Pos2) {
         let now = ctx.input(|i| i.time);
         self.expire(now);
@@ -115,77 +135,142 @@ impl Toasts {
         }
         let theme = Theme::of_ctx(ctx);
         let c = &theme.color;
-        let height = 36.0;
         let gap = theme.space.md;
+        let width = theme.size.toast_width;
+        let pad = theme.space.lg;
+        let text_width = width - pad * 2.0 - theme.size.icon - 28.0;
         let mut dismissed = None;
+        let mut toggle = None;
+        let mut y = anchor.y;
 
-        for (index, (toast, shown)) in self.items.iter_mut().rev().enumerate() {
-            let start = *shown.get_or_insert(now);
-            let remaining = toast.duration - (now - start);
-            let opacity = (remaining / FADE).clamp(0.0, 1.0) as f32;
-            let center = anchor - Vec2::new(0.0, index as f32 * (height + gap) + height / 2.0);
+        // Newest sits closest to the anchor.
+        for index in (0..self.items.len()).rev() {
+            let item = &mut self.items[index];
+            let start = *item.shown.get_or_insert(now);
+            let opacity = if item.toast.duration.is_finite() {
+                let remaining = item.toast.duration - (now - start);
+                (remaining / FADE).clamp(0.0, 1.0) as f32
+            } else {
+                1.0
+            };
+            let rows = if item.expanded { 12 } else { 4 };
+            let galley = ctx.fonts_mut(|fonts| {
+                let mut job = egui::text::LayoutJob::simple(
+                    item.toast.text.clone(),
+                    theme.body(),
+                    c.text,
+                    text_width.max(0.0),
+                );
+                job.wrap.max_rows = rows;
+                job.wrap.overflow_character = Some('…');
+                fonts.layout_job(job)
+            });
+            let truncated = !item.expanded && galley.elided;
+            let extra = if truncated || item.expanded {
+                18.0
+            } else {
+                0.0
+            };
+            let height = (galley.size().y + pad * 2.0 + extra).max(36.0);
+            y -= height;
+            let origin = egui::pos2(anchor.x - width / 2.0, y);
+            y -= gap;
 
+            let toast_text = item.toast.text.clone();
+            let kind = item.toast.kind;
+            let expanded = item.expanded;
             Area::new(Id::unique(("moshionly-toast", index)))
                 .order(Order::Foreground)
-                .fixed_pos(center)
-                .pivot(Align2::CENTER_CENTER)
+                .fixed_pos(origin)
                 .interactable(true)
                 .show(ctx, |ui| {
                     ui.set_opacity(opacity);
-                    let (icon, ink) = match toast.kind {
-                        ToastKind::Info => (icons::INFO, c.text_secondary),
+                    let (icon, ink) = match kind {
+                        ToastKind::Info => (icons::INFO, c.info),
                         ToastKind::Success => (icons::CHECK_CIRCLE, c.success),
                         ToastKind::Warning => (icons::WARNING, c.warning),
                         ToastKind::Error => (icons::X_CIRCLE, c.danger),
                     };
-                    let max_text = theme.size.toast_width - 56.0;
-                    let galley = paint::elided(ui, &toast.text, theme.body(), c.text, max_text);
-                    let width = galley.size().x + theme.space.lg * 2.0 + theme.size.icon + 8.0;
-                    let (rect, response) =
-                        ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
-                    // Screen readers announce it.
-                    response.widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::Role::Status, true, &toast.text)
-                    });
+                    let outline = if kind == ToastKind::Error {
+                        Stroke::new(1.0, c.danger)
+                    } else {
+                        Stroke::new(1.0, c.border)
+                    };
+                    let (rect, _) =
+                        ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
+                    response_info(ui, rect, &toast_text);
                     paint::shadows(ui.painter(), rect, theme.radius.md, &theme.shadow.float);
-                    paint::panel(
-                        ui.painter(),
-                        rect,
-                        theme.radius.md,
-                        c.raised,
-                        Stroke::new(1.0, c.border),
-                    );
+                    paint::panel(ui.painter(), rect, theme.radius.md, c.raised, outline);
                     icons::paint(
                         ui.painter(),
                         egui::pos2(
-                            rect.left() + theme.space.lg + theme.size.icon / 2.0,
-                            rect.center().y,
+                            rect.left() + pad + theme.size.icon / 2.0,
+                            rect.top() + pad + 8.0,
                         ),
                         icon,
                         theme.size.icon,
                         ink,
                     );
-                    let text_rect = egui::Rect::from_min_max(
-                        egui::pos2(
-                            rect.left() + theme.space.lg + theme.size.icon + 8.0,
-                            rect.top(),
-                        ),
-                        rect.max,
+                    let close = egui::Rect::from_min_size(
+                        egui::pos2(rect.right() - pad - 16.0, rect.top() + pad - 2.0),
+                        Vec2::splat(16.0),
                     );
-                    paint::galley_in(ui.painter(), text_rect, Align2::LEFT_CENTER, galley);
-                    if response.clicked() {
+                    let close_response =
+                        ui.interact(close, ui.scope_id().with("close"), Sense::click());
+                    icons::paint(
+                        ui.painter(),
+                        close.center(),
+                        icons::X,
+                        12.0,
+                        c.text_secondary,
+                    );
+                    if close_response.clicked() {
                         dismissed = Some(index);
+                    }
+                    let text_rect = egui::Rect::from_min_max(
+                        egui::pos2(rect.left() + pad + theme.size.icon + 8.0, rect.top() + pad),
+                        egui::pos2(close.left() - 4.0, rect.top() + pad + galley.size().y),
+                    );
+                    ui.painter().galley(text_rect.min, galley, c.text);
+                    if truncated || expanded {
+                        let link = if expanded {
+                            "Hide details"
+                        } else {
+                            "Show details"
+                        };
+                        let link_rect = egui::Rect::from_min_max(
+                            egui::pos2(text_rect.left(), text_rect.bottom() + 2.0),
+                            egui::pos2(text_rect.right(), text_rect.bottom() + 18.0),
+                        );
+                        let link_response =
+                            ui.interact(link_rect, ui.scope_id().with("details"), Sense::click());
+                        paint::text_in(
+                            ui,
+                            link_rect,
+                            Align2::LEFT_CENTER,
+                            link,
+                            theme.small(),
+                            c.accent_text,
+                        );
+                        if link_response.clicked() {
+                            toggle = Some(index);
+                        }
                     }
                 });
         }
 
         if let Some(index) = dismissed {
-            let position = self.items.len() - 1 - index;
-            self.items.remove(position);
+            self.items.remove(index);
+        } else if let Some(index) = toggle {
+            self.items[index].expanded = !self.items[index].expanded;
         }
-        // Keep animating until the queue is empty.
         ctx.request_repaint_after(std::time::Duration::from_millis(50));
     }
+}
+
+fn response_info(ui: &egui::Ui, rect: egui::Rect, text: &str) {
+    let response = ui.interact(rect, ui.scope_id().with("body"), Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Status, true, text));
 }
 
 #[cfg(test)]
@@ -210,15 +295,16 @@ mod tests {
         // Not shown yet: nothing expires.
         toasts.expire(1000.0);
         assert_eq!(toasts.iter().count(), 2);
-        for (_, shown) in &mut toasts.items {
-            *shown = Some(10.0);
+        for item in &mut toasts.items {
+            item.shown = Some(10.0);
         }
-        toasts.expire(13.9);
+        toasts.expire(15.9);
         assert_eq!(toasts.iter().count(), 2);
-        toasts.expire(14.1);
+        toasts.expire(16.1);
         assert_eq!(toasts.iter().count(), 1);
         assert_eq!(toasts.iter().next().unwrap().kind, ToastKind::Error);
-        toasts.expire(17.1);
-        assert!(toasts.is_empty());
+        // Errors stay until they are dismissed.
+        toasts.expire(100.0);
+        assert_eq!(toasts.iter().count(), 1);
     }
 }

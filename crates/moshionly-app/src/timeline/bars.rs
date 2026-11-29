@@ -3,7 +3,7 @@
 use egui::{Align2, Color32, Painter, Rect, Stroke, Ui, pos2};
 
 use crate::{
-    theme::{Theme, Tone},
+    theme::{Theme, icons},
     widgets::paint,
 };
 
@@ -20,18 +20,18 @@ pub(super) struct BarLook {
     pub fixed: bool,
 }
 
-/// Paints one action bar: a rounded tile in its tone with the action's name
-/// and, unless it is fixed, a grip mark at each end.
+/// Paints one action bar: a neutral rounded tile, a small icon for the
+/// action's type, and the action's name. Selection is the only colour.
 pub(super) fn paint_bar(
     ui: &Ui,
     painter: &Painter,
     rect: Rect,
     label: &str,
-    tone: Tone,
+    icon: Option<&str>,
     look: BarLook,
 ) {
     let theme = Theme::of(ui);
-    let t = theme.color.tone(tone);
+    let c = &theme.color;
     let fade = |color: Color32| {
         if look.faded {
             color.gamma_multiply(0.45)
@@ -40,11 +40,11 @@ pub(super) fn paint_bar(
         }
     };
     let (fill, outline, ink) = if look.selected {
-        (t.solid, t.solid, t.on_solid)
+        (c.accent_soft, c.accent, c.text)
     } else if look.hovered {
-        (t.soft, t.solid, t.text)
+        (c.timeline_bar, c.accent, c.text)
     } else {
-        (t.soft, t.outline, t.text)
+        (c.timeline_bar, c.timeline_bar_border, c.text)
     };
     paint::panel(
         painter,
@@ -59,9 +59,9 @@ pub(super) fn paint_bar(
     let grips = rect.width() >= 28.0 && !look.fixed;
     if grips {
         let grip_ink = fade(if look.selected {
-            t.on_solid.gamma_multiply(0.7)
+            c.accent
         } else {
-            t.outline
+            c.timeline_bar_border
         });
         for x in [rect.left() + grip_inset, rect.right() - grip_inset] {
             painter.vline(
@@ -72,8 +72,13 @@ pub(super) fn paint_bar(
         }
     }
 
-    // The name, when the bar is long enough to say something.
-    let pad = if grips { grip_inset + 6.0 } else { 6.0 };
+    // The type's icon, then the name when the bar is long enough.
+    let mut pad = if grips { grip_inset + 6.0 } else { 6.0 };
+    if let Some(icon) = icon {
+        let at = pos2(rect.left() + pad + 6.0, rect.center().y);
+        icons::paint(painter, at, icon, 12.0, fade(ink));
+        pad += 16.0;
+    }
     let text_rect = Rect::from_min_max(
         pos2(rect.left() + pad, rect.top()),
         pos2(rect.right() - pad, rect.bottom()),
@@ -100,14 +105,14 @@ pub(super) fn paint_bar(
 /// first start to the last end of the layer's actions.
 pub(super) fn paint_summary(ui: &Ui, painter: &Painter, rect: Rect, look: BarLook) {
     let theme = Theme::of(ui);
-    let t = theme.color.tone(Tone::Neutral);
+    let c = &theme.color;
     let fade = if look.faded { 0.45 } else { 1.0 };
     let (fill, outline) = if look.selected {
-        (theme.color.accent, theme.color.accent)
+        (c.accent_soft, c.accent)
     } else if look.hovered {
-        (t.soft, t.solid)
+        (c.timeline_bar, c.border_strong)
     } else {
-        (t.soft, t.outline)
+        (c.timeline_bar, c.timeline_bar_border)
     };
     // Slimmer than an action bar, so the two kinds of row read differently.
     let slim = rect.shrink2(egui::vec2(0.0, 5.0));

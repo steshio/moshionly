@@ -1,11 +1,11 @@
 //! Small pieces shared by the parts of the shell.
 
-use egui::{Align, Color32, Layout, Rect, Ui, UiBuilder, pos2};
+use egui::{Align, Color32, Layout, Rect, Sense, Stroke, Ui, UiBuilder, pos2};
 
 use crate::{
     commands::{CommandId, CommandRegistry},
     theme::Theme,
-    widgets::MenuItem,
+    widgets::{MenuItem, paint},
 };
 
 /// Fills `rect` and runs `add` in a child that is laid out top to bottom,
@@ -27,6 +27,33 @@ pub fn panel<R>(
     child.set_clip_rect(rect.intersect(ui.clip_rect()));
     child.spacing_mut().item_spacing.y = 0.0;
     add(&mut child)
+}
+
+/// A panel floating over the canvas: rounded, with a shadow and a hairline.
+pub fn floating_panel<R>(
+    ui: &mut Ui,
+    id_salt: &str,
+    rect: Rect,
+    add: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    let theme = Theme::of(ui);
+    let c = &theme.color;
+    paint::shadows(ui.painter(), rect, theme.radius.lg, &theme.shadow.float);
+    paint::panel(
+        ui.painter(),
+        rect,
+        theme.radius.lg,
+        c.surface,
+        Stroke::new(1.0, c.border),
+    );
+    // The canvas is full-bleed underneath. This catches clicks on empty
+    // panel space so they do not deselect or move a scene.
+    let _ = ui.interact(
+        rect,
+        ui.scope_id().with((id_salt, "block")),
+        Sense::click_and_drag(),
+    );
+    panel(ui, id_salt, rect, Color32::TRANSPARENT, add)
 }
 
 /// Which side of a rectangle a hairline is drawn on.

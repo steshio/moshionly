@@ -28,6 +28,7 @@ use moshionly_core::{Document, NodeId, build};
 use moshionly_export::media::{MediaTools, SoundDecoder};
 use moshionly_render::{FontLibrary, Renderer};
 
+use self::files::PathPrompt;
 use self::{
     canvas_panel::CanvasDrag,
     parts::{Edge, edge_line},
@@ -38,7 +39,7 @@ pub use self::{
     files::{Answer, FileAction, carry_on},
     inspector::{InspectorState, InspectorTab},
     layers_panel::LayersTab,
-    layout::{CANVAS_MIN, PanelLimits, PanelSizes, ShellLayout},
+    layout::{CANVAS_MIN, LayoutStyle, PanelLimits, PanelSizes, ShellLayout},
     tool_bar::Tool,
 };
 use crate::host::HostWork;
@@ -93,6 +94,12 @@ pub struct Shell {
     camera: Camera,
     /// The canvas rectangle of the last frame; `None` before the first one.
     canvas: Option<Rect>,
+    /// The part of the canvas not covered by panels, for zoom to fit.
+    clear: Option<Rect>,
+    /// Panel sizes or the layout changed and should be written out.
+    settings_changed: bool,
+    /// A path to type because the file dialog could not open.
+    path_prompt: Option<PathPrompt>,
     /// The camera has been fitted to the document since it was opened.
     fitted: bool,
     /// Set when the top bar is also the window's title area: the room to
@@ -271,6 +278,9 @@ impl Shell {
             timeline: TimelineState::default(),
             camera: Camera::default(),
             canvas: None,
+            clear: None,
+            settings_changed: false,
+            path_prompt: None,
             fitted: false,
             title_inset: None,
             editor: Editor::new(session, renderer),
@@ -483,7 +493,16 @@ impl Shell {
         let theme = Theme::of(ui);
         let c = &theme.color;
         let window = ctx.content_rect();
-        let layout = ShellLayout::compute(window, &self.settings.panels, &theme.size);
+        let layout = ShellLayout::arrange(
+            window,
+            &self.settings.panels,
+            &theme.size,
+            self.settings.layout,
+        );
+        let floating = self.settings.layout == LayoutStyle::Floating;
+        if floating {
+            ui.painter().rect_filled(window, 0.0, c.canvas);
+        }
         let mut requested: Vec<CommandId> = Vec::new();
         // Escape closes an open menu or the palette, and ends a path or text
         // being edited, before it means anything else.
@@ -496,7 +515,8 @@ impl Shell {
             || self.list_drag.is_some()
             || self.component_drag.is_some()
             || self.connect_open
-            || self.export.is_some();
+            || self.export.is_some()
+            || self.path_prompt.is_some();
 
         self.now = ctx.input(|i| i.time);
         self.editor.attach(&ctx);
@@ -526,7 +546,7 @@ impl Shell {
         self.pen_keys(&ctx);
 
         // The canvas first, so the panels' edges are drawn over it.
-        requested.extend(self.canvas_panel(ui, layout.canvas));
+        requested.extend(self.canvas_panel(ui, layout.canvas, layout.clear));
 
         // In full screen the window's buttons are hidden, so the inset goes.
         let fullscreen = ctx.input(|i| i.viewport().fullscreen == Some(true));
@@ -543,6 +563,7 @@ impl Shell {
             agents: AgentLight::of(self.server.status()),
             agents_status: &agents_status,
             theme_mode: self.settings.theme,
+            layout: self.settings.layout,
             commands: &self.commands,
             leading_inset: self.title_inset.filter(|_| !fullscreen).unwrap_or(0.0),
             drags_window: self.title_inset.is_some(),
@@ -564,7 +585,7 @@ impl Shell {
         }
 
         let reveal = self.reveal_row.take();
-        let layers = parts::panel(ui, "layers", layout.left, c.surface, |ui| {
+        let layers = paint_side(ui, floating, "layers", layout.left, |ui| {
             layers_panel::layers_panel(
                 ui,
                 &mut layers_panel::LayersPanel {
@@ -580,7 +601,9 @@ impl Shell {
                 },
             )
         });
-        edge_line(ui, layout.left, Edge::Right);
+        if !floating {
+            edge_line(ui, layout.left, Edge::Right);
+        }
         requested.extend(layers.commands);
         if let Some(message) = layers.error {
             self.toasts.push(Toast::error(message));
@@ -605,10 +628,12 @@ impl Shell {
         }
 
         let canvas_gesture = self.canvas_gesture();
-        let inspected = parts::panel(ui, "inspector", layout.right, c.surface, |ui| {
+        let inspected = paint_side(ui, floating, "inspector", layout.right, |ui| {
             inspector::inspector(ui, &mut self.inspector, &mut self.editor, canvas_gesture)
         });
-        edge_line(ui, layout.right, Edge::Left);
+        if !floating {
+            edge_line(ui, layout.right, Edge::Left);
+        }
         if let Some(message) = inspected.error {
             self.toasts.push(Toast::error(message));
         }
@@ -638,15 +663,22 @@ impl Shell {
         self.connect_dialog(&ctx);
         self.export_dialog(&ctx);
         self.unsaved_prompt(&ctx);
+        self.path_prompt(&ctx);
         if !self.palette.is_open() {
             self.nudge(&ctx);
         }
-        requested.extend(
-            self.commands
-                .triggered(&ctx)
-                .into_iter()
-                .filter(|id| !(overlay_open && *id == CommandId::Deselect)),
-        );
+        let palette_open = self.palette.is_open();
+        requested.extend(self.commands.triggered(&ctx).into_iter().filter(|id| {
+            if overlay_open && *id == CommandId::Deselect {
+                return false;
+            }
+            // Letters typed into the palette must not also switch tools on
+            // the frame focus is still moving to the search field.
+            if palette_open && id.category() == crate::commands::Category::Tools {
+                return false;
+            }
+            true
+        }));
         let mut output = ShellOutput::default();
         for id in requested {
             if !self.run(&ctx, id) {
@@ -707,10 +739,16 @@ impl Shell {
     /// Asks for images and places them on the current artboard.
     fn import_image_dialog(&mut self) {
         self.editor.tool = Tool::Select;
-        if let Some(paths) = self.dialogs.import_images() {
-            let paths: Vec<&std::path::Path> =
-                paths.iter().map(std::path::PathBuf::as_path).collect();
-            self.import_images(&paths, None);
+        match self.dialogs.import_images_answer() {
+            crate::dialogs::DialogAnswer::Chosen(paths) => {
+                let paths: Vec<&std::path::Path> =
+                    paths.iter().map(std::path::PathBuf::as_path).collect();
+                self.import_images(&paths, None);
+            }
+            crate::dialogs::DialogAnswer::Cancelled => {}
+            crate::dialogs::DialogAnswer::Unavailable => {
+                self.ask_for_path(files::PathJob::ImportImages, String::new());
+            }
         }
     }
 
@@ -722,10 +760,16 @@ impl Shell {
             self.toasts.push(Toast::info(crate::media::FFMPEG_NEEDED));
             return;
         }
-        if let Some(paths) = self.dialogs.import_media() {
-            let paths: Vec<&std::path::Path> =
-                paths.iter().map(std::path::PathBuf::as_path).collect();
-            self.import_media(&paths, None);
+        match self.dialogs.import_media_answer() {
+            crate::dialogs::DialogAnswer::Chosen(paths) => {
+                let paths: Vec<&std::path::Path> =
+                    paths.iter().map(std::path::PathBuf::as_path).collect();
+                self.import_media(&paths, None);
+            }
+            crate::dialogs::DialogAnswer::Cancelled => {}
+            crate::dialogs::DialogAnswer::Unavailable => {
+                self.ask_for_path(files::PathJob::ImportMedia, String::new());
+            }
         }
     }
 
@@ -771,11 +815,15 @@ impl Shell {
             self.toasts.push(Toast::info(crate::media::FFMPEG_NEEDED));
             return;
         };
-        let Some(path) = self
-            .dialogs
-            .import_media()
-            .and_then(|paths| paths.into_iter().next())
-        else {
+        let path = match self.dialogs.import_media_answer() {
+            crate::dialogs::DialogAnswer::Chosen(paths) => paths.into_iter().next(),
+            crate::dialogs::DialogAnswer::Cancelled => None,
+            crate::dialogs::DialogAnswer::Unavailable => {
+                self.ask_for_path(files::PathJob::ReplaceMedia(ids.to_vec()), String::new());
+                None
+            }
+        };
+        let Some(path) = path else {
             return;
         };
         let probe = std::sync::Arc::new(crate::media::FfmpegProbe::with_tools(tools));
@@ -799,11 +847,15 @@ impl Shell {
             })
             .cloned()
             .collect();
-        let Some(path) = self
-            .dialogs
-            .import_images()
-            .and_then(|paths| paths.into_iter().next())
-        else {
+        let path = match self.dialogs.import_images_answer() {
+            crate::dialogs::DialogAnswer::Chosen(paths) => paths.into_iter().next(),
+            crate::dialogs::DialogAnswer::Cancelled => None,
+            crate::dialogs::DialogAnswer::Unavailable => {
+                self.ask_for_path(files::PathJob::ReplaceImage, String::new());
+                None
+            }
+        };
+        let Some(path) = path else {
             return;
         };
         if let Err(problem) = self.editor.replace_image(&images, &path) {
@@ -918,7 +970,6 @@ impl Shell {
 
     /// The timeline at the bottom: the current artboard's actions.
     fn timeline_panel(&mut self, ui: &mut Ui, layout: &ShellLayout) {
-        let c = &Theme::of(ui).color;
         let document = std::sync::Arc::clone(self.editor.document());
         let artboard = self.editor.artboard().cloned();
         let groups = artboard
@@ -970,7 +1021,8 @@ impl Shell {
                     .then(|| clip_key(id, node.node_type()))
             }))
             .collect();
-        let timeline = parts::panel(ui, "timeline", layout.timeline, c.surface, |ui| {
+        let floating = self.settings.layout == LayoutStyle::Floating;
+        let timeline = paint_side(ui, floating, "timeline", layout.timeline, |ui| {
             Timeline::new(&mut self.timeline, &groups)
                 .selection(&selected_bars)
                 .selected_group(selected_layer.as_ref())
@@ -982,7 +1034,9 @@ impl Shell {
                 .snapping(self.snapping)
                 .show(ui, layout.timeline)
         });
-        edge_line(ui, layout.timeline, Edge::Top);
+        if self.settings.layout != LayoutStyle::Floating {
+            edge_line(ui, layout.timeline, Edge::Top);
+        }
         self.timeline_layout = Some(timeline.layout);
         for event in timeline.events {
             self.timeline_event(event);
@@ -1246,24 +1300,27 @@ impl Shell {
     /// The draggable edges between the panels.
     fn splitters(&mut self, ui: &mut Ui, window: Rect, layout: &ShellLayout) {
         let size = &Theme::of(ui).size;
-        let limits = ShellLayout::limits(window, &self.settings.panels, size);
+        let limits =
+            ShellLayout::limits_for(window, &self.settings.panels, size, self.settings.layout);
         let defaults = PanelSizes::default();
         let panels = &mut self.settings.panels;
+        let mut resized = false;
 
         // Each splitter works on the size the panel has on screen, which can
         // be smaller than the remembered one in a small window. The
         // remembered size only changes when the user drags.
-        let drag = |ui: &mut Ui,
-                    salt: &str,
-                    edge: Rect,
-                    grow: Grow,
-                    shown: f32,
-                    stored: &mut f32,
-                    range: std::ops::RangeInclusive<f32>,
-                    default: f32| {
+        let mut drag = |ui: &mut Ui,
+                        salt: &str,
+                        edge: Rect,
+                        grow: Grow,
+                        shown: f32,
+                        stored: &mut f32,
+                        range: std::ops::RangeInclusive<f32>,
+                        default: f32| {
             let mut value = shown;
             if splitter(ui, salt, edge, grow, &mut value, range, default).changed() {
                 *stored = value;
+                resized = true;
             }
         };
 
@@ -1312,6 +1369,9 @@ impl Shell {
                 defaults.chat,
             );
         }
+        if resized {
+            self.settings_changed = true;
+        }
     }
 
     /// Whether Delete, Duplicate, Group and Ungroup work on the selected
@@ -1337,6 +1397,8 @@ impl Shell {
             CommandId::ThemeSystem => self.set_theme(ctx, ThemeMode::System),
             CommandId::ThemeLight => self.set_theme(ctx, ThemeMode::Light),
             CommandId::ThemeDark => self.set_theme(ctx, ThemeMode::Dark),
+            CommandId::LayoutFloating => self.set_layout(LayoutStyle::Floating),
+            CommandId::LayoutDocked => self.set_layout(LayoutStyle::Docked),
             CommandId::CommandPalette => self.palette.toggle(),
             CommandId::Undo => self.undo_or_redo(true),
             CommandId::Redo => self.undo_or_redo(false),
@@ -1588,18 +1650,59 @@ impl Shell {
     /// the tool bar, with room for the artboard names above.
     fn fit(&mut self, canvas: Rect, world: Rect) {
         let theme = Theme::light();
-        let margin = theme.space.xxl * 2.0;
-        let bottom = theme.size.tool_bar + theme.size.tool_bar_inset + theme.space.xxl;
+        let clear = self
+            .clear
+            .filter(|rect| rect.width() > 8.0 && rect.height() > 8.0)
+            .unwrap_or(canvas);
+        let margin = theme.space.lg;
+        let bottom = theme.size.tool_bar + theme.size.tool_bar_inset + theme.space.md;
         let area = Rect::from_min_max(
-            pos2(canvas.left() + margin, canvas.top() + margin),
-            pos2(canvas.right() - margin, canvas.bottom() - bottom),
+            pos2(clear.left() + margin, clear.top() + margin),
+            pos2(
+                clear.right() - margin,
+                (clear.bottom() - bottom).max(clear.top() + margin),
+            ),
         );
+        let area = if area.width() > 8.0 && area.height() > 8.0 {
+            area
+        } else {
+            clear
+        };
         self.camera.fit(canvas, area, world);
+    }
+
+    /// True once, after panel sizes or the layout changed, so they can be saved.
+    pub fn take_settings_changed(&mut self) -> bool {
+        std::mem::take(&mut self.settings_changed)
+    }
+
+    fn set_layout(&mut self, style: LayoutStyle) {
+        if self.settings.layout != style {
+            self.settings.layout = style;
+            self.fitted = false;
+            self.settings_changed = true;
+        }
     }
 
     fn set_theme(&mut self, ctx: &Context, mode: ThemeMode) {
         self.settings.theme = mode;
+        self.settings_changed = true;
         theme::set_mode(ctx, mode);
+    }
+}
+
+/// A side panel, docked flush or floating over the canvas.
+fn paint_side<R>(
+    ui: &mut Ui,
+    floating: bool,
+    id: &str,
+    rect: Rect,
+    add: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    if floating {
+        parts::floating_panel(ui, id, rect, add)
+    } else {
+        parts::panel(ui, id, rect, Theme::of(ui).color.surface, add)
     }
 }
 

@@ -25,6 +25,18 @@ pub const VIDEO_EXTENSIONS: [&str; 5] = ["mp4", "mov", "m4v", "webm", "mkv"];
 /// Sound formats offered for import.
 pub const SOUND_EXTENSIONS: [&str; 8] = ["mp3", "wav", "m4a", "aac", "flac", "ogg", "aif", "aiff"];
 
+/// What a file dialog answered. Cancelling stays quiet. [`Unavailable`]
+/// means the system could not show a dialog at all.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DialogAnswer<T> {
+    /// The person chose this.
+    Chosen(T),
+    /// The person dismissed the dialog.
+    Cancelled,
+    /// No file chooser could be opened.
+    Unavailable,
+}
+
 /// The questions the editor asks with a file dialog.
 pub trait Dialogs {
     /// Which project to open.
@@ -44,6 +56,48 @@ pub trait Dialogs {
     fn export_to(&self, suggested_name: &str, format: Format) -> Option<PathBuf> {
         let _ = (suggested_name, format);
         None
+    }
+
+    /// [`open_project`](Self::open_project), telling a cancel apart from a
+    /// dialog that could not open. The default treats `None` as a cancel,
+    /// which is what tests want.
+    fn open_project_answer(&self) -> DialogAnswer<PathBuf> {
+        match self.open_project() {
+            Some(path) => DialogAnswer::Chosen(path),
+            None => DialogAnswer::Cancelled,
+        }
+    }
+
+    /// [`save_project`](Self::save_project), with the same distinction.
+    fn save_project_answer(&self, suggested_name: &str) -> DialogAnswer<PathBuf> {
+        match self.save_project(suggested_name) {
+            Some(path) => DialogAnswer::Chosen(path),
+            None => DialogAnswer::Cancelled,
+        }
+    }
+
+    /// [`import_images`](Self::import_images), with the same distinction.
+    fn import_images_answer(&self) -> DialogAnswer<Vec<PathBuf>> {
+        match self.import_images() {
+            Some(paths) => DialogAnswer::Chosen(paths),
+            None => DialogAnswer::Cancelled,
+        }
+    }
+
+    /// [`import_media`](Self::import_media), with the same distinction.
+    fn import_media_answer(&self) -> DialogAnswer<Vec<PathBuf>> {
+        match self.import_media() {
+            Some(paths) => DialogAnswer::Chosen(paths),
+            None => DialogAnswer::Cancelled,
+        }
+    }
+
+    /// [`export_to`](Self::export_to), with the same distinction.
+    fn export_to_answer(&self, suggested_name: &str, format: Format) -> DialogAnswer<PathBuf> {
+        match self.export_to(suggested_name, format) {
+            Some(path) => DialogAnswer::Chosen(path),
+            None => DialogAnswer::Cancelled,
+        }
     }
 }
 
@@ -70,6 +124,77 @@ impl Dialogs for NativeDialogs {
 
     fn export_to(&self, suggested_name: &str, format: Format) -> Option<PathBuf> {
         export_to(suggested_name, format)
+    }
+
+    fn open_project_answer(&self) -> DialogAnswer<PathBuf> {
+        ask(open_project)
+    }
+
+    fn save_project_answer(&self, suggested_name: &str) -> DialogAnswer<PathBuf> {
+        let name = suggested_name.to_owned();
+        ask(move || save_project(&name))
+    }
+
+    fn import_images_answer(&self) -> DialogAnswer<Vec<PathBuf>> {
+        ask(import_images)
+    }
+
+    fn import_media_answer(&self) -> DialogAnswer<Vec<PathBuf>> {
+        ask(import_media)
+    }
+
+    fn export_to_answer(&self, suggested_name: &str, format: Format) -> DialogAnswer<PathBuf> {
+        let name = suggested_name.to_owned();
+        ask(move || export_to(&name, format))
+    }
+}
+
+/// Runs a dialog when a file chooser can be shown. Without one, the call
+/// is not made: it would fail the same way a cancel does, and the person
+/// would see nothing.
+fn ask<T>(run: impl FnOnce() -> Option<T>) -> DialogAnswer<T> {
+    if !chooser_available() {
+        return DialogAnswer::Unavailable;
+    }
+    match run() {
+        Some(value) => DialogAnswer::Chosen(value),
+        None => DialogAnswer::Cancelled,
+    }
+}
+
+/// Whether the operating system can show a file dialog.
+///
+/// On Linux, `rfd` uses the desktop portal. If that service is not running
+/// the dialog returns nothing, which looks exactly like a cancel.
+fn chooser_available() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        portal_owns("org.freedesktop.portal.Desktop")
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        true
+    }
+}
+
+/// Whether `name` is owned on the session bus. A missing `dbus-send` counts
+/// as available, so a machine we cannot ask does not grow a fake error.
+#[cfg(target_os = "linux")]
+fn portal_owns(name: &str) -> bool {
+    let output = std::process::Command::new("dbus-send")
+        .args([
+            "--session",
+            "--dest=org.freedesktop.DBus",
+            "--type=method_call",
+            "--print-reply",
+            "/org/freedesktop/DBus",
+            "org.freedesktop.DBus.NameHasOwner",
+            &format!("string:{name}"),
+        ])
+        .output();
+    match output {
+        Ok(output) => String::from_utf8_lossy(&output.stdout).contains("boolean true"),
+        Err(_) => true,
     }
 }
 

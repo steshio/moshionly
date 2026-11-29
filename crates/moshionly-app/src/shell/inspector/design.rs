@@ -741,7 +741,7 @@ fn paint_rows(ui: &mut Ui, name: &str, paint: &Paint, mixed: bool, changes: &mut
         Paint::Gradient(gradient) => {
             for (at, stop) in gradient.stops().iter().enumerate() {
                 let mut picked = rgba(stop.color);
-                let label = format!("Stop {} · {}%", at + 1, (stop.offset * 100.0).round());
+                let label = format!("Stop {}", at + 1);
                 // Each stop has widgets of its own: one name for all of them
                 // would make them share a picker and a hex field.
                 let stop_name = format!("Gradient stop {}", at + 1);

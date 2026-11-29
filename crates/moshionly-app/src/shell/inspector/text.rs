@@ -157,21 +157,17 @@ pub(super) fn text_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspect
             });
             let mut weighed = false;
             let mut sized = None;
+            // Weight gets the whole row: "Semibold · 600" does not fit in half of it.
             control_row(ui, |ui| {
-                pair(
-                    ui,
-                    |ui| {
-                        weighed = Dropdown::new(&mut weight_value, "Weight", &weight_options)
-                            .mixed(weight.as_ref().is_some_and(|w| w.is_mixed()))
-                            .show(ui)
-                            .changed();
-                    },
-                    |ui| {
-                        sized = Some(numeric(ui, &size, "Font size", |f| {
-                            f.icon(icons::TEXT_T).silent_unit("px").range(1.0..=4096.0)
-                        }));
-                    },
-                );
+                weighed = Dropdown::new(&mut weight_value, "Weight", &weight_options)
+                    .mixed(weight.as_ref().is_some_and(|w| w.is_mixed()))
+                    .show(ui)
+                    .changed();
+            });
+            control_row(ui, |ui| {
+                sized = Some(numeric(ui, &size, "Font size", |f| {
+                    f.icon(icons::TEXT_T).silent_unit("px").range(1.0..=4096.0)
+                }));
             });
             if weighed {
                 changes.push(TextChange::Weight(weight_value));

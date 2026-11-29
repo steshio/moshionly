@@ -30,11 +30,12 @@ use crate::text::{self, LayoutCache};
 /// The family text falls back to: Inter, which is bundled.
 pub const DEFAULT_FAMILY: &str = "Inter";
 
-/// The font files bundled into the crate: Inter in three weights.
-const BUNDLED: [&[u8]; 3] = [
+/// The font files bundled into the crate: Inter in four weights.
+const BUNDLED: [&[u8]; 4] = [
     include_bytes!("../assets/fonts/Inter-Regular.ttf"),
     include_bytes!("../assets/fonts/Inter-Medium.ttf"),
     include_bytes!("../assets/fonts/Inter-SemiBold.ttf"),
+    include_bytes!("../assets/fonts/Inter-Bold.ttf"),
 ];
 
 /// How many faces one font collection file (`.ttc`) may add.
@@ -347,14 +348,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn inter_is_bundled_in_three_weights() {
+    fn inter_is_bundled_in_four_weights() {
         let library = FontLibrary::bundled();
         assert!(!library.uses_system_fonts());
         assert_eq!(
             library.families(),
             [FontFamily {
                 name: "Inter".into(),
-                weights: vec![400, 500, 600],
+                weights: vec![400, 500, 600, 700],
                 italic: false,
                 registered: true,
             }]
@@ -392,7 +393,7 @@ mod tests {
         );
         // Every clone sees it, and layouts made before can tell.
         assert!(shared.state().generation > before);
-        assert_eq!(shared.families()[0].weights, [400, 500, 600]);
+        assert_eq!(shared.families()[0].weights, [400, 500, 600, 700]);
     }
 
     #[test]

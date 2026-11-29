@@ -50,7 +50,7 @@ pub const APP_ICON_SET: [(&str, u32); 10] = [
 /// three light bars.
 pub fn paint_mark(painter: &Painter, rect: Rect, theme: &Theme) {
     let side = rect.width().min(rect.height());
-    painter.rect_filled(rect, corner(side * TILE_RADIUS), theme.color.accent);
+    painter.rect_filled(rect, corner(side * TILE_RADIUS), theme.color.mark);
     for [x, y, w, h] in BARS {
         let bar = Rect::from_min_size(
             rect.min + Vec2::new(x * side, y * side),
@@ -86,8 +86,8 @@ fn mark_rgba(size: u32, margin: f32) -> Vec<u8> {
     canvas.fill_gradient(
         tile,
         tile_side * TILE_RADIUS,
-        mix(theme.color.accent, Color32::WHITE, 0.16),
-        theme.color.accent_pressed,
+        mix(theme.color.mark, Color32::WHITE, 0.16),
+        theme.color.mark_pressed,
     );
     for [x, y, w, h] in BARS {
         let bar = Rect::from_min_size(

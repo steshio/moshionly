@@ -160,13 +160,10 @@ pub fn in_list_order(document: &Document, ids: &[NodeId]) -> Vec<NodeId> {
     let mut listed: Vec<NodeId> = Vec::with_capacity(ids.len());
     let wanted: HashSet<&NodeId> = ids.iter().collect();
     for artboard in document.artboards() {
-        let mut layers: Vec<&NodeId> = document
-            .walk(artboard, Family::Layer)
-            .map(|(_, node)| &node.id)
-            .filter(|id| wanted.contains(id))
-            .collect();
-        layers.reverse();
-        listed.extend(layers.into_iter().cloned());
+        // The layer list is front to back, and a group comes before the
+        // layers inside it. Reversing the whole walk put a child ahead of
+        // its group.
+        push_front_first(document, artboard, &wanted, &mut listed);
         if wanted.contains(artboard) {
             listed.push(artboard.clone());
         }
@@ -177,6 +174,23 @@ pub fn in_list_order(document: &Document, ids: &[NodeId]) -> Vec<NodeId> {
         }
     }
     listed
+}
+
+/// Selected layers under `parent`, in the layer list's order: front to
+/// back, a parent before its children.
+fn push_front_first(
+    document: &Document,
+    parent: &NodeId,
+    wanted: &HashSet<&NodeId>,
+    listed: &mut Vec<NodeId>,
+) {
+    let children = document.children(parent, Family::Layer);
+    for child in children.iter().rev() {
+        if wanted.contains(child) {
+            listed.push(child.clone());
+        }
+        push_front_first(document, child, wanted, listed);
+    }
 }
 
 /// Edits that add an action of type `ty` to each of `targets`, the first
@@ -921,6 +935,24 @@ mod tests {
         assert_eq!(editor.undo_label().as_deref(), Some("Undo Delete actions"));
     }
 
+    #[test]
+    fn duplicating_a_folder_names_the_copy() {
+        let (mut editor, folder, _) = grouped();
+        editor.select_folder(&folder);
+        let copies = editor.duplicate_actions().unwrap();
+        let copy = copies
+            .iter()
+            .find(|id| {
+                editor
+                    .document()
+                    .get(id)
+                    .is_some_and(|node| node.node_type() == NodeType::AnimationGroup)
+            })
+            .expect("the folder is copied");
+        assert_eq!(editor.document().get(copy).unwrap().name(), "Folder 2");
+        assert_ne!(copy, &folder);
+    }
+
     /// The editor with two fades on the loose rect, grouped in a folder.
     fn grouped() -> (Editor, NodeId, [NodeId; 2]) {
         let mut editor = editor();
@@ -1106,5 +1138,10 @@ mod tests {
             &[id("card"), id("ab"), id("loose"), id("ghost")],
         );
         assert_eq!(ordered, [id("loose"), id("card"), id("ab"), id("ghost")]);
+        // A group stays ahead of a layer inside it.
+        assert_eq!(
+            in_list_order(editor.document(), &[id("dot"), id("card"), id("bg")]),
+            [id("card"), id("dot"), id("bg")]
+        );
     }
 }

@@ -1,6 +1,6 @@
 //! The bundled typefaces and how they are registered with egui.
 //!
-//! - **Inter** (regular, medium, semibold) for all interface text.
+//! - **Inter** (regular, medium, semibold, bold) for all interface text.
 //! - **JetBrains Mono** for numbers that must keep their width: times and
 //!   readouts.
 //! - **Phosphor** for icons.
@@ -15,12 +15,15 @@ use egui::{FontData, FontDefinitions, FontFamily, FontId};
 pub const MEDIUM_FAMILY: &str = "moshionly-medium";
 /// Font family name for semibold interface text.
 pub const SEMIBOLD_FAMILY: &str = "moshionly-semibold";
+/// Font family name for bold interface text.
+pub const BOLD_FAMILY: &str = "moshionly-bold";
 /// Font family name for the icon font.
 pub const ICON_FAMILY: &str = "moshionly-icons";
 
 const INTER_REGULAR: &[u8] = include_bytes!("../../assets/fonts/Inter-Regular.ttf");
 const INTER_MEDIUM: &[u8] = include_bytes!("../../assets/fonts/Inter-Medium.ttf");
 const INTER_SEMIBOLD: &[u8] = include_bytes!("../../assets/fonts/Inter-SemiBold.ttf");
+const INTER_BOLD: &[u8] = include_bytes!("../../assets/fonts/Inter-Bold.ttf");
 const MONO_REGULAR: &[u8] = include_bytes!("../../assets/fonts/JetBrainsMono-Regular.ttf");
 const ICONS: &[u8] = include_bytes!("../../assets/icons/Phosphor.ttf");
 
@@ -34,6 +37,7 @@ pub fn definitions() -> FontDefinitions {
         ("inter", INTER_REGULAR),
         ("inter-medium", INTER_MEDIUM),
         ("inter-semibold", INTER_SEMIBOLD),
+        ("inter-bold", INTER_BOLD),
         ("mono", MONO_REGULAR),
         ("icons", ICONS),
     ] {
@@ -56,6 +60,10 @@ pub fn definitions() -> FontDefinitions {
     fonts.families.insert(
         FontFamily::Name(SEMIBOLD_FAMILY.into()),
         stack(&["inter-semibold", "icons"]),
+    );
+    fonts.families.insert(
+        FontFamily::Name(BOLD_FAMILY.into()),
+        stack(&["inter-bold", "icons"]),
     );
     fonts
         .families

@@ -127,7 +127,15 @@ impl Editor {
     /// The box the selection handles go on: the selected node's own box,
     /// or for several the rectangle around them all.
     pub fn selection_box(&mut self) -> Option<OrientedBox> {
-        let ids = self.selection.ids().to_vec();
+        // A hidden layer stays selected, but it draws nothing on the canvas:
+        // no outline and no handles until it is shown again.
+        let ids: Vec<NodeId> = self
+            .selection
+            .ids()
+            .iter()
+            .filter(|id| !selection::is_hidden(&self.document, id))
+            .cloned()
+            .collect();
         match ids.as_slice() {
             [] => None,
             [only] => self.box_of(only),

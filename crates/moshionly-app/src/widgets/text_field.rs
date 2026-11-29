@@ -95,11 +95,14 @@ impl<'a> TextField<'a> {
             c.well
         };
         let outline = if focused {
-            Stroke::new(1.0, c.focus_ring)
+            Stroke::new(1.0, c.border_strong)
         } else {
             Stroke::NONE
         };
         paint::panel(ui.painter(), rect, theme.radius.sm, fill, outline);
+        if focused {
+            paint::focus_ring(ui.painter(), rect, theme.radius.sm, c.focus_ring);
+        }
 
         let mut left = rect.left() + theme.space.md;
         if let Some(icon) = self.icon {

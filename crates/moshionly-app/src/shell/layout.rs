@@ -1,18 +1,23 @@
 //! Where the parts of the window go.
 //!
+//! Floating is the default: panels sit over a full-bleed canvas with a 12px
+//! gap from the window edges and from each other, and the side panels run
+//! the full height. Docked is the older tiling, kept so the layout can
+//! switch back without rewriting the panels.
+//!
 //! ```text
-//! +---------------------------------------------------+--------+
-//! | top bar                                                    |
-//! +---------+-----------------------------+-----------+--------+
-//! | layers  |           canvas            | inspector |  chat  |
-//! |         |                             |           |        |
-//! +---------+-----------------------------+-----------+        |
-//! | timeline                                          |        |
-//! +---------------------------------------------------+--------+
+//! floating                          docked
+//! +--------------------------------+  +------------------------------+
+//! | top bar                        |  | top bar                      |
+//! |  +------+            +------+  |  +------+-------------+---------+
+//! |  |layers|   canvas   |insp. |  |  |layers|   canvas    |insp.|chat|
+//! |  |      |  +-------+ |      |  |  +------+-------------+---------+
+//! |  +------+  | time  | +------+  |  | timeline                     |
+//! +--------------------------------+  +------------------------------+
 //! ```
 //!
 //! [`PanelSizes`] is what the user chose by dragging the splitters; it is
-//! saved with the settings. [`ShellLayout::compute`] turns it into rectangles
+//! saved with the settings. [`ShellLayout::arrange`] turns it into rectangles
 //! for a window of any size, giving way gracefully when the window is too
 //! small for everything.
 
@@ -26,6 +31,34 @@ use crate::theme::{Size, Theme};
 /// The least room the canvas keeps when panels are dragged wider or the
 /// window gets small.
 pub const CANVAS_MIN: Vec2 = Vec2::new(280.0, 160.0);
+
+/// The gap around floating panels, the same 12px as the spacing scale's
+/// panel padding.
+pub const PANEL_GAP: f32 = 12.0;
+
+/// Whether panels tile the window or float over the canvas.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LayoutStyle {
+    /// Panels float over a full-bleed canvas, 12px from the edges.
+    #[default]
+    Floating,
+    /// Panels tile the window, edge to edge.
+    Docked,
+}
+
+impl LayoutStyle {
+    /// Every style, in menu order.
+    pub const ALL: [Self; 2] = [Self::Floating, Self::Docked];
+
+    /// The name shown in menus.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Floating => "Floating",
+            Self::Docked => "Docked",
+        }
+    }
+}
 
 /// The sizes of the resizable panels, as the user left them.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -97,6 +130,9 @@ pub struct ShellLayout {
     pub timeline: Rect,
     /// The chat panel, when it is open.
     pub chat: Option<Rect>,
+    /// The part of the canvas that is not covered by panels. Zoom-to-fit
+    /// uses this so a scene opens in the gap, not under a panel.
+    pub clear: Rect,
 }
 
 /// How far each splitter may be dragged in the current window.
@@ -113,6 +149,100 @@ pub struct PanelLimits {
 }
 
 impl ShellLayout {
+    /// Lays out `window` in `style`.
+    pub fn arrange(window: Rect, sizes: &PanelSizes, size: &Size, style: LayoutStyle) -> Self {
+        match style {
+            LayoutStyle::Docked => Self::docked(window, sizes, size),
+            LayoutStyle::Floating => Self::floating(window, sizes, size),
+        }
+    }
+
+    /// The docked tiling. [`compute`](Self::compute) is this layout, so the
+    /// tests that describe panels meeting edge to edge stay about docking.
+    pub fn compute(window: Rect, sizes: &PanelSizes, size: &Size) -> Self {
+        Self::docked(window, sizes, size)
+    }
+
+    /// Panels float over a full-bleed canvas. Side panels are full height,
+    /// and every panel keeps [`PANEL_GAP`] from the window and from the others,
+    /// including between the side panels and the timeline.
+    fn floating(window: Rect, sizes: &PanelSizes, size: &Size) -> Self {
+        let pad = PANEL_GAP;
+        let top = size.top_bar.min(window.height());
+        let top_bar = Rect::from_min_max(window.min, pos2(window.right(), window.top() + top));
+        let body = Rect::from_min_max(pos2(window.left(), top_bar.bottom()), window.max);
+
+        let chat_wanted = if sizes.chat_open { sizes.chat } else { 0.0 };
+        let chat_min = if sizes.chat_open { size.panel_min } else { 0.0 };
+        let gaps = if sizes.chat_open {
+            pad * 5.0
+        } else {
+            pad * 4.0
+        };
+        let [left, right, chat] = fit(
+            [sizes.left, sizes.right, chat_wanted],
+            [size.panel_min, size.panel_min, chat_min],
+            (body.width() - gaps - CANVAS_MIN.x).max(0.0),
+        );
+        let left = left.min((body.width() - 2.0 * pad).max(0.0));
+        let chat = if sizes.chat_open {
+            chat.min((body.width() - left - 3.0 * pad).max(0.0))
+        } else {
+            0.0
+        };
+        let right = right.min((body.width() - left - chat - gaps).max(0.0));
+
+        let side_h = (body.height() - 2.0 * pad).max(0.0);
+        let left_rect = Rect::from_min_size(
+            pos2(body.left() + pad, body.top() + pad),
+            Vec2::new(left, side_h),
+        );
+        let chat_rect = sizes.chat_open.then(|| {
+            Rect::from_min_size(
+                pos2(body.right() - pad - chat, body.top() + pad),
+                Vec2::new(chat, side_h),
+            )
+        });
+        let right_x = match chat_rect {
+            Some(chat) => chat.left() - pad - right,
+            None => body.right() - pad - right,
+        };
+        let right_rect =
+            Rect::from_min_size(pos2(right_x, body.top() + pad), Vec2::new(right, side_h));
+
+        let timeline_max = (body.height() - 3.0 * pad - CANVAS_MIN.y).max(0.0);
+        let timeline_h = if timeline_max <= 0.0 {
+            0.0
+        } else {
+            sizes
+                .timeline
+                .clamp(size.timeline_min.min(timeline_max), timeline_max)
+        };
+        let timeline_left = left_rect.right() + pad;
+        let timeline_right = (right_rect.left() - pad).max(timeline_left);
+        let timeline = Rect::from_min_max(
+            pos2(timeline_left, body.bottom() - pad - timeline_h),
+            pos2(timeline_right, body.bottom() - pad),
+        );
+        let clear = Rect::from_min_max(
+            pos2(left_rect.right() + pad, body.top() + pad),
+            pos2(
+                (right_rect.left() - pad).max(left_rect.right() + pad),
+                (timeline.top() - pad).max(body.top() + pad),
+            ),
+        );
+
+        Self {
+            top_bar,
+            left: left_rect,
+            canvas: body,
+            right: right_rect,
+            timeline,
+            chat: chat_rect,
+            clear,
+        }
+    }
+
     /// Lays out `window` for the given panel sizes.
     ///
     /// When the window is too narrow for the panels at their chosen widths,
@@ -120,7 +250,7 @@ impl ShellLayout {
     /// panel, each down to the minimum panel width; after that the canvas
     /// shrinks. The stored sizes are not changed, so the panels return to
     /// their widths when the window grows again.
-    pub fn compute(window: Rect, sizes: &PanelSizes, size: &Size) -> Self {
+    fn docked(window: Rect, sizes: &PanelSizes, size: &Size) -> Self {
         let top = size.top_bar.min(window.height());
         let top_bar = Rect::from_min_max(window.min, pos2(window.right(), window.top() + top));
         let body = Rect::from_min_max(pos2(window.left(), top_bar.bottom()), window.max);
@@ -165,6 +295,7 @@ impl ShellLayout {
             right: right_rect,
             timeline,
             chat,
+            clear: canvas,
         }
     }
 
@@ -172,14 +303,28 @@ impl ShellLayout {
     /// panels at their current sizes. A panel can grow until the canvas is
     /// down to [`CANVAS_MIN`].
     pub fn limits(window: Rect, sizes: &PanelSizes, size: &Size) -> PanelLimits {
-        let layout = Self::compute(window, sizes, size);
-        let spare = (layout.canvas.width() - CANVAS_MIN.x).max(0.0);
+        Self::limits_for(window, sizes, size, LayoutStyle::Docked)
+    }
+
+    /// [`limits`](Self::limits) for one layout style.
+    pub fn limits_for(
+        window: Rect,
+        sizes: &PanelSizes,
+        size: &Size,
+        style: LayoutStyle,
+    ) -> PanelLimits {
+        let layout = Self::arrange(window, sizes, size, style);
+        let spare = (layout.clear.width() - CANVAS_MIN.x).max(0.0);
         let width = |current: f32| {
             let max = (current + spare).clamp(size.panel_min, size.panel_max);
             size.panel_min..=max
         };
         let body_height = window.height() - layout.top_bar.height();
-        let timeline_max = (body_height - CANVAS_MIN.y).max(size.timeline_min);
+        let timeline_max = match style {
+            LayoutStyle::Docked => (body_height - CANVAS_MIN.y).max(size.timeline_min),
+            LayoutStyle::Floating => (body_height - 3.0 * PANEL_GAP - CANVAS_MIN.y)
+                .max(size.timeline_min.min(body_height).max(0.0)),
+        };
         PanelLimits {
             left: width(layout.left.width()),
             right: width(layout.right.width()),
@@ -353,6 +498,28 @@ mod tests {
         assert_eq!(fixed.chat, size().panel_max);
         assert_eq!(fixed.timeline, PanelSizes::default().timeline);
         assert!(fixed.chat_open);
+    }
+
+    #[test]
+    fn floating_panels_keep_a_gap_and_the_canvas_is_full_bleed() {
+        let sizes = PanelSizes::default();
+        let w = window(1440.0, 900.0);
+        let l = ShellLayout::arrange(w, &sizes, size(), LayoutStyle::Floating);
+        assert_eq!(
+            l.canvas,
+            Rect::from_min_max(pos2(0.0, size().top_bar), w.max)
+        );
+        assert!((l.left.left() - PANEL_GAP).abs() < 0.5);
+        assert!((l.left.top() - (size().top_bar + PANEL_GAP)).abs() < 0.5);
+        assert!((w.bottom() - l.left.bottom() - PANEL_GAP).abs() < 0.5);
+        assert!((w.right() - l.right.right() - PANEL_GAP).abs() < 0.5);
+        assert!((l.right.left() - l.timeline.right() - PANEL_GAP).abs() < 0.5);
+        assert!((l.timeline.left() - l.left.right() - PANEL_GAP).abs() < 0.5);
+        assert!((w.bottom() - l.timeline.bottom() - PANEL_GAP).abs() < 0.5);
+        assert!((l.clear.bottom() - (l.timeline.top() - PANEL_GAP)).abs() < 0.5);
+        assert!(l.clear.width() >= CANVAS_MIN.x - 0.5);
+        assert!(l.chat.is_none());
+        assert_eq!(l.left.height(), l.right.height());
     }
 
     #[test]

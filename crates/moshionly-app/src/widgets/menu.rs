@@ -330,6 +330,9 @@ impl<'a, T: PartialEq + Copy> Dropdown<'a, T> {
                 c.well
             };
             ui.painter().rect_filled(rect, theme.radius.sm, fill);
+            if open || response.has_focus() {
+                paint::focus_ring(ui.painter(), rect, theme.radius.sm, c.focus_ring);
+            }
             let mut left = rect.left() + theme.space.md;
             if let Some(icon) = self.icon {
                 icons::paint(

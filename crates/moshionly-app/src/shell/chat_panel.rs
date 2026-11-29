@@ -56,7 +56,8 @@ impl Shell {
         let dialogs = Some(self.dialogs.as_ref());
         let tools = &self.tools;
         let chat = self.chat.as_deref_mut();
-        let close = parts::panel(ui, "chat", rect, surface, |ui| {
+        let floating = self.settings.layout == super::LayoutStyle::Floating;
+        let body = |ui: &mut Ui| {
             let mut column = ui.new_child(
                 UiBuilder::new()
                     .max_rect(rect)
@@ -81,8 +82,15 @@ impl Shell {
                 }
                 None => not_set_up(&mut column),
             }
-        });
-        parts::edge_line(ui, rect, parts::Edge::Left);
+        };
+        let close = if floating {
+            parts::floating_panel(ui, "chat", rect, body)
+        } else {
+            parts::panel(ui, "chat", rect, surface, body)
+        };
+        if !floating {
+            parts::edge_line(ui, rect, parts::Edge::Left);
+        }
         close
     }
 }
