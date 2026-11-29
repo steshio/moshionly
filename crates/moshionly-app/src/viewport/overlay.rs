@@ -87,16 +87,20 @@ pub(super) fn paint(ui: &Ui, viewport: Rect, camera: &Camera, overlays: &Overlay
         outline(
             &painter,
             &hover.to_screen(camera, viewport),
-            Stroke::new(2.0, c.accent),
+            Stroke::new(1.0, c.accent.gamma_multiply(0.6)),
         );
     }
     for layer in &overlays.outlines {
-        outline(&painter, &layer.to_screen(camera, viewport), accent);
+        outline(
+            &painter,
+            &layer.to_screen(camera, viewport),
+            Stroke::new(1.0, c.accent),
+        );
     }
 
     if let Some(selection) = overlays.selection {
         let on_screen = selection.to_screen(camera, viewport);
-        outline(&painter, &on_screen, accent);
+        outline(&painter, &on_screen, Stroke::new(1.5, c.accent));
         handles(&painter, &on_screen, theme);
         if overlays.show_size {
             size_label(ui, &painter, &on_screen, selection.size);

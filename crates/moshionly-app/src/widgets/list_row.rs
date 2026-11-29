@@ -155,7 +155,9 @@ impl<'a> ListRow<'a> {
         });
         let hovered = ui.rect_contains_pointer(rect);
 
-        let fill = if self.selected {
+        let fill = if self.selected && self.dimmed {
+            c.selection_muted
+        } else if self.selected {
             c.accent_soft
         } else if hovered {
             c.well
@@ -165,6 +167,9 @@ impl<'a> ListRow<'a> {
             Color32::TRANSPARENT
         };
         ui.painter().rect_filled(rect, theme.radius.sm, fill);
+        if response.has_focus() {
+            paint::focus_ring_inset(ui.painter(), rect, theme.radius.sm, c.focus_ring);
+        }
 
         let mut x = rect.left() + theme.space.xs + self.depth as f32 * theme.size.list_indent;
         let arrow_width = 16.0;

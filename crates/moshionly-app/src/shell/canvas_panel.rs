@@ -50,10 +50,17 @@ pub(super) enum CanvasDrag {
 impl Shell {
     /// Draws the canvas and the tool bar over it, and acts on what the
     /// pointer did. Returns the commands of the tool bar's buttons.
-    pub(super) fn canvas_panel(&mut self, ui: &mut Ui, canvas: Rect) -> Vec<CommandId> {
+    pub(super) fn canvas_panel(
+        &mut self,
+        ui: &mut Ui,
+        canvas: Rect,
+        clear: Rect,
+    ) -> Vec<CommandId> {
         let c = &Theme::of(ui).color;
+        self.clear = Some(clear);
         if !self.fitted && canvas.is_positive() {
-            // A newly opened document starts with everything in view.
+            // A newly opened document starts with everything in view, in the
+            // gap between the panels rather than underneath them.
             if let Some(bounds) = self.editor.content_bounds() {
                 self.fit(canvas, bounds);
             }
@@ -186,7 +193,14 @@ impl Shell {
             overlays.pen = Some(pen.overlay(self.pointer, self.camera.zoom));
             return overlays;
         }
-        let ids = self.editor.selection.ids().to_vec();
+        let ids: Vec<_> = self
+            .editor
+            .selection
+            .ids()
+            .iter()
+            .filter(|id| !selection::is_hidden(self.editor.document(), id))
+            .cloned()
+            .collect();
         if ids.len() > 1 {
             overlays.outlines = ids.iter().filter_map(|id| self.editor.box_of(id)).collect();
         }
@@ -206,6 +220,7 @@ impl Shell {
         }
         if let Some(hover) = self.editor.hover.clone()
             && !self.editor.selection.contains(&hover)
+            && !selection::is_hidden(self.editor.document(), &hover)
         {
             overlays.hover = self.editor.box_of(&hover);
         }
