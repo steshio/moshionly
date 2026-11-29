@@ -10,6 +10,7 @@ use egui::{
     UiBuilder, Vec2, pos2,
 };
 
+use super::LayoutStyle;
 use super::parts::command_item;
 use crate::{
     commands::{Category, CommandId, CommandRegistry},
@@ -37,6 +38,8 @@ pub struct TopBar<'a> {
     pub agents_status: &'a str,
     /// The theme choice, for the check marks in the menu.
     pub theme_mode: ThemeMode,
+    /// Floating or docked panels, for the check marks in the menu.
+    pub layout: LayoutStyle,
     /// Which commands are enabled.
     pub commands: &'a CommandRegistry,
     /// Room to leave at the left edge for the window's own buttons.
@@ -355,6 +358,8 @@ fn main_menu(ui: &mut Ui, bar: &TopBar<'_>) -> Option<Chosen> {
                     CommandId::ThemeSystem => Some(bar.theme_mode == ThemeMode::System),
                     CommandId::ThemeLight => Some(bar.theme_mode == ThemeMode::Light),
                     CommandId::ThemeDark => Some(bar.theme_mode == ThemeMode::Dark),
+                    CommandId::LayoutFloating => Some(bar.layout == LayoutStyle::Floating),
+                    CommandId::LayoutDocked => Some(bar.layout == LayoutStyle::Docked),
                     _ => None,
                 };
                 if command_item(ui, id, bar.commands, checked) {
