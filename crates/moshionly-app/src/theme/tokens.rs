@@ -111,6 +111,24 @@ pub struct Palette {
     pub accent_soft: Color32,
     /// The focus ring around a focused field.
     pub focus_ring: Color32,
+    /// Information: icons on info toasts.
+    pub info: Color32,
+    /// A selected row whose layer is hidden: still selected, not on the canvas.
+    pub selection_muted: Color32,
+    /// Neutral timeline bars. Colour is reserved for selection and the playhead.
+    pub timeline_bar: Color32,
+    /// The hairline around a neutral timeline bar.
+    pub timeline_bar_border: Color32,
+    /// The app mark. Indigo, kept apart from the Figma-blue accent.
+    pub mark: Color32,
+    /// The darker end of the mark's tile.
+    pub mark_pressed: Color32,
+    /// The AI accent. Indigo, like the mark.
+    pub ai: Color32,
+    /// The pale AI fill, for the Ask AI pill.
+    pub ai_soft: Color32,
+    /// AI-coloured text and icons on a neutral surface.
+    pub ai_text: Color32,
 
     /// Destructive actions and errors.
     pub danger: Color32,
@@ -164,6 +182,8 @@ pub struct Space {
     pub xl: f32,
     /// 24
     pub xxl: f32,
+    /// 32, dialog padding
+    pub xxxl: f32,
 }
 
 /// Corner radii, in points.
@@ -175,8 +195,10 @@ pub struct Radius {
     pub sm: f32,
     /// Menus and popups.
     pub md: f32,
-    /// The tool bar and dialogs.
+    /// The tool bar, dialogs and floating panels.
     pub lg: f32,
+    /// Pills, toggles and avatars.
+    pub full: f32,
 }
 
 /// Fixed sizes of interface parts, in points.
@@ -247,7 +269,7 @@ pub struct Size {
 /// Type sizes, in points.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TypeScale {
-    /// Badges and ruler numbers.
+    /// Badges and ruler numbers. 10 / 12.
     pub caption: f32,
     /// Secondary labels.
     pub small: f32,
@@ -280,13 +302,15 @@ pub(super) const SPACE: Space = Space {
     lg: 12.0,
     xl: 16.0,
     xxl: 24.0,
+    xxxl: 32.0,
 };
 
 pub(super) const RADIUS: Radius = Radius {
     xs: 3.0,
     sm: 5.0,
     md: 8.0,
-    lg: 12.0,
+    lg: 13.0,
+    full: 999.0,
 };
 
 pub(super) const SIZE: Size = Size {
@@ -319,11 +343,11 @@ pub(super) const SIZE: Size = Size {
     rotate_zone: 14.0,
     menu_width: 220.0,
     palette_width: 520.0,
-    toast_width: 320.0,
+    toast_width: 380.0,
 };
 
 pub(super) const TYPE: TypeScale = TypeScale {
-    caption: 10.5,
+    caption: 10.0,
     small: 11.0,
     body: 12.0,
     title: 13.0,
@@ -346,19 +370,28 @@ pub(super) const LIGHT_PALETTE: Palette = Palette {
     text_tertiary: rgb(0xADADB4),
     text_on_accent: rgb(0xFFFFFF),
 
-    accent: rgb(0x5B5FEF),
-    accent_hover: rgb(0x4E52E0),
-    accent_pressed: rgb(0x4347D0),
-    accent_text: rgb(0x4347D9),
-    accent_soft: rgb(0xECEDFE),
-    focus_ring: rgb(0x5B5FEF),
+    accent: rgb(0x0D99FF),
+    accent_hover: rgb(0x3AADFF),
+    accent_pressed: rgb(0x0078E0),
+    accent_text: rgb(0x0060B8),
+    accent_soft: rgb(0xE5F4FF),
+    focus_ring: rgb(0x0D99FF),
+    info: rgb(0x0078C8),
+    selection_muted: rgb(0xD5E3EE),
+    timeline_bar: rgb(0xE4E4E8),
+    timeline_bar_border: rgb(0xC8C8D0),
+    mark: rgb(0x5B5FEF),
+    mark_pressed: rgb(0x4347D0),
+    ai: rgb(0x5B5FEF),
+    ai_soft: rgb(0xEEEDFE),
+    ai_text: rgb(0x4347D9),
 
     danger: rgb(0xE5484D),
     warning: rgb(0xE5932A),
     success: rgb(0x2E9E6B),
 
     scrim: rgba(0x101014, 96),
-    marquee_fill: rgba(0x5B5FEF, 28),
+    marquee_fill: rgba(0x0D99FF, 28),
     guide: rgb(0xF0447C),
     measure: rgb(0xF2742B),
     handle_fill: rgb(0xFFFFFF),
@@ -375,10 +408,10 @@ pub(super) const LIGHT_PALETTE: Palette = Palette {
             on_solid: rgb(0xFFFFFF),
         },
         ToneColors {
-            solid: rgb(0x5B5FEF),
-            soft: rgb(0xECEDFE),
-            outline: rgb(0xB5B8F7),
-            text: rgb(0x4347D9),
+            solid: rgb(0x0D99FF),
+            soft: rgb(0xE5F4FF),
+            outline: rgb(0x9ED4FF),
+            text: rgb(0x0060B8),
             on_solid: rgb(0xFFFFFF),
         },
         ToneColors {
@@ -420,34 +453,43 @@ pub(super) const LIGHT_PALETTE: Palette = Palette {
 };
 
 pub(super) const DARK_PALETTE: Palette = Palette {
-    surface: rgb(0x2A2A2D),
-    canvas: rgb(0x1B1B1E),
-    raised: rgb(0x303034),
-    well: rgb(0x38383C),
-    well_hover: rgb(0x424247),
-    well_pressed: rgb(0x4C4C52),
+    surface: rgb(0x2C2C2C),
+    canvas: rgb(0x1E1E1E),
+    raised: rgb(0x383838),
+    well: rgb(0x383838),
+    well_hover: rgb(0x424242),
+    well_pressed: rgb(0x4A4A4A),
 
-    border: rgb(0x3C3C41),
-    border_strong: rgb(0x55555C),
+    border: rgb(0x3A3A3A),
+    border_strong: rgb(0x4F4F4F),
 
-    text: rgb(0xF4F4F6),
-    text_secondary: rgb(0xA6A6AF),
-    text_tertiary: rgb(0x6C6C75),
+    text: rgb(0xF2F2F2),
+    text_secondary: rgb(0xADADAD),
+    text_tertiary: rgb(0x757575),
     text_on_accent: rgb(0xFFFFFF),
 
-    accent: rgb(0x6E72FF),
-    accent_hover: rgb(0x8286FF),
-    accent_pressed: rgb(0x5B5FEF),
-    accent_text: rgb(0xAEB1FF),
-    accent_soft: rgb(0x34366A),
-    focus_ring: rgb(0x8286FF),
+    accent: rgb(0x0D99FF),
+    accent_hover: rgb(0x3AADFF),
+    accent_pressed: rgb(0x0078E0),
+    accent_text: rgb(0x7CC4FF),
+    accent_soft: rgb(0x163E56),
+    focus_ring: rgb(0x0D99FF),
+    info: rgb(0x5AB4FF),
+    selection_muted: rgb(0x26323C),
+    timeline_bar: rgb(0x3A3A3A),
+    timeline_bar_border: rgb(0x4F4F4F),
+    mark: rgb(0x6D6AFF),
+    mark_pressed: rgb(0x5553D6),
+    ai: rgb(0x6D6AFF),
+    ai_soft: rgb(0x36356A),
+    ai_text: rgb(0xB6B5FF),
 
     danger: rgb(0xF2686C),
     warning: rgb(0xF0A94A),
     success: rgb(0x4CC38A),
 
     scrim: rgba(0x000000, 140),
-    marquee_fill: rgba(0x6E72FF, 40),
+    marquee_fill: rgba(0x0D99FF, 40),
     guide: rgb(0xFF5C93),
     measure: rgb(0xFF8E4A),
     handle_fill: rgb(0xFFFFFF),
@@ -464,10 +506,10 @@ pub(super) const DARK_PALETTE: Palette = Palette {
             on_solid: rgb(0x16161A),
         },
         ToneColors {
-            solid: rgb(0x6E72FF),
-            soft: rgb(0x31335F),
-            outline: rgb(0x5357B8),
-            text: rgb(0xB8BAFF),
+            solid: rgb(0x0D99FF),
+            soft: rgb(0x163E56),
+            outline: rgb(0x1F6AAD),
+            text: rgb(0x7CC4FF),
             on_solid: rgb(0xFFFFFF),
         },
         ToneColors {
