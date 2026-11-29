@@ -782,9 +782,10 @@ mod tests {
         };
         assert_eq!(face("Inter", 400), ("Inter".into(), 400));
         assert_eq!(face("Inter", 500), ("Inter".into(), 500));
+        assert_eq!(face("Inter", 700), ("Inter".into(), 700));
         assert_eq!(
-            face("Inter", 700),
-            ("Inter".into(), 600),
+            face("Inter", 900),
+            ("Inter".into(), 700),
             "the heaviest there is"
         );
         assert_eq!(
