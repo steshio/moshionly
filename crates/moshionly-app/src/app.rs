@@ -148,6 +148,12 @@ impl eframe::App for MoshionlyApp {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
         }
         let output = self.shell.show(ui);
+        if self.shell.take_settings_changed()
+            && let Some(storage) = _frame.storage_mut()
+        {
+            self.shell.settings().save(storage);
+            storage.flush();
+        }
         self.handle(&ctx, output);
 
         let title = window_title(

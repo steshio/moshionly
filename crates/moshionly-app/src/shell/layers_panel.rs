@@ -385,7 +385,12 @@ fn components_list(ui: &mut Ui, panel: &mut LayersPanel<'_>, out: &mut LayersOut
             ui,
             icons::DIAMONDS_FOUR,
             "No components yet",
-            "Select layers and choose Create component (⌥⌘K) to reuse them: edit the main and every instance follows.",
+            &format!(
+                "Select layers and choose Create component ({}) to reuse them: edit the main and every instance follows.",
+                CommandId::CreateComponent
+                    .shortcut_label()
+                    .unwrap_or_else(|| "Ctrl+Alt+K".to_owned())
+            ),
             None,
         );
         return;

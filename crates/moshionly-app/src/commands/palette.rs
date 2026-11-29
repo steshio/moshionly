@@ -183,6 +183,9 @@ impl Palette {
             });
 
         if chosen.is_some() || modal.should_close() {
+            // Leave focus on the closed field and Ctrl+Z does nothing until
+            // the canvas is clicked.
+            ctx.memory_mut(|m| m.surrender_focus(field_id));
             self.close();
         }
         chosen

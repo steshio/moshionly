@@ -159,6 +159,8 @@ commands! {
     ThemeSystem: View, "Theme: follow the system", Some(icons::CIRCLE_HALF), None;
     ThemeLight: View, "Theme: light", Some(icons::SUN), None;
     ThemeDark: View, "Theme: dark", Some(icons::MOON), None;
+    LayoutFloating: View, "Layout: floating panels", Some(icons::LAYOUT), None;
+    LayoutDocked: View, "Layout: docked panels", Some(icons::SQUARES_FOUR), None;
     CommandPalette: View, "Command palette", Some(icons::COMMAND), cmd(Key::K);
     SwitchMode: View, "Switch between Design and Animate", Some(icons::SWAP), key(Key::M);
 
@@ -190,9 +192,15 @@ impl CommandId {
         const ZOOM_IN: &[KeyboardShortcut] =
             &[KeyboardShortcut::new(Modifiers::COMMAND, Key::Equals)];
         const DELETE: &[KeyboardShortcut] = &[KeyboardShortcut::new(Modifiers::NONE, Key::Delete)];
+        // Shift+1 types "!" on a US layout, so egui reports Exclamationmark.
+        const ZOOM_FIT: &[KeyboardShortcut] = &[KeyboardShortcut::new(
+            Modifiers::SHIFT,
+            Key::Exclamationmark,
+        )];
         match self {
             // On most layouts "+" is Shift and "=", so accept the bare key too.
             Self::ZoomIn => ZOOM_IN,
+            Self::ZoomToFit => ZOOM_FIT,
             Self::Delete => DELETE,
             _ => &[],
         }
@@ -567,6 +575,15 @@ mod tests {
         assert_eq!(
             frame(&ctx, &mut registry, press(Modifiers::NONE, Key::R)),
             [CommandId::ToolRectangle]
+        );
+        // Shift+1 is "!" to egui, and that still zooms to fit.
+        assert_eq!(
+            frame(
+                &ctx,
+                &mut registry,
+                press(Modifiers::SHIFT, Key::Exclamationmark)
+            ),
+            [CommandId::ZoomToFit]
         );
         // Nothing pressed, nothing runs.
         assert!(frame(&ctx, &mut registry, Vec::new()).is_empty());

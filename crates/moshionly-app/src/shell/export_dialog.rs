@@ -73,9 +73,8 @@ impl Shell {
             .cloned()
             .or_else(|| document.artboards().first().cloned())
         else {
-            self.toasts.push(Toast::info(
-                "Add an artboard first: there is nothing to export",
-            ));
+            self.toasts
+                .push(Toast::info("Add a scene first: there is nothing to export"));
             return;
         };
         let availability = availability();
@@ -187,7 +186,7 @@ impl Shell {
             action = match &mut dialog.stage {
                 Stage::Choosing => choosing(ui, &mut dialog.setup, &dialog.availability, &document),
                 Stage::Running { run, label } => running(ui, run, label),
-                Stage::Done(exported) => done(ui, exported),
+                Stage::Done(exported) => done(ui, exported, &document),
                 Stage::Failed(message) => failed(ui, message),
             };
         });
@@ -226,8 +225,14 @@ impl Shell {
                     .map(|node| node.name().trim().to_owned())
                     .filter(|name| !name.is_empty())
                     .unwrap_or(project_name);
-                if let Some(destination) = self.dialogs.export_to(&name, format) {
-                    self.start_export(destination, Some(ctx));
+                match self.dialogs.export_to_answer(&name, format) {
+                    crate::dialogs::DialogAnswer::Chosen(destination) => {
+                        self.start_export(destination, Some(ctx));
+                    }
+                    crate::dialogs::DialogAnswer::Cancelled => {}
+                    crate::dialogs::DialogAnswer::Unavailable => {
+                        self.ask_for_path(super::files::PathJob::Export, name);
+                    }
                 }
             }
         }
@@ -259,7 +264,12 @@ fn choosing(
     if artboards.len() > 1 {
         let names: Vec<String> = artboards
             .iter()
-            .map(|id| document.get(id).map(|n| n.label()).unwrap_or_default())
+            .map(|id| {
+                document
+                    .get(id)
+                    .map(crate::editor::describe::display_name)
+                    .unwrap_or_else(|| "Scene".to_owned())
+            })
             .collect();
         let options: Vec<(usize, &str)> = names
             .iter()
@@ -270,8 +280,8 @@ fn choosing(
             .iter()
             .position(|id| *id == setup.artboard)
             .unwrap_or(0);
-        property_row(ui, "Artboard", |ui| {
-            if Dropdown::new(&mut index, "Artboard", &options)
+        property_row(ui, "Scene", |ui| {
+            if Dropdown::new(&mut index, "Scene", &options)
                 .show(ui)
                 .changed()
             {
@@ -369,18 +379,44 @@ fn choosing(
         });
     }
 
-    ui.add_enabled_ui(format.supports_transparency(), |ui| {
-        let mut transparent = setup.choices.transparent && format.supports_transparency();
-        if ui
-            .checkbox(
-                &mut transparent,
-                RichText::new("Transparent background").font(theme.body()),
-            )
-            .changed()
-        {
+    let mut transparent = setup.choices.transparent && format.supports_transparency();
+    let checkbox = ui.add_enabled(
+        format.supports_transparency(),
+        egui::Checkbox::new(
+            &mut transparent,
+            RichText::new("Transparent background").font(theme.body()),
+        ),
+    );
+    if format.supports_transparency() {
+        if checkbox.changed() {
             setup.choices.transparent = transparent;
         }
-    });
+    } else {
+        checkbox.on_disabled_hover_text("MP4 can't be transparent. Use PNG, WebM or ProRes.");
+        ui.label(
+            RichText::new("MP4 can't be transparent. Use PNG, WebM or ProRes.")
+                .font(theme.small())
+                .color(c.text_secondary),
+        );
+        let webm = availability
+            .iter()
+            .any(|item| item.format == Format::WebM && item.is_available());
+        if webm
+            && ui
+                .add(
+                    egui::Label::new(
+                        RichText::new("Switch to WebM")
+                            .font(theme.small())
+                            .color(c.accent_text)
+                            .underline(),
+                    )
+                    .sense(egui::Sense::click()),
+                )
+                .clicked()
+        {
+            setup.choices.set_format(Format::WebM);
+        }
+    }
 
     if format.supports_sound() && has_sound(document, &setup.artboard) {
         ui.checkbox(
@@ -527,7 +563,7 @@ fn running(ui: &mut Ui, run: &ExportRun, label: &str) -> Option<Action> {
 }
 
 /// The file's size, where it is, and Lottie's warnings.
-fn done(ui: &mut Ui, exported: &Exported) -> Option<Action> {
+fn done(ui: &mut Ui, exported: &Exported, document: &moshionly_core::Document) -> Option<Action> {
     let theme = Theme::of(ui);
     let c = &theme.color;
     let mut action = None;
@@ -554,7 +590,7 @@ fn done(ui: &mut Ui, exported: &Exported) -> Option<Action> {
         ScrollArea::vertical().max_height(140.0).show(ui, |ui| {
             for warning in &exported.warnings {
                 ui.label(
-                    RichText::new(sentence(warning))
+                    RichText::new(sentence(&named_layers(document, warning)))
                         .font(theme.small())
                         .color(c.text_secondary),
                 );
@@ -608,6 +644,19 @@ fn job_name(path: &std::path::Path) -> String {
         |name| name.to_string_lossy().into_owned(),
     );
     format!("“{name}”")
+}
+
+/// Rewrites `layer "<id>"` in a render warning as the layer's name.
+fn named_layers(document: &moshionly_core::Document, message: &str) -> String {
+    let mut text = message.to_owned();
+    for node in document.nodes() {
+        let needle = format!("layer \"{}\"", node.id);
+        if text.contains(&needle) {
+            let name = crate::editor::describe::display_name(node);
+            text = text.replace(&needle, &format!("layer \"{name}\""));
+        }
+    }
+    text
 }
 
 /// A message as a sentence: a capital at the start and a full stop at the
