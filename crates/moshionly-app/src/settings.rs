@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     export::ExportChoices,
-    shell::PanelSizes,
+    shell::{LayoutStyle, PanelSizes},
     theme::{Theme, ThemeMode},
 };
 
@@ -22,6 +22,8 @@ pub const STORAGE_KEY: &str = "moshionly-settings";
 pub struct Settings {
     /// Light, dark, or following the system.
     pub theme: ThemeMode,
+    /// Floating panels over the canvas, or the docked tiling.
+    pub layout: LayoutStyle,
     /// The sizes of the resizable panels.
     pub panels: PanelSizes,
     /// Projects opened or saved lately, the most recent first.
@@ -114,6 +116,7 @@ mod tests {
         let mut storage = MemoryStorage::default();
         let settings = Settings {
             theme: ThemeMode::Dark,
+            layout: LayoutStyle::Docked,
             panels: PanelSizes {
                 left: 300.0,
                 right: 280.0,
