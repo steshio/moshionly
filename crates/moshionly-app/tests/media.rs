@@ -447,6 +447,16 @@ fn the_inspector_sets_when_a_video_and_a_sound_play() {
     );
     assert_eq!(film.trim_start, 250.0);
     assert_eq!(film.volume, 0.4);
+    // Seconds or milliseconds, in every time field.
+    type_into(&mut harness, "Start", "1500ms");
+    type_into(&mut harness, "Trim start", "100ms");
+    let film = clip(&harness, "film");
+    assert_eq!(
+        (film.start, film.end, film.trim_start),
+        (1500.0, 3500.0, 100.0)
+    );
+    type_into(&mut harness, "End", "4000ms");
+    assert_eq!(clip(&harness, "film").end, 4000.0);
 
     // A sound, which belongs to no layer, in the Animate tab.
     harness.state_mut().editor_mut().selection.clear();
@@ -460,6 +470,10 @@ fn the_inspector_sets_when_a_video_and_a_sound_play() {
     assert!(harness.query_by_label("Replace sound…").is_some());
     type_into(&mut harness, "End", "3.5");
     assert_eq!(clip(&harness, "song").end, 3500.0);
+    type_into(&mut harness, "Start", "250ms");
+    assert_eq!(clip(&harness, "song").start, 250.0);
+    type_into(&mut harness, "End", "3000ms");
+    assert_eq!(clip(&harness, "song").end, 3000.0);
     assert_eq!(
         harness.state().editor().undo_label().as_deref(),
         Some("Undo Change end")
@@ -468,6 +482,11 @@ fn the_inspector_sets_when_a_video_and_a_sound_play() {
 
 /// The middle of the timeline bar `key` on screen.
 fn bar_center(harness: &Harness<'_, Shell>, key: &str) -> Pos2 {
+    bar_rect(harness, key).center()
+}
+
+/// Where the timeline bar `key` is on screen.
+fn bar_rect(harness: &Harness<'_, Shell>, key: &str) -> egui::Rect {
     let shell = harness.state();
     let document = shell.editor().document();
     let artboard = shell.editor().artboard().unwrap().clone();
@@ -483,7 +502,7 @@ fn bar_center(harness: &Harness<'_, Shell>, key: &str) -> Pos2 {
         })
         .unwrap_or_else(|| panic!("no bar {key}"));
     let layout = shell.timeline_layout().expect("the timeline was drawn");
-    layout.bar_rect(row, bar.start, bar.end).center()
+    layout.bar_rect(row, bar.start, bar.end)
 }
 
 /// Presses at `from`, moves to `to` in a few steps and lets go.
@@ -639,4 +658,125 @@ fn scrubbing_a_clip_time_back_to_where_it_began_puts_the_clip_back() {
         harness.run();
         assert_eq!(film(&harness), (1000.0, 3000.0), "{name} after the scrub");
     }
+}
+
+/// Says every file is 4.2 seconds long.
+struct FourPointTwo;
+
+impl moshionly_agent::MediaProbe for FourPointTwo {
+    fn probe(&self, _: &Path) -> Result<moshionly_agent::MediaInfo, moshionly_agent::HostError> {
+        Ok(moshionly_agent::MediaInfo {
+            duration_ms: Some(4200.0),
+            width: 160,
+            height: 90,
+            has_video: true,
+            has_sound: true,
+        })
+    }
+}
+
+#[test]
+fn a_clip_is_not_trimmed_past_the_end_of_its_file() {
+    let mut harness = scene_harness();
+    let message = "The file is only 4.2 s long, so the clip ends there.";
+    let film = NodeId::from("film");
+    let clip = |harness: &Harness<'_, Shell>| {
+        *harness
+            .state()
+            .editor()
+            .document()
+            .get(&film)
+            .unwrap()
+            .data
+            .clip()
+            .unwrap()
+    };
+    harness
+        .state_mut()
+        .editor_mut()
+        .selection
+        .select(film.clone());
+    harness.run();
+    // While the file's length is not known, the end goes where it is put.
+    type_into(&mut harness, "End", "9");
+    assert_eq!(clip(&harness).end, 9000.0);
+    assert!(harness.query_by_label(message).is_none());
+
+    // Known: 4.2 s of file from 0.5 s in, starting at 1 s, ends at 4.7 s.
+    harness
+        .state_mut()
+        .editor_mut()
+        .set_media_probe(Some(std::sync::Arc::new(FourPointTwo)));
+    type_into(&mut harness, "End", "3");
+    assert_eq!(clip(&harness).end, 3000.0, "shorter is fine");
+    assert!(harness.query_by_label(message).is_none());
+    type_into(&mut harness, "End", "8");
+    assert_eq!(clip(&harness).end, 4700.0);
+    assert!(harness.query_by_label(message).is_some(), "typed: said");
+
+    // Dragging the clip's right edge on the timeline only stops there.
+    type_into(&mut harness, "End", "3");
+    let edge = bar_rect(&harness, "film/clip").right_center() - vec2(2.0, 0.0);
+    let layout = harness.state().timeline_layout().unwrap();
+    let further = edge + vec2(layout.scale.points_per_ms * 2000.0, 0.0);
+    let before = harness.query_all_by_label(message).count();
+    drag(&mut harness, edge, further);
+    assert_eq!(clip(&harness).end, 4700.0);
+    assert_eq!(harness.query_all_by_label(message).count(), before);
+}
+
+#[test]
+fn a_video_replaced_by_sound_alone_says_why_until_dismissed() {
+    let Some(tools) = tools("a_video_replaced_by_sound_alone_says_why_until_dismissed") else {
+        return;
+    };
+    let dir = scratch("replace-with-sound");
+    let film = video(&tools, &dir);
+    let tone = sound(&tools, &dir);
+    let (mut harness, _audio, _asked) = harness(Some(&tools), vec![film]);
+    harness.key_press_modifiers(Modifiers::COMMAND | Modifiers::ALT, Key::I);
+    harness.run();
+    let videos = nodes_of(&harness, NodeType::Video);
+    assert_eq!(videos.len(), 1);
+    let before = harness
+        .state()
+        .editor()
+        .document()
+        .get(&videos[0])
+        .unwrap()
+        .data
+        .source()
+        .unwrap()
+        .to_owned();
+    // The dialog now picks the sound, for the video's Replace button.
+    harness.state_mut().set_dialogs(Box::new(MediaDialogs {
+        media: vec![tone],
+        asked: std::sync::Arc::default(),
+    }));
+    harness
+        .state_mut()
+        .editor_mut()
+        .selection
+        .set(videos.clone());
+    harness.run();
+    harness.get_by_label("Replace video…").click();
+    harness.run();
+    let message = "tone.wav has no picture, so a video layer cannot show it.";
+    assert!(harness.query_by_label(message).is_some());
+    // The video is as it was.
+    let after = harness
+        .state()
+        .editor()
+        .document()
+        .get(&videos[0])
+        .unwrap()
+        .data
+        .source()
+        .unwrap()
+        .to_owned();
+    assert_eq!(after, before);
+    // An error stays until it is dismissed: still there ten seconds on.
+    harness.run_steps(600);
+    assert!(harness.query_by_label(message).is_some());
+    let _ = std::fs::remove_dir_all(&dir);
 }

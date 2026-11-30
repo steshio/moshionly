@@ -10,12 +10,18 @@
 //!   `trim_start` move together, so what plays stays where it was on the
 //!   timeline and only more or less of the file's beginning is heard. It
 //!   cannot reach before the file's first moment.
-//! - Dragging its right edge changes `end`.
+//! - Dragging its right edge changes `end`. When the file's length is
+//!   known, the clip ends where the file does at the latest.
 //!
 //! A video layer's bar is keyed by the layer's id and `/clip`, so that it
 //! is not taken for an action; an audio item's bar is keyed by its own id,
 //! as it is a row of the timeline like an action.
 
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use moshionly_agent::MediaProbe;
 use moshionly_core::model::ClipTiming;
 use moshionly_core::{Document, Edit, EditError, NodeId, NodeType};
 use serde_json::{Map, Value};
@@ -86,6 +92,63 @@ pub fn dragged(clip: &ClipTiming, drag: ClipDrag, start: f64, end: f64) -> ClipT
     }
 }
 
+/// `clip` ending where its file, `length` milliseconds long, runs out at
+/// the latest: it plays `trim_start + (end - start)` of the file. It is
+/// never made shorter than [`SHORTEST_CLIP`].
+pub fn within_file(clip: &ClipTiming, length: f64) -> ClipTiming {
+    let last = (clip.start + length - clip.trim_start).max(clip.start + SHORTEST_CLIP);
+    ClipTiming {
+        end: clip.end.min(last),
+        ..*clip
+    }
+}
+
+/// How long the video and sound files that clips play are, each read once
+/// with a [`MediaProbe`] when it is first needed, or known from importing
+/// it.
+#[derive(Default)]
+pub struct FileLengths {
+    /// Reads a file's length; without one, lengths are only known from
+    /// imports.
+    probe: Option<Arc<dyn MediaProbe>>,
+    /// The length of each file read so far, in milliseconds; `None` when
+    /// it could not be read.
+    known: HashMap<PathBuf, Option<f64>>,
+}
+
+impl FileLengths {
+    /// Reads files with `probe` from now on. Files that could not be read
+    /// are tried again.
+    pub fn set_probe(&mut self, probe: Option<Arc<dyn MediaProbe>>) {
+        self.probe = probe;
+        self.known.retain(|_, length| length.is_some());
+    }
+
+    /// Notes that `file` is `length` milliseconds long, as importing it
+    /// found.
+    pub fn remember(&mut self, file: PathBuf, length: Option<f64>) {
+        if let Some(length) = length.filter(|ms| ms.is_finite() && *ms > 0.0) {
+            self.known.insert(file, Some(length));
+        }
+    }
+
+    /// How long `file` is, in milliseconds, or `None` when that is not
+    /// known: there is nothing to read it with, or it could not be read.
+    pub fn length(&mut self, file: &Path) -> Option<f64> {
+        if let Some(known) = self.known.get(file) {
+            return *known;
+        }
+        let probe = self.probe.as_ref()?;
+        let length = probe
+            .probe(file)
+            .ok()
+            .and_then(|info| info.duration_ms)
+            .filter(|ms| ms.is_finite() && *ms > 0.0);
+        self.known.insert(file.to_owned(), length);
+        length
+    }
+}
+
 /// The edit that gives the clip of `id` the timing `next`, or `None` when
 /// it has it already or is not a clip.
 pub fn clip_edit(document: &Document, id: &NodeId, next: &ClipTiming) -> Option<Edit> {
@@ -105,9 +168,33 @@ pub fn clip_edit(document: &Document, id: &NodeId, next: &ClipTiming) -> Option<
 }
 
 impl Editor {
+    /// Reads the lengths of video and sound files with `probe` from now on,
+    /// so that a clip's end stops where its file does. Without a probe a
+    /// file's length is known only from importing it.
+    pub fn set_media_probe(&mut self, probe: Option<Arc<dyn MediaProbe>>) {
+        self.lengths.set_probe(probe);
+    }
+
+    /// How long the file the video layer or audio item `id` plays is, in
+    /// milliseconds, when that is known. The file is read the first time
+    /// it is asked about.
+    pub fn file_length(&mut self, id: &NodeId) -> Option<f64> {
+        let source = self.document.get(id)?.data.source()?;
+        let file = super::assets::asset_file(source, self.project.as_deref())?;
+        self.lengths.length(&file)
+    }
+
+    /// Notes how long the file `source` names is, as importing it found.
+    pub(super) fn remember_length(&mut self, source: &str, length: Option<f64>) {
+        if let Some(file) = super::assets::asset_file(source, self.project.as_deref()) {
+            self.lengths.remember(file, length);
+        }
+    }
+
     /// Retimes the clip of `id` as a drag of its bar to `start`..`end`
     /// asks. Inside a gesture this is one more step of it; otherwise it is
-    /// an undo step of its own. Returns whether anything changed.
+    /// an undo step of its own. Its right edge stops where the file ends,
+    /// when the file's length is known. Returns whether anything changed.
     pub fn drag_clip(
         &mut self,
         summary: &str,
@@ -119,7 +206,12 @@ impl Editor {
         let Some(clip) = self.document.get(id).and_then(|node| node.data.clip()) else {
             return Ok(false);
         };
-        let next = dragged(clip, drag, start, end);
+        let mut next = dragged(clip, drag, start, end);
+        if drag == ClipDrag::Trim(Edge::End)
+            && let Some(length) = self.file_length(id)
+        {
+            next = within_file(&next, length);
+        }
         match clip_edit(&self.document, id, &next) {
             Some(edit) => self.apply(summary, &[edit]),
             None => Ok(false),
@@ -178,6 +270,107 @@ mod tests {
         assert_eq!(longer, clip(1000.0, 4200.0, 500.0));
         let none = dragged(&clip(1000.0, 3000.0, 500.0), end, 1000.0, 400.0);
         assert_eq!(none, clip(1000.0, 1000.0 + SHORTEST_CLIP, 500.0));
+    }
+
+    #[test]
+    fn a_clip_ends_where_its_file_does_at_the_latest() {
+        // 4.2 s of file, played from 0.5 s in, starting at 1 s.
+        let clamped = within_file(&clip(1000.0, 6000.0, 500.0), 4200.0);
+        assert_eq!(clamped, clip(1000.0, 4700.0, 500.0));
+        // Shorter than the file: as it is.
+        let inside = clip(1000.0, 2000.0, 500.0);
+        assert_eq!(within_file(&inside, 4200.0), inside);
+        // Started past the file's end: still the shortest clip.
+        let past = within_file(&clip(1000.0, 3000.0, 5000.0), 4200.0);
+        assert_eq!(past, clip(1000.0, 1000.0 + SHORTEST_CLIP, 5000.0));
+    }
+
+    /// Says every file is 4.2 s long, and counts how often it was asked.
+    #[derive(Default)]
+    struct FourPointTwo(std::sync::atomic::AtomicUsize);
+
+    impl MediaProbe for FourPointTwo {
+        fn probe(
+            &self,
+            path: &Path,
+        ) -> Result<moshionly_agent::MediaInfo, moshionly_agent::HostError> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if path.ends_with("broken.mp4") {
+                return Err(moshionly_agent::HostError::Failed("unreadable".into()));
+            }
+            Ok(moshionly_agent::MediaInfo {
+                duration_ms: Some(4200.0),
+                width: 0,
+                height: 0,
+                has_video: false,
+                has_sound: true,
+            })
+        }
+    }
+
+    #[test]
+    fn file_lengths_are_read_once() {
+        let probe = Arc::new(FourPointTwo::default());
+        let mut lengths = FileLengths::default();
+        assert_eq!(lengths.length(Path::new("/a/song.mp3")), None, "no probe");
+        lengths.remember(PathBuf::from("/a/known.mp3"), Some(1500.0));
+        lengths.set_probe(Some(probe.clone()));
+        assert_eq!(lengths.length(Path::new("/a/known.mp3")), Some(1500.0));
+        assert_eq!(lengths.length(Path::new("/a/song.mp3")), Some(4200.0));
+        assert_eq!(lengths.length(Path::new("/a/song.mp3")), Some(4200.0));
+        assert_eq!(lengths.length(Path::new("/a/broken.mp4")), None);
+        assert_eq!(lengths.length(Path::new("/a/broken.mp4")), None);
+        assert_eq!(probe.0.load(std::sync::atomic::Ordering::Relaxed), 2);
+    }
+
+    #[test]
+    fn dragging_the_right_edge_stops_at_the_end_of_the_file() {
+        let session = moshionly_agent::SessionHandle::from_document(document());
+        let renderer = moshionly_render::Renderer::new(
+            moshionly_render::FontLibrary::bundled(),
+            moshionly_render::AssetLoader::default(),
+        );
+        let mut editor = Editor::new(session, renderer);
+        let film = NodeId::from("film");
+        let end = ClipDrag::Trim(Edge::End);
+        // Not known: as far as it is dragged.
+        editor
+            .drag_clip("Trim clip", &film, end, 1000.0, 6000.0)
+            .unwrap();
+        assert_eq!(
+            editor
+                .document()
+                .get(&film)
+                .unwrap()
+                .data
+                .clip()
+                .unwrap()
+                .end,
+            6000.0
+        );
+        editor.set_media_probe(Some(Arc::new(FourPointTwo::default())));
+        editor
+            .drag_clip("Trim clip", &film, end, 1000.0, 7000.0)
+            .unwrap();
+        // 4.2 s of file from 0.5 s in, starting at 1 s: it ends at 4.7 s.
+        assert_eq!(
+            editor
+                .document()
+                .get(&film)
+                .unwrap()
+                .data
+                .clip()
+                .unwrap()
+                .end,
+            4700.0
+        );
+        assert_eq!(editor.file_length(&film), Some(4200.0));
+        // Moving it keeps its length.
+        editor
+            .drag_clip("Move clip", &film, ClipDrag::Move, 2000.0, 5700.0)
+            .unwrap();
+        let moved = *editor.document().get(&film).unwrap().data.clip().unwrap();
+        assert_eq!((moved.start, moved.end), (2000.0, 5700.0));
     }
 
     fn document() -> Document {

@@ -112,6 +112,11 @@ impl Shell {
     /// Whether the window may close right now. When it may not, the shell
     /// asks about the unsaved changes and closes it later itself (see
     /// [`ShellOutput::close_window`](super::ShellOutput::close_window)).
+    ///
+    /// Closing comes before anything else waiting for that answer: when
+    /// the question was asked for a new or another project, it is now
+    /// about closing, so that "Don't save" closes the window rather than
+    /// opening a project in it.
     pub fn may_close(&mut self) -> bool {
         if self.closing {
             return true;
@@ -122,10 +127,16 @@ impl Shell {
         if !self.editor.has_unsaved_changes() {
             return true;
         }
-        if self.pending.is_none() {
+        if self.pending != Some(FileAction::Close) {
             self.request(FileAction::Close);
         }
         false
+    }
+
+    /// Whether the person agreed to close the window: it closes on the
+    /// next frame.
+    pub fn is_closing(&self) -> bool {
+        self.closing
     }
 
     /// Puts what is being made on the canvas into the document: a drag in
@@ -247,18 +258,18 @@ impl Shell {
     fn save_to(&mut self, path: PathBuf) -> bool {
         let path = std::path::absolute(&path).unwrap_or(path);
         let gathered = self.gather_files(&path);
-        // An untitled project takes the name of its file.
+        // A project without a name of its own takes the new file's.
         let stem = path
             .file_stem()
             .map(|stem| stem.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let untitled = matches!(self.editor.document().name.trim(), "" | "Untitled");
-        let result = self.editor.session().write(|session| {
-            if untitled && !stem.is_empty() {
-                session.rename(stem);
-            }
-            session.save_as(&path)
-        });
+        let old_file = self.editor.session().path();
+        let rename = takes_file_name(&self.editor.document().name, old_file.as_deref());
+        let name = (rename && !stem.is_empty()).then_some(stem);
+        let result = self
+            .editor
+            .session()
+            .write(|session| session.save_as_named(&path, name));
         match result {
             Ok(()) => {
                 // Pointing the images at their copies was part of saving
@@ -287,17 +298,17 @@ impl Shell {
         }
     }
 
-    /// Before the project is saved as `path`: when that is in another
-    /// folder, or the project was never saved, copies the images, videos
-    /// and sound it uses into that folder and points the nodes at the
-    /// copies, as one undo step, so that the saved project is complete on
-    /// its own. Says which files could not be copied. Returns whether the
-    /// step was made.
+    /// Before the project is saved as `path`, a file other than its own
+    /// (or the project was never saved): copies the images, videos and
+    /// sound it uses that are not in that file's folder yet into the
+    /// `assets` folder there, and points the nodes at the copies, as one
+    /// undo step, so that the saved project is complete on its own. Says
+    /// which files could not be copied. Returns whether the step was made.
     fn gather_files(&mut self, path: &Path) -> bool {
         let from = self.editor.session().path();
         if from
             .as_deref()
-            .is_some_and(|from| assets::same_folder(from, path))
+            .is_some_and(|from| assets::same_file(from, path))
         {
             return false;
         }
@@ -598,6 +609,20 @@ fn names_a_folder(text: &str, path: &Path) -> bool {
 /// copies next to a newly saved project file.
 const GATHERED: &str = "Copy files into the project";
 
+/// Whether a project named `name`, saved as `old_file` until now (or never
+/// saved), takes the name of the file it is saved as next: when it is
+/// still untitled, or its name is its old file's. A name the person gave
+/// it, other than the file's, stays.
+fn takes_file_name(name: &str, old_file: Option<&Path>) -> bool {
+    let name = name.trim();
+    if matches!(name, "" | "Untitled") {
+        return true;
+    }
+    old_file
+        .and_then(Path::file_stem)
+        .is_some_and(|stem| stem.to_string_lossy().trim() == name)
+}
+
 /// A message as a sentence: a capital at the start.
 pub(super) fn sentence(message: &str) -> String {
     let mut chars = message.trim().chars();
@@ -675,6 +700,19 @@ mod tests {
         assert!(carry_on(Answer::Save, || true));
         // A save that fails or is cancelled stops the action.
         assert!(!carry_on(Answer::Save, || false));
+    }
+
+    #[test]
+    fn only_a_project_without_a_name_of_its_own_takes_the_file_name() {
+        let old = Some(Path::new("/work/q04b_a.moshi"));
+        assert!(takes_file_name("Untitled", None));
+        assert!(takes_file_name("  ", old));
+        assert!(takes_file_name("Untitled", old));
+        // Named after its old file: it follows the file.
+        assert!(takes_file_name("q04b_a", old));
+        // A name of its own stays.
+        assert!(!takes_file_name("Launch teaser", old));
+        assert!(!takes_file_name("Launch teaser", None));
     }
 
     #[test]

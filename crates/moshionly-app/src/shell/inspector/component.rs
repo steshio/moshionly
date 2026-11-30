@@ -59,7 +59,7 @@ pub(super) fn main_summary(instances: usize) -> String {
 }
 
 /// A line of quiet, wrapping text under the controls.
-fn note(ui: &mut Ui, text: &str) {
+pub(super) fn note(ui: &mut Ui, text: &str) {
     let theme = Theme::of(ui);
     ui.add_space(theme.space.xs);
     ui.add(
@@ -106,12 +106,11 @@ fn instance_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspected<'_>)
                 ui.label(RichText::new(&main).font(theme.body_medium()).color(violet));
             });
             property_row(ui, "Time offset", |ui| {
-                let seconds: &[(&str, f64)] = &[("s", 1000.0)];
                 changed = Some(numeric(ui, &offset, "Time offset", |field| {
                     field
                         .icon(icons::TIMER)
                         .unit("ms")
-                        .conversions(seconds)
+                        .conversions(crate::widgets::numeric::MILLISECONDS)
                         .range(-MAX_OFFSET..=MAX_OFFSET)
                         .step(10.0)
                         .decimals(0)

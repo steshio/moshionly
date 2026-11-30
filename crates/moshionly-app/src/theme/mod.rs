@@ -20,10 +20,16 @@ use serde::{Deserialize, Serialize};
 
 pub use tokens::{Palette, Radius, Shadows, Size, Space, Tone, ToneColors, TypeScale};
 
+/// What following the system means when the desktop does not say whether
+/// it is light or dark, as some Linux desktops don't.
+pub const SYSTEM_THEME_UNKNOWN: &str =
+    "Your desktop doesn't say whether it uses light or dark, so Moshionly uses dark.";
+
 /// Which theme the app shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ThemeMode {
-    /// Follow the operating system.
+    /// Follow the operating system, or dark when it does not say which it
+    /// uses.
     #[default]
     System,
     /// Always light.
@@ -184,6 +190,14 @@ pub fn install(ctx: &Context) {
     ctx.set_fonts(fonts::definitions());
     ctx.set_style_of(egui::Theme::Light, egui_style(&LIGHT));
     ctx.set_style_of(egui::Theme::Dark, egui_style(&DARK));
+    // Following a system that does not say which it uses: dark.
+    ctx.options_mut(|options| options.fallback_theme = egui::Theme::Dark);
+}
+
+/// Whether the system says if it is light or dark, so that following it
+/// means something. When it does not, the app follows with dark.
+pub fn system_theme_known(ctx: &Context) -> bool {
+    ctx.system_theme().is_some()
 }
 
 /// Switches between following the system, light and dark.
@@ -361,6 +375,18 @@ mod tests {
         assert_ne!(Theme::light().color, Theme::dark().color);
         assert!(Theme::for_dark_mode(true).dark);
         assert!(!Theme::for_dark_mode(false).dark);
+    }
+
+    #[test]
+    fn following_a_silent_system_is_dark() {
+        let ctx = Context::default();
+        install(&ctx);
+        set_mode(&ctx, ThemeMode::Light);
+        assert_eq!(ctx.theme(), egui::Theme::Light);
+        set_mode(&ctx, ThemeMode::System);
+        assert!(!system_theme_known(&ctx), "nothing told it");
+        assert_eq!(ctx.theme(), egui::Theme::Dark);
+        assert!(SYSTEM_THEME_UNKNOWN.ends_with("so Moshionly uses dark."));
     }
 
     #[test]

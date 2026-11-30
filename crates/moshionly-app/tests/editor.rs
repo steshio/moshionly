@@ -215,6 +215,36 @@ fn the_layer_list_and_the_canvas_agree_on_the_selection() {
 }
 
 #[test]
+fn layers_inside_a_group_are_picked_and_added_from_the_canvas() {
+    let mut harness = harness();
+    let dot = screen(&harness, pos2(240.0 + 526.0, 340.0 + 326.0));
+    let title = screen(&harness, pos2(240.0 + 60.0, 340.0 + 90.0));
+    // A plain click picks the outer group.
+    click(&mut harness, dot);
+    assert_eq!(selection(&harness), ["card"]);
+    harness.key_press(Key::Escape);
+    harness.run();
+    // ⌘-click (Ctrl-click on Linux and Windows) picks the deepest layer...
+    command_click(&mut harness, title);
+    assert_eq!(selection(&harness), ["title"]);
+    // ...and with Shift as well it adds to what is selected.
+    harness.hover_at(dot);
+    harness.step();
+    press(&mut harness, dot, Modifiers::COMMAND | Modifiers::SHIFT);
+    harness.step();
+    harness.run();
+    assert_eq!(selection(&harness), ["title", "dot"]);
+    // Again, not so soon that it is a double click, takes it away.
+    for _ in 0..30 {
+        harness.step();
+    }
+    press(&mut harness, dot, Modifiers::COMMAND | Modifiers::SHIFT);
+    harness.step();
+    harness.run();
+    assert_eq!(selection(&harness), ["title"]);
+}
+
+#[test]
 fn arrow_keys_nudge_and_delete_removes() {
     let mut harness = harness();
     let card = screen(&harness, pos2(400.0, 650.0));
@@ -766,7 +796,43 @@ fn closing_with_unsaved_changes_asks_first() {
     assert!(harness.state().is_asking());
     harness.get_by_label("Don't save").click();
     harness.run();
+    assert!(harness.state().is_closing(), "the window closes");
     assert!(harness.state_mut().may_close());
+}
+
+#[test]
+fn closing_while_asked_about_a_new_project_closes_after_dont_save() {
+    let mut harness = harness();
+    let card = screen(&harness, pos2(400.0, 650.0));
+    click(&mut harness, card);
+    harness.key_press(Key::ArrowRight);
+    harness.run();
+    // Asked about the changes before a new project...
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::N);
+    harness.run();
+    assert!(harness.state().is_asking());
+    assert!(
+        harness
+            .query_by_label_contains("before starting a new project")
+            .is_some()
+    );
+    // ...the window is closed: the question is now about closing.
+    assert!(!harness.state_mut().may_close());
+    harness.run();
+    assert!(harness.query_by_label_contains("before closing").is_some());
+    harness.get_by_label("Don't save").click();
+    harness.run();
+    // The window closes; no new, untitled project took its place.
+    assert!(harness.state().is_closing());
+    assert!(harness.state_mut().may_close());
+    assert!(
+        harness
+            .state()
+            .editor()
+            .document()
+            .contains(&NodeId::from("card"))
+    );
+    assert_ne!(harness.state().project_name(), "Untitled");
 }
 
 #[test]
@@ -806,6 +872,104 @@ fn projects_open_and_save_through_the_dialogs() {
     let y = position(&harness, "card").1;
     assert_eq!(y, 340.0, "the demo as it is on disk");
     assert!(selection(&harness).is_empty());
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+/// A project file `file` with one empty artboard, named `name`.
+fn named_project(file: &std::path::Path, name: &str) {
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(
+        file,
+        format!(
+            r#"{{"format":"moshionly","version":1,"name":"{name}","nodes":[
+            {{"id":"scene","parent":null,"index":"a0","type":"artboard","width":1080,"height":1080}}
+            ]}}"#
+        ),
+    )
+    .unwrap();
+}
+
+/// Saves the project in `harness` as `file` with Save As, in a folder
+/// that is there, as a dialog's is.
+fn save_as(harness: &mut Harness<'_, Shell>, file: &std::path::Path) {
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    harness.state_mut().set_dialogs(Box::new(FakeDialogs {
+        open: None,
+        save: Some(file.to_path_buf()),
+    }));
+    harness.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::S);
+    harness.run();
+    assert!(file.exists());
+}
+
+#[test]
+fn save_as_names_the_project_after_its_new_file_unless_it_has_its_own_name() {
+    let folder = scratch("save-as-names");
+    let _ = std::fs::remove_dir_all(&folder);
+    let title = |harness: &Harness<'_, Shell>| {
+        moshionly_app::app::window_title(
+            &harness.state().project_name(),
+            harness.state().editor().has_unsaved_changes(),
+        )
+    };
+    let saved_name = |file: &std::path::Path| moshionly_core::io::load(file).unwrap().name;
+
+    // Named after its old file, as a project saved once is: it follows
+    // the file, in the title, the top bar and the file itself.
+    let old = folder.join("q04b_a.moshi");
+    named_project(&old, "q04b_a");
+    let mut harness = harness_on(&old);
+    let new = folder.join("other/b04.moshi");
+    save_as(&mut harness, &new);
+    assert_eq!(harness.state().project_name(), "b04");
+    assert_eq!(title(&harness), "b04 – Moshionly");
+    assert!(
+        harness.query_by_label("Main menu: b04").is_some(),
+        "the top bar"
+    );
+    assert_eq!(saved_name(&new), "b04");
+    assert_eq!(
+        harness.state().settings().recent.first(),
+        Some(&std::path::absolute(&new).unwrap())
+    );
+    assert!(!harness.state().editor().has_unsaved_changes());
+
+    // A name of its own stays.
+    let draft = folder.join("draft.moshi");
+    named_project(&draft, "Launch teaser");
+    let mut harness = harness_on(&draft);
+    let last = folder.join("final.moshi");
+    save_as(&mut harness, &last);
+    assert_eq!(harness.state().project_name(), "Launch teaser");
+    assert_eq!(saved_name(&last), "Launch teaser");
+
+    // A new project takes its first file's name.
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::N);
+    harness.run();
+    assert_eq!(harness.state().project_name(), "Untitled");
+    let first = folder.join("teaser.moshi");
+    save_as(&mut harness, &first);
+    assert_eq!(harness.state().project_name(), "teaser");
+    assert_eq!(title(&harness), "teaser – Moshionly");
+    assert_eq!(saved_name(&first), "teaser");
+
+    // A Save As that cannot be written (a file stands where its folder
+    // should be) leaves the name, the file and the saved state alone.
+    let blocked = first.join("trailer.moshi");
+    harness.state_mut().set_dialogs(Box::new(FakeDialogs {
+        open: None,
+        save: Some(blocked.clone()),
+    }));
+    harness.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::S);
+    harness.run();
+    assert!(!blocked.exists());
+    assert_eq!(harness.state().project_name(), "teaser");
+    assert_eq!(title(&harness), "teaser – Moshionly");
+    assert!(!harness.state().editor().has_unsaved_changes());
+    assert_eq!(
+        harness.state().editor().session().path(),
+        Some(std::path::absolute(&first).unwrap())
+    );
     let _ = std::fs::remove_dir_all(&folder);
 }
 
@@ -1377,6 +1541,55 @@ fn saving_in_another_folder_takes_the_images_along() {
 }
 
 #[test]
+fn an_image_beside_the_old_project_goes_into_assets_too() {
+    let folder = scratch("save-as-beside");
+    let _ = std::fs::remove_dir_all(&folder);
+    // The image sits right next to the old project file, not in assets.
+    let original = folder.join("a/project.moshi");
+    std::fs::create_dir_all(original.parent().unwrap()).unwrap();
+    std::fs::write(folder.join("a/photo.png"), png()).unwrap();
+    std::fs::write(
+        &original,
+        r#"{"format":"moshionly","version":1,"name":"Photo","nodes":[
+        {"id":"scene","parent":null,"index":"a0","type":"artboard","width":1080,"height":1080},
+        {"id":"photo","parent":"scene","index":"a0","type":"image","x":100,"y":100,"width":200,"height":100,"source":"photo.png"}
+        ]}"#,
+    )
+    .unwrap();
+    let mut harness = harness_on(&original);
+    let copy = folder.join("b/copy.moshi");
+    save_as(&mut harness, &copy);
+    assert_eq!(
+        std::fs::read(folder.join("b/assets/photo.png")).unwrap(),
+        png()
+    );
+    assert!(!folder.join("b/photo.png").exists(), "not beside the file");
+    let reread = moshionly_core::io::load(&copy).unwrap();
+    assert_eq!(source_in(&reread, "photo"), "assets/photo.png");
+
+    // A plain save to the same file moves nothing.
+    let before: Vec<_> = std::fs::read_dir(folder.join("b/assets"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    let card = screen(&harness, pos2(200.0, 150.0));
+    click(&mut harness, card);
+    harness.key_press(Key::ArrowRight);
+    harness.run();
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::S);
+    harness.run();
+    assert!(!harness.state().editor().has_unsaved_changes());
+    let after: Vec<_> = std::fs::read_dir(folder.join("b/assets"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(before, after);
+    let reread = moshionly_core::io::load(&copy).unwrap();
+    assert_eq!(source_in(&reread, "photo"), "assets/photo.png");
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+#[test]
 fn undo_after_saving_elsewhere_does_not_point_images_back() {
     let folder = scratch("save-as-undo");
     let _ = std::fs::remove_dir_all(&folder);
@@ -1865,6 +2078,180 @@ fn a_group_resized_from_a_handle_stretches_its_contents() {
     assert_eq!(drawn(&mut harness, "accent"), accent);
 }
 
+/// What the window was asked to do in the last frame.
+fn window_commands(harness: &Harness<'_, Shell>) -> Vec<egui::ViewportCommand> {
+    harness
+        .output()
+        .viewport_output
+        .values()
+        .flat_map(|output| output.commands.clone())
+        .collect()
+}
+
+/// Runs `frames` frames and gathers what the window was asked to do.
+fn steps_asking(harness: &mut Harness<'_, Shell>, frames: usize) -> Vec<egui::ViewportCommand> {
+    let mut asked = Vec::new();
+    for _ in 0..frames {
+        harness.step();
+        asked.extend(window_commands(harness));
+    }
+    asked
+}
+
+/// Drags from `from` to `to` frame by frame, gathering what the window was
+/// asked to do.
+fn drag_asking(
+    harness: &mut Harness<'_, Shell>,
+    from: Pos2,
+    to: Pos2,
+) -> Vec<egui::ViewportCommand> {
+    harness.hover_at(from);
+    let mut asked = steps_asking(harness, 1);
+    harness.drag_at(from);
+    asked.extend(steps_asking(harness, 1));
+    for step in 1..=4 {
+        harness.hover_at(from + (to - from) * (step as f32 / 4.0));
+        asked.extend(steps_asking(harness, 1));
+    }
+    harness.drop_at(to);
+    asked.extend(steps_asking(harness, 2));
+    asked
+}
+
+#[test]
+fn the_top_bar_moves_and_maximises_the_window() {
+    let mut harness = harness();
+    // The empty middle of the top bar.
+    let empty = pos2(720.0, 22.0);
+    let moves = |asked: &[egui::ViewportCommand]| {
+        asked
+            .iter()
+            .any(|command| matches!(command, egui::ViewportCommand::StartDrag))
+    };
+    let maximises = |asked: &[egui::ViewportCommand]| {
+        asked
+            .iter()
+            .any(|command| matches!(command, egui::ViewportCommand::Maximized(true)))
+    };
+    // Until the app says the bar is the window's title bar, it is not.
+    let asked = drag_asking(&mut harness, empty, empty + vec2(40.0, 10.0));
+    assert!(!moves(&asked), "{asked:?}");
+
+    // As the app sets it up on every system: no room for window buttons
+    // off the Mac, and the bar works as a title bar there too.
+    harness
+        .state_mut()
+        .use_top_bar_as_title_bar(moshionly_app::app::title_bar_inset());
+    harness.run();
+    let asked = drag_asking(&mut harness, empty, empty + vec2(40.0, 10.0));
+    assert!(moves(&asked), "{asked:?}");
+    steps_asking(&mut harness, 30);
+    harness.hover_at(empty);
+    steps_asking(&mut harness, 1);
+    // Each press and release in a frame of its own, so that no frame's
+    // request is missed.
+    let mut asked = Vec::new();
+    for _ in 0..2 {
+        for pressed in [true, false] {
+            harness.input_mut().events.push(egui::Event::PointerButton {
+                pos: empty,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            });
+            asked.extend(steps_asking(&mut harness, 1));
+        }
+    }
+    assert!(maximises(&asked), "{asked:?}");
+}
+
+/// A file dropped on the window.
+#[derive(Debug)]
+struct Dropped(std::path::PathBuf);
+
+impl egui::DroppedFile for Dropped {
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        std::fs::read(&self.0).map_err(|error| error.to_string())
+    }
+}
+
+/// The middle of the image layer `id`, in the scene's coordinates.
+fn image_center(harness: &Harness<'_, Shell>, id: &NodeId) -> Pos2 {
+    let document = harness.state().editor().document().clone();
+    let layer = document.get(id).unwrap().layer().unwrap().clone();
+    pos2(
+        (layer.x + layer.width / 2.0) as f32,
+        (layer.y + layer.height / 2.0) as f32,
+    )
+}
+
+/// Drops `file` on the window with the pointer last seen at `pointer`,
+/// or gone when `None`, in one frame. Returns the new image layer.
+fn drop_image(
+    harness: &mut Harness<'_, Shell>,
+    file: &std::path::Path,
+    pointer: Option<Pos2>,
+) -> NodeId {
+    let before = layers_of(harness, moshionly_core::NodeType::Image);
+    match pointer {
+        Some(at) => harness.hover_at(at),
+        None => harness.event(egui::Event::PointerGone),
+    }
+    harness
+        .input_mut()
+        .dropped_files
+        .push(std::sync::Arc::new(Dropped(file.to_path_buf())));
+    harness.run();
+    let after = layers_of(harness, moshionly_core::NodeType::Image);
+    let added: Vec<NodeId> = after
+        .into_iter()
+        .filter(|id| !before.contains(id))
+        .collect();
+    assert_eq!(added.len(), 1, "one image was added");
+    added[0].clone()
+}
+
+#[test]
+fn a_dropped_image_lands_under_the_pointer_when_it_is_known() {
+    let folder = scratch("drop-image");
+    let file = folder.join("dot.png");
+    std::fs::write(&file, png()).unwrap();
+    let mut harness = harness();
+    // A new project, so that nothing is copied next to the demo.
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::N);
+    harness.run();
+    let artboard = harness.state().editor().artboard().cloned().unwrap();
+    let scene = harness.state().editor().artboard_rect(&artboard).unwrap();
+
+    // Over the canvas: centred where it was dropped.
+    let target = scene.min + vec2(200.0, 300.0);
+    let at = screen(&harness, target);
+    let id = drop_image(&mut harness, &file, Some(at));
+    let center = image_center(&harness, &id);
+    assert!(
+        (center - (target - scene.min.to_vec2())).length() < 1.0,
+        "{center:?}"
+    );
+
+    // The window does not know where the pointer is: the middle of the
+    // scene.
+    let id = drop_image(&mut harness, &file, None);
+    let center = image_center(&harness, &id);
+    let middle = pos2(scene.width() / 2.0, scene.height() / 2.0);
+    assert!((center - middle).length() < 1.0, "{center:?}");
+
+    // Over a panel, not the canvas: the middle too.
+    let panel = harness.get_by_label("Layers").rect().center();
+    let id = drop_image(&mut harness, &file, Some(panel));
+    let center = image_center(&harness, &id);
+    assert!((center - middle).length() < 1.0, "{center:?}");
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
 /// The edge between the layers panel and the canvas, on screen.
 fn left_splitter(harness: &Harness<'_, Shell>) -> Pos2 {
     let theme = theme::Theme::of_ctx(&harness.ctx);
@@ -2023,6 +2410,40 @@ fn typed_project_paths_start_in_the_projects_folder() {
         Some(project.as_path())
     );
     let _ = std::fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn following_a_system_that_does_not_say_light_or_dark_uses_dark() {
+    let mut harness = harness();
+    let hint = moshionly_app::theme::SYSTEM_THEME_UNKNOWN;
+    // Light first, so the change shows.
+    moshionly_app::theme::set_mode(&harness.ctx, moshionly_app::theme::ThemeMode::Light);
+    harness.run();
+    // The main menu's View commands; nothing here says light or dark.
+    let menu = harness.get_by_label_contains("Main menu:").rect().center();
+    click(&mut harness, menu);
+    let view = harness.get_by_label("View").rect().center();
+    harness.hover_at(view);
+    harness.run();
+    let follow = harness
+        .get_by_label("Theme: follow the system")
+        .rect()
+        .center();
+    // Resting on it says what it does here.
+    harness.hover_at(follow);
+    for _ in 0..60 {
+        harness.step();
+    }
+    harness.run();
+    assert!(harness.query_by_label(hint).is_some(), "the hint");
+    click(&mut harness, follow);
+    assert_eq!(
+        harness.state().settings().theme,
+        moshionly_app::theme::ThemeMode::System
+    );
+    assert_eq!(harness.ctx.theme(), egui::Theme::Dark);
+    // And choosing it says so too.
+    assert!(harness.query_by_label(hint).is_some(), "the message");
 }
 
 #[test]

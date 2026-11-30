@@ -4,7 +4,10 @@
 //! Both show the file, when the clip plays (Start and End, in seconds on
 //! the timeline), from where in the file (Trim start) and how loud
 //! (Volume), with a way to play another file instead. Start moves the
-//! clip and keeps its length, as on the timeline; End changes its length.
+//! clip and keeps its length, as on the timeline; End changes its length,
+//! and stops where the file ends when its length is known.
+
+use std::collections::HashMap;
 
 use egui::{RichText, Ui};
 use moshionly_core::model::{ClipTiming, ImageFit, NodeData};
@@ -14,7 +17,7 @@ use serde_json::Value;
 use super::{Bind, animate::several_actions};
 use crate::{
     editor::{
-        clips::{ClipDrag, clip_edit, dragged},
+        clips::{ClipDrag, clip_edit, dragged, within_file},
         inspect::{Inspected, Shared, set_all},
         timeline::{file_label, sound_name},
     },
@@ -22,7 +25,9 @@ use crate::{
     timeline::Edge,
     widgets::{
         ButtonKind, Dropdown, IconButton, NumericField, NumericResponse, TextButton, control_row,
-        divider, padded, property_row, section, section_header, slider_with_value_mixed,
+        divider,
+        numeric::{SECONDS, format_value},
+        padded, property_row, section, section_header, slider_with_value_mixed,
     },
 };
 
@@ -32,9 +37,6 @@ const FITS: [(ImageFit, &str); 3] = [
     (ImageFit::Contain, "Fit"),
     (ImageFit::Stretch, "Stretch"),
 ];
-
-/// Typed units for time fields: seconds, or milliseconds.
-const SECONDS: &[(&str, f64)] = &[("ms", 0.001)];
 
 /// A clip's field that a time field sets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,20 +101,53 @@ fn with_time(clip: &ClipTiming, field: ClipField, ms: f64) -> ClipTiming {
 /// The edits that set `field` to `ms` on the clips of `ids`. The new
 /// timing comes from the clips in `began`, as they were when the edit
 /// began; the edits change the clips in `now`, as they are, so that a scrub
-/// that comes back to where it began puts the clips back too.
+/// that comes back to where it began puts the clips back too. An end stops
+/// where the clip's file does when its length is in `lengths`.
 fn time_edits(
     began: &Document,
     now: &Document,
     ids: &[NodeId],
     field: ClipField,
     ms: f64,
+    lengths: &HashMap<NodeId, f64>,
 ) -> Vec<Edit> {
     ids.iter()
         .filter_map(|id| {
             let clip = began.get(id)?.data.clip()?;
-            clip_edit(now, id, &with_time(clip, field, ms))
+            let mut next = with_time(clip, field, ms);
+            if field == ClipField::End
+                && let Some(length) = lengths.get(id)
+            {
+                next = within_file(&next, *length);
+            }
+            clip_edit(now, id, &next)
         })
         .collect()
+}
+
+/// The length of the first file, in `lengths`, that a clip of `ids` would
+/// run past with its end at `ms`.
+fn runs_past(
+    began: &Document,
+    ids: &[NodeId],
+    ms: f64,
+    lengths: &HashMap<NodeId, f64>,
+) -> Option<f64> {
+    ids.iter().find_map(|id| {
+        let clip = began.get(id)?.data.clip()?;
+        let length = *lengths.get(id)?;
+        let wanted = with_time(clip, ClipField::End, ms);
+        (within_file(&wanted, length).end < wanted.end).then_some(length)
+    })
+}
+
+/// What is said when a typed end would run past the end of a file
+/// `length` milliseconds long.
+fn ends_with_the_file(length: f64) -> String {
+    format!(
+        "The file is only {} s long, so the clip ends there.",
+        format_value(length / 1000.0, 2)
+    )
 }
 
 /// A time field in seconds for a value shared by the selection. Returns
@@ -158,14 +193,28 @@ fn clip_rows(ui: &mut Ui, values: &ClipValues) -> ClipChanges {
 }
 
 /// Applies what the clip rows did to the clips of `ids`, each a step of
-/// its own.
+/// its own. An end stops where the file does when its length is known; a
+/// typed one past it says so, a scrubbed one only stops.
 fn apply_clip_changes(bind: &mut Bind<'_>, ids: &[NodeId], changes: ClipChanges) {
     let began = bind.began();
     for (field, response, ms) in changes.times {
+        let changed = response.response.changed();
+        // Files are only read for an end that changed.
+        let lengths: HashMap<NodeId, f64> = if field == ClipField::End && changed {
+            ids.iter()
+                .filter_map(|id| Some((id.clone(), bind.editor.file_length(id)?)))
+                .collect()
+        } else {
+            HashMap::new()
+        };
         let now = std::sync::Arc::clone(bind.editor.document());
         bind.field(&response, field.summary(), || {
-            time_edits(&began, &now, ids, field, ms)
+            time_edits(&began, &now, ids, field, ms, &lengths)
         });
+        let typed = changed && response.finished;
+        if typed && let Some(length) = runs_past(&began, ids, ms, &lengths) {
+            bind.out.info = Some(ends_with_the_file(length));
+        }
     }
     if let Some((response, percent)) = changes.volume {
         let volume = (percent.clamp(0.0, 100.0) * 10.0).round() / 1000.0;
@@ -358,7 +407,14 @@ mod tests {
         let ids = [NodeId::from("a"), NodeId::from("b")];
         let mut moved = doc.clone();
         moved
-            .apply(&time_edits(&doc, &doc, &ids, ClipField::Start, 2000.0))
+            .apply(&time_edits(
+                &doc,
+                &doc,
+                &ids,
+                ClipField::Start,
+                2000.0,
+                &HashMap::new(),
+            ))
             .unwrap();
         assert_eq!(
             clip(&moved, "a"),
@@ -370,21 +426,81 @@ mod tests {
         assert_eq!(clip(&moved, "b"), ClipTiming::new(2000.0, 2500.0));
         let mut ended = doc.clone();
         ended
-            .apply(&time_edits(&doc, &doc, &ids, ClipField::End, 2500.0))
+            .apply(&time_edits(
+                &doc,
+                &doc,
+                &ids,
+                ClipField::End,
+                2500.0,
+                &HashMap::new(),
+            ))
             .unwrap();
         assert_eq!(clip(&ended, "a").end, 2500.0);
         assert_eq!(clip(&ended, "b").end, 2500.0);
         // An end before the start leaves the shortest clip.
-        let short = time_edits(&doc, &doc, &ids[..1], ClipField::End, 0.0);
+        let short = time_edits(&doc, &doc, &ids[..1], ClipField::End, 0.0, &HashMap::new());
         let mut shortened = doc.clone();
         shortened.apply(&short).unwrap();
         assert!(clip(&shortened, "a").end > 1000.0);
-        let trimmed = time_edits(&doc, &doc, &ids[..1], ClipField::TrimStart, 1200.0);
+        let trimmed = time_edits(
+            &doc,
+            &doc,
+            &ids[..1],
+            ClipField::TrimStart,
+            1200.0,
+            &HashMap::new(),
+        );
         let mut later = doc.clone();
         later.apply(&trimmed).unwrap();
         assert_eq!(clip(&later, "a").trim_start, 1200.0);
         // Nothing changes, nothing is edited.
-        assert!(time_edits(&doc, &doc, &ids[..1], ClipField::Start, 1000.0).is_empty());
+        assert!(
+            time_edits(
+                &doc,
+                &doc,
+                &ids[..1],
+                ClipField::Start,
+                1000.0,
+                &HashMap::new()
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_typed_end_stops_where_the_file_does() {
+        let doc = document();
+        let ids = [NodeId::from("a")];
+        // 4.2 s of file, played from 0.5 s in, starting at 1 s.
+        let lengths = HashMap::from([(NodeId::from("a"), 4200.0)]);
+        let mut ended = doc.clone();
+        ended
+            .apply(&time_edits(
+                &doc,
+                &doc,
+                &ids,
+                ClipField::End,
+                9000.0,
+                &lengths,
+            ))
+            .unwrap();
+        assert_eq!(clip(&ended, "a").end, 4700.0);
+        assert_eq!(runs_past(&doc, &ids, 9000.0, &lengths), Some(4200.0));
+        // Within the file, or a file of unknown length: as typed, quietly.
+        assert_eq!(runs_past(&doc, &ids, 4000.0, &lengths), None);
+        assert_eq!(runs_past(&doc, &ids, 9000.0, &HashMap::new()), None);
+        let unknown = time_edits(&doc, &doc, &ids, ClipField::End, 9000.0, &HashMap::new());
+        let mut long = doc.clone();
+        long.apply(&unknown).unwrap();
+        assert_eq!(clip(&long, "a").end, 9000.0);
+        assert_eq!(
+            ends_with_the_file(4200.0),
+            "The file is only 4.2 s long, so the clip ends there."
+        );
+        assert_eq!(
+            ends_with_the_file(3000.0),
+            "The file is only 3 s long, so the clip ends there."
+        );
     }
 
     #[test]
@@ -392,18 +508,46 @@ mod tests {
         let began = document();
         let ids = [NodeId::from("a")];
         let mut now = began.clone();
-        now.apply(&time_edits(&began, &now, &ids, ClipField::Start, 1250.0))
-            .unwrap();
+        now.apply(&time_edits(
+            &began,
+            &now,
+            &ids,
+            ClipField::Start,
+            1250.0,
+            &HashMap::new(),
+        ))
+        .unwrap();
         assert_eq!(clip(&now, "a").start, 1250.0);
-        let back = time_edits(&began, &now, &ids, ClipField::Start, 1000.0);
+        let back = time_edits(
+            &began,
+            &now,
+            &ids,
+            ClipField::Start,
+            1000.0,
+            &HashMap::new(),
+        );
         assert!(!back.is_empty());
         now.apply(&back).unwrap();
         assert_eq!(clip(&now, "a"), clip(&began, "a"));
         // The same for End, worked out from the clip as it began.
-        now.apply(&time_edits(&began, &now, &ids, ClipField::End, 3200.0))
-            .unwrap();
-        now.apply(&time_edits(&began, &now, &ids, ClipField::End, 3000.0))
-            .unwrap();
+        now.apply(&time_edits(
+            &began,
+            &now,
+            &ids,
+            ClipField::End,
+            3200.0,
+            &HashMap::new(),
+        ))
+        .unwrap();
+        now.apply(&time_edits(
+            &began,
+            &now,
+            &ids,
+            ClipField::End,
+            3000.0,
+            &HashMap::new(),
+        ))
+        .unwrap();
         assert_eq!(clip(&now, "a"), clip(&began, "a"));
     }
 

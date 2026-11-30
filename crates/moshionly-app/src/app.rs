@@ -20,6 +20,17 @@ pub const APP_ID: &str = "org.moshionly.app";
 /// Room the macOS window buttons take at the left of the top bar, in points.
 const MAC_WINDOW_BUTTONS: f32 = 76.0;
 
+/// Room to leave at the left of the top bar for the window's own buttons:
+/// on macOS they sit inside it. Elsewhere the system's title bar holds
+/// them, and the top bar keeps its usual margin.
+pub fn title_bar_inset() -> f32 {
+    if cfg!(target_os = "macos") {
+        MAC_WINDOW_BUTTONS
+    } else {
+        0.0
+    }
+}
+
 /// Side of the window icon, in pixels.
 const ICON_SIZE: u32 = 256;
 
@@ -36,7 +47,9 @@ pub fn window_icon() -> IconData {
 ///
 /// On macOS the content fills the whole window and the system title bar is
 /// transparent, so the editor's own top bar sits where the title would be,
-/// beside the window buttons.
+/// beside the window buttons. On Linux and Windows the window keeps the
+/// system's frame, which works with every window manager; the top bar
+/// still moves and maximises the window, as a title bar does.
 pub fn native_options() -> eframe::NativeOptions {
     let mut viewport = ViewportBuilder::default()
         .with_title(APP_NAME)
@@ -81,6 +94,8 @@ pub struct MoshionlyApp {
     shell: Shell,
     /// The title the window was last given.
     title: String,
+    /// The Mac's Quit menu item has been pointed at closing the window.
+    quit_routed: bool,
 }
 
 impl MoshionlyApp {
@@ -98,9 +113,9 @@ impl MoshionlyApp {
         shell.set_dialogs(Box::new(dialogs::NativeDialogs));
         // Sound plays through the computer's speakers.
         shell.set_audio(Box::new(crate::audio::DeviceAudio::new()));
-        if cfg!(target_os = "macos") {
-            shell.use_top_bar_as_title_bar(MAC_WINDOW_BUTTONS);
-        }
+        // Dragging the top bar's empty space moves the window, and a
+        // double-click there maximises it, on every system.
+        shell.use_top_bar_as_title_bar(title_bar_inset());
         if let Some(project) = project {
             shell.open_path(&project);
         }
@@ -113,6 +128,7 @@ impl MoshionlyApp {
         Self {
             shell,
             title: APP_NAME.to_owned(),
+            quit_routed: false,
         }
     }
 
@@ -133,6 +149,50 @@ impl MoshionlyApp {
     }
 }
 
+/// Points the Quit item of the Mac's app menu (⌘Q) at closing the window.
+/// The system's own Quit ends the app at once, without the question about
+/// unsaved changes; closing the window asks first and then quits, as the
+/// window is the app. Returns whether the menu was there to change.
+#[cfg(target_os = "macos")]
+fn quit_through_close() -> bool {
+    use objc2::{MainThreadMarker, sel};
+    use objc2_app_kit::{NSApplication, NSMenu};
+
+    fn route(menu: &NSMenu) {
+        for index in 0..menu.numberOfItems() {
+            let Some(item) = menu.itemAtIndex(index) else {
+                continue;
+            };
+            if item.action() == Some(sel!(terminate:)) {
+                // SAFETY: both actions take one argument, the sender, and
+                // `performClose:` goes to the key window like any menu
+                // action without a target.
+                unsafe { item.setAction(Some(sel!(performClose:))) };
+            }
+            if let Some(submenu) = item.submenu() {
+                route(&submenu);
+            }
+        }
+    }
+
+    let Some(main_thread) = MainThreadMarker::new() else {
+        return false;
+    };
+    match NSApplication::sharedApplication(main_thread).mainMenu() {
+        Some(menu) => {
+            route(&menu);
+            true
+        }
+        None => false,
+    }
+}
+
+/// Elsewhere Ctrl+Q reaches the window as a key, and nothing needs pointing.
+#[cfg(not(target_os = "macos"))]
+fn quit_through_close() -> bool {
+    true
+}
+
 impl eframe::App for MoshionlyApp {
     /// Runs before every frame and also while the window is covered or
     /// minimized, when `ui` does not: a design sent from Figma is then still
@@ -146,6 +206,14 @@ impl eframe::App for MoshionlyApp {
         // Closing with unsaved changes asks first; the shell closes the
         // window itself once the person has answered.
         let ctx = ui.ctx().clone();
+        // Quitting is closing the window, so it asks too: ⌘Q through the
+        // Mac's menu, once it is there, and Ctrl+Q elsewhere.
+        if !self.quit_routed {
+            self.quit_routed = quit_through_close();
+        }
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Q)) {
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+        }
         if ctx.input(|i| i.viewport().close_requested()) && !self.shell.may_close() {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
         }
@@ -223,6 +291,16 @@ mod tests {
         assert_eq!((icon.width, icon.height), (ICON_SIZE, ICON_SIZE));
         assert_eq!(icon.rgba.len(), (ICON_SIZE * ICON_SIZE * 4) as usize);
         assert_eq!(icon.width % 4, 0);
+    }
+
+    #[test]
+    fn only_the_mac_top_bar_leaves_room_for_window_buttons() {
+        let inset = title_bar_inset();
+        if cfg!(target_os = "macos") {
+            assert_eq!(inset, MAC_WINDOW_BUTTONS);
+        } else {
+            assert_eq!(inset, 0.0);
+        }
     }
 
     #[test]

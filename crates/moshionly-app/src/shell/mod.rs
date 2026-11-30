@@ -103,8 +103,9 @@ pub struct Shell {
     path_prompt: Option<PathPrompt>,
     /// The camera has been fitted to the document since it was opened.
     fitted: bool,
-    /// Set when the top bar is also the window's title area: the room to
-    /// leave at its left edge for the window's buttons.
+    /// Set when the top bar also works as the window's title bar: the
+    /// room to leave at its left edge for the window's buttons (none when
+    /// the system's title bar holds them).
     title_inset: Option<f32>,
     /// A field or the palette had the keyboard at the end of the last
     /// frame. egui drops a field's focus as soon as Escape arrives, so on
@@ -339,10 +340,11 @@ impl Shell {
         self.own_work.wait(QUIT_PATIENCE);
     }
 
-    /// Tells the shell that its top bar doubles as the window's title bar,
-    /// as on macOS with a full-size content view. The bar then leaves `inset`
-    /// points free at its left edge for the window's own buttons, and its
-    /// empty space drags the window.
+    /// Tells the shell that its top bar works as the window's title bar:
+    /// dragging its empty space moves the window and a double-click there
+    /// maximises or restores it. The bar leaves `inset` points free at its
+    /// left edge for the window's own buttons, as on macOS with a
+    /// full-size content view; elsewhere the inset is 0.
     pub fn use_top_bar_as_title_bar(&mut self, inset: f32) {
         self.title_inset = Some(inset);
     }
@@ -363,6 +365,12 @@ impl Shell {
             .as_ref()
             .map(|tools| std::sync::Arc::new(SoundDecoder::new(tools.clone())));
         self.soundtrack.set_decoder(decoder);
+        // A clip's end stops where its file does, once its length is read.
+        let probe = tools.as_ref().map(|tools| {
+            std::sync::Arc::new(crate::media::FfmpegProbe::with_tools(tools.clone()))
+                as std::sync::Arc<dyn moshionly_agent::MediaProbe>
+        });
+        self.editor.set_media_probe(probe);
         self.media = tools;
     }
 
@@ -574,6 +582,8 @@ impl Shell {
             agents: AgentLight::of(self.server.status()),
             agents_status: &agents_status,
             theme_mode: self.settings.theme,
+            system_theme_hint: (!theme::system_theme_known(&ctx))
+                .then_some(theme::SYSTEM_THEME_UNKNOWN),
             layout: self.settings.layout,
             commands: &self.commands,
             leading_inset: self.title_inset.filter(|_| !fullscreen).unwrap_or(0.0),
@@ -647,6 +657,9 @@ impl Shell {
         }
         if let Some(message) = inspected.error {
             self.toasts.push(Toast::error(message));
+        }
+        if let Some(message) = inspected.info {
+            self.toasts.push(Toast::info(message));
         }
         if inspected.replace_image {
             self.replace_image_dialog();
@@ -725,7 +738,9 @@ impl Shell {
     }
 
     /// Images, videos and sound dropped on the window are placed where
-    /// they were dropped.
+    /// they were dropped, when that is known (see
+    /// [`drop_point`](Self::drop_point)), and in the middle of the scene
+    /// otherwise.
     fn dropped_files(&mut self, ctx: &Context) {
         let dropped: Vec<std::path::PathBuf> = ctx.input(|i| {
             i.raw
@@ -739,8 +754,8 @@ impl Shell {
             .map(std::path::PathBuf::as_path)
             .filter(|path| is_image(path))
             .collect();
+        let at = self.drop_point(ctx);
         if !images.is_empty() {
-            let at = self.pointer;
             self.import_images(&images, at);
         }
         let media: Vec<&std::path::Path> = dropped
@@ -749,13 +764,30 @@ impl Shell {
             .filter(|path| is_media(path))
             .collect();
         if !media.is_empty() {
-            let at = self.pointer;
             self.import_media(&media, at);
         }
         // A project dropped on the window is opened.
         if let Some(project) = dropped.iter().find(|path| is_project(path)) {
             self.request(FileAction::Open(Some(project.clone())));
         }
+    }
+
+    /// Where files dropped this frame land on the canvas: under the
+    /// pointer, when the window knows where it is and that is on the open
+    /// canvas (not on a panel). `None` otherwise, and they go in the middle
+    /// of the scene.
+    ///
+    /// Systems tell the window little during a drag from the file manager:
+    /// the drop event carries no position on any of them, and the pointer
+    /// is often not followed while the drag lasts. So the position is the
+    /// pointer's as the window last saw it, this frame included, which may
+    /// be none at all.
+    fn drop_point(&self, ctx: &Context) -> Option<Pos2> {
+        let canvas = self.canvas?;
+        let open = self.clear.unwrap_or(canvas);
+        ctx.input(|i| i.pointer.hover_pos())
+            .filter(|at| open.contains(*at))
+            .map(|at| self.camera.screen_to_world(canvas, at))
     }
 
     /// Asks for images and places them on the current artboard.
@@ -1714,10 +1746,15 @@ impl Shell {
         }
     }
 
+    /// Shows `mode` from now on and remembers it. Following a system that
+    /// does not say whether it is light or dark shows dark, and says so.
     fn set_theme(&mut self, ctx: &Context, mode: ThemeMode) {
         self.settings.theme = mode;
         self.settings_changed = true;
         theme::set_mode(ctx, mode);
+        if mode == ThemeMode::System && !theme::system_theme_known(ctx) {
+            self.toasts.push(Toast::info(theme::SYSTEM_THEME_UNKNOWN));
+        }
     }
 }
 

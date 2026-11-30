@@ -193,6 +193,9 @@ impl Editor {
             }
         }
         let start = self.view_time().unwrap_or(0.0);
+        for file in &files {
+            self.remember_length(&file.source, file.duration_ms);
+        }
         let mut made = if files.is_empty() {
             ImportedMedia::default()
         } else {
@@ -250,6 +253,7 @@ impl Editor {
         if sounds > 0 && !file.has_sound {
             return Err(format!("{shown} has no sound to play."));
         }
+        self.remember_length(&file.source, file.duration_ms);
         let edits: Vec<Edit> = ids
             .iter()
             .filter(|id| {

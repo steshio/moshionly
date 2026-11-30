@@ -109,6 +109,11 @@ example, for Claude Code:
 
   claude mcp add moshionly -- moshionly mcp --save /path/to/project.moshi
 
+Give the agent this program's full path instead of `moshionly` unless
+`moshionly` is on your PATH. For the Mac app that is
+/Applications/Moshionly.app/Contents/MacOS/moshionly. The editor's
+“Connect an agent” window shows the command with the full path.
+
 While the editor is open, agents can connect to it instead at
 http://127.0.0.1:47821/mcp and work on the open project live.
 

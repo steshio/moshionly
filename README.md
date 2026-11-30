@@ -24,9 +24,9 @@ There is nothing to keyframe and nothing breaks when you change the design later
 
 - **Canvas and layers**: artboards, rectangles, ellipses, stars, pen paths, text, images, video, groups and masks.
 - **Video and sound**: drop in video clips and sound files, place and trim them on the timeline, hear them in sync while playing, and get the sound in MP4, WebM and ProRes exports (needs [ffmpeg](https://ffmpeg.org)).
-- **Components**: make a reusable piece once, place copies of it anywhere, and edit the main one to change every copy, animations included. Each copy can play the motion a little later, for staggered effects.
+- **Components**: make a reusable piece once, place copies of it anywhere, and edit the main one to change every copy, animations included. Each copy can play the motion a little later, for staggered effects. Copies play the actions of the layers inside the main, not actions on the main itself, because each copy keeps its own place.
 - **Styling**: solid and gradient fills, strokes, corner radius, shadow, blur, blend modes.
-- **Effects**: glow, film grain and directional (motion-style) blur on any layer, each with an action to animate it. Video, GIF and PNG exports draw them all; Lottie keeps the glow and the blur.
+- **Effects**: glow, film grain and directional (motion-style) blur on any layer, each with an action to animate it. Video, GIF and PNG exports draw them all; Lottie keeps the glow and the blur. Film grain changes every pixel, which GIF can't pack small, so a GIF with grain is large: MP4 or WebM stay much smaller, and the Export window says so.
 - **Actions**: move, scale, rotate, opacity, resize, colour, effects and more, plus ready-made presets (fade, slide, grow, shrink, spin, blur, reveal) and text animations by letter, word or line.
 - **Easing with one slider**: smooth, natural, slow down, accelerate, overshoot, elastic, bounce, or your own curve.
 - **Timeline** where each row is an action you can drag and stretch.
@@ -77,6 +77,10 @@ cargo run --release -- crates/moshionly-core/examples/demo.moshi
 
 In the editor:
 
+- **Design** in the Design tab: draw shapes and text, style them in the inspector, arrange layers.
+- **Select** on the canvas: a click on a layer inside a group selects the whole group. ⌘-click (Ctrl-click on Linux and Windows) picks the layer inside instead, and Shift-click adds a layer to the selection or takes it away, so ⌘⇧-click (Ctrl+Shift-click) adds a layer from inside a group. The Layers panel reaches every layer too.
+- **Animate** in the Animate tab (press M): pick a layer, choose "Add action", then drag its bar on the timeline. Space plays. The Add action menu groups actions under In, Out, Change, Show and hide, and Text; Change has Move, Rotate, Scale, Opacity, Resize, Fill, Stroke, Corner radius, Blur, Shadow, Glow, Noise and Directional blur.
+- **Times** are typed in seconds or milliseconds: `1.5s`, `250ms` or a sum like `0.5+0.2` all work in Start, End, Length and the other time fields.
 - **Design** in the Design tab: draw shapes and text, style them in the inspector, arrange layers. In a scene that has layers, dragging an empty spot draws a selection box. To move the scene, drag its name above it, or select the scene and then drag anywhere inside it. A scene with no layers yet moves when you drag it.
 - **Animate** in the Animate tab (press M): pick a layer, choose "Add action", then drag its bar on the timeline. Space plays.
 - **Export** with the Export button or ⌘E: PNG, PNG sequence, GIF, MP4, WebM, ProRes or Lottie.
@@ -95,6 +99,8 @@ cargo run --release -- mcp --save crates/moshionly-core/examples/demo.moshi
 ```
 
 `moshionly --help`, `moshionly export --help` and `moshionly mcp --help` list every option.
+
+An agent that starts `moshionly mcp --save path/to/project.moshi` itself needs the program's full path, because a build from source is not on your `PATH`: `cargo build --release` puts it at `target/release/moshionly` in the repository, so write it out in full, as in `/home/you/moshionly/target/release/moshionly mcp --save /path/to/project.moshi`. For the Mac app the program is `/Applications/Moshionly.app/Contents/MacOS/moshionly`. Use the bare `moshionly` only if it is on your `PATH`. The agents button in the editor shows the exact command for the program you are running.
 
 Optional: install [ffmpeg](https://ffmpeg.org) (`brew install ffmpeg`, version 5.1 or newer) to unlock video and sound layers, sound in exports, and ProRes and WebM export. Without it everything else works, and the app says where ffmpeg is needed.
 

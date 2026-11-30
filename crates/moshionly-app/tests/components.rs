@@ -608,6 +608,48 @@ fn the_time_offset_is_typed_as_one_undo_step() {
     );
     harness.state_mut().editor_mut().undo().unwrap();
     assert_eq!(offset(&harness), 0.0);
+    // Seconds work too.
+    harness
+        .get_all_by_label("Time offset")
+        .next()
+        .unwrap()
+        .click_accesskit();
+    harness.run();
+    harness
+        .get_all_by_label("Time offset")
+        .next()
+        .unwrap()
+        .type_text("0.5s");
+    harness.run();
+    harness.key_press(Key::Enter);
+    harness.run();
+    assert_eq!(offset(&harness), 500.0);
+}
+
+#[test]
+fn the_animate_tab_of_a_main_says_its_copies_play_only_what_is_inside() {
+    let hint =
+        "Copies don't play actions on the main itself. Animate the layers inside it instead.";
+    let mut harness = harness();
+    let card = card_component(&mut harness);
+    insert_instance(&mut harness);
+    harness.state_mut().editor_mut().selection.select(card);
+    harness.run();
+    harness.key_press(Key::M);
+    harness.run();
+    assert_eq!(
+        harness.state().inspector_tab(),
+        moshionly_app::shell::InspectorTab::Animate
+    );
+    assert!(harness.query_by_label(hint).is_some());
+    // A layer inside the main: nothing to say.
+    harness
+        .state_mut()
+        .editor_mut()
+        .selection
+        .select(NodeId::from("dot"));
+    harness.run();
+    assert!(harness.query_by_label(hint).is_none());
 }
 
 #[test]
