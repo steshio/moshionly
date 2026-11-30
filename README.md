@@ -96,6 +96,8 @@ cargo run --release -- mcp --save crates/moshionly-core/examples/demo.moshi
 
 `moshionly --help`, `moshionly export --help` and `moshionly mcp --help` list every option.
 
+An agent that starts `moshionly mcp --save path/to/project.moshi` itself needs the program's full path, because a build from source is not on your `PATH`: `cargo build --release` puts it at `target/release/moshionly` in the repository, so write it out in full, as in `/home/you/moshionly/target/release/moshionly mcp --save /path/to/project.moshi`. For the Mac app the program is `/Applications/Moshionly.app/Contents/MacOS/moshionly`. Use the bare `moshionly` only if it is on your `PATH`. The agents button in the editor shows the exact command for the program you are running.
+
 Optional: install [ffmpeg](https://ffmpeg.org) (`brew install ffmpeg`, version 5.1 or newer) to unlock video and sound layers, sound in exports, and ProRes and WebM export. Without it everything else works, and the app says where ffmpeg is needed.
 
 ## Build the Mac app yourself

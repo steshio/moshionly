@@ -52,34 +52,24 @@ pub fn client_setups(url: &str) -> Vec<ClientSetup> {
 /// that only start servers themselves. It works without the window, on the
 /// file as saved, and writes each change back.
 ///
-/// Started from `Moshionly.app`, the program is not on the `PATH` of a
-/// terminal, so the command names it by its full path, ready to paste.
+/// The command names the running program by its full path, ready to paste:
+/// neither the program inside `Moshionly.app` nor one built from the
+/// source is on the `PATH` of a terminal.
 pub fn stdio_command() -> String {
     stdio_command_for(std::env::current_exe().ok().as_deref())
 }
 
-/// [`stdio_command`] when the running program is `exe`.
+/// [`stdio_command`] when the running program is `exe`. Only when the
+/// system cannot say which program is running does it fall back to the
+/// bare name, which works when `moshionly` is on the `PATH`.
 fn stdio_command_for(exe: Option<&Path>) -> String {
     let program = exe
-        .filter(|exe| in_app_bundle(exe))
         .map(|exe| {
             let exe = std::path::absolute(exe).unwrap_or_else(|_| exe.to_owned());
             shell_word(&exe.to_string_lossy())
         })
         .unwrap_or_else(|| "moshionly".to_owned());
     format!("{program} mcp --save path/to/project.moshi")
-}
-
-/// Whether `exe` is the program of a macOS app bundle, that is
-/// `Name.app/Contents/MacOS/program`.
-fn in_app_bundle(exe: &Path) -> bool {
-    let mut folders = exe.ancestors().skip(1);
-    let mut next_name = || folders.next().and_then(Path::file_name);
-    next_name().is_some_and(|name| name == "MacOS")
-        && next_name().is_some_and(|name| name == "Contents")
-        && next_name()
-            .and_then(|name| Path::new(name).extension())
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("app"))
 }
 
 /// `text` as one word for a terminal: as it is when every character is
@@ -114,7 +104,15 @@ mod tests {
         assert_eq!(cursor["mcpServers"]["moshionly"]["url"], url);
         let vscode: serde_json::Value = serde_json::from_str(&setups[2].snippet).unwrap();
         assert_eq!(vscode["servers"]["moshionly"]["type"], "http");
-        assert!(stdio_command().contains("moshionly mcp --save"));
+        // The running program, by its full path.
+        let exe = std::env::current_exe().unwrap();
+        assert_eq!(
+            stdio_command(),
+            format!(
+                "{} mcp --save path/to/project.moshi",
+                shell_word(&exe.to_string_lossy())
+            )
+        );
     }
 
     #[test]
@@ -136,22 +134,33 @@ mod tests {
     }
 
     #[test]
-    fn outside_a_bundle_the_command_is_the_installed_name() {
+    fn a_program_built_from_source_is_named_in_full_too() {
         for exe in [
-            None,
-            Some(Path::new("/Users/me/moshionly/target/release/moshionly")),
-            Some(Path::new("/usr/local/bin/moshionly")),
-            Some(Path::new(
-                "/Applications/Moshionly/Contents/MacOS/moshionly",
-            )),
-            Some(Path::new("/x/Moshionly.app/Contents/Resources/moshionly")),
+            "/Users/me/moshionly/target/release/moshionly",
+            "/home/me/code/moshionly/target/debug/moshionly",
+            "/usr/local/bin/moshionly",
         ] {
             assert_eq!(
-                stdio_command_for(exe),
-                "moshionly mcp --save path/to/project.moshi",
-                "{exe:?}"
+                stdio_command_for(Some(Path::new(exe))),
+                format!("{exe} mcp --save path/to/project.moshi"),
             );
         }
+        assert_eq!(
+            stdio_command_for(Some(Path::new("/home/me/my code/moshionly"))),
+            "'/home/me/my code/moshionly' mcp --save path/to/project.moshi"
+        );
+        // A relative path is made whole.
+        let relative = stdio_command_for(Some(Path::new("target/release/moshionly")));
+        let program = relative.trim_end_matches(" mcp --save path/to/project.moshi");
+        assert!(
+            Path::new(program.trim_matches('\'')).is_absolute(),
+            "{relative}"
+        );
+        // Only when the system cannot say: the bare name.
+        assert_eq!(
+            stdio_command_for(None),
+            "moshionly mcp --save path/to/project.moshi"
+        );
     }
 
     #[test]
