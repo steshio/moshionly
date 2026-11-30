@@ -7,7 +7,7 @@ use egui_kittest::{
     kittest::{NodeT as _, Queryable as _},
 };
 use moshionly_agent::SessionHandle;
-use moshionly_app::{settings::Settings, shell::Shell, theme};
+use moshionly_app::{dialogs::DialogAnswer, settings::Settings, shell::Shell, theme};
 use moshionly_core::NodeId;
 use moshionly_render::{AssetLoader, FontLibrary, Renderer};
 
@@ -1679,4 +1679,145 @@ fn a_panel_resize_is_saved_once_when_it_ends() {
         harness.state().settings().panels.left,
         moshionly_app::shell::PanelSizes::default().left
     );
+}
+
+/// Dialogs on a desktop with no file chooser: every question falls back
+/// to a typed path.
+struct NoChooser;
+
+impl moshionly_app::dialogs::Dialogs for NoChooser {
+    fn open_project(&self) -> Option<std::path::PathBuf> {
+        None
+    }
+
+    fn save_project(&self, _suggested_name: &str) -> Option<std::path::PathBuf> {
+        None
+    }
+
+    fn import_images(&self) -> Option<Vec<std::path::PathBuf>> {
+        None
+    }
+
+    fn open_project_answer(&self) -> DialogAnswer<std::path::PathBuf> {
+        DialogAnswer::Unavailable
+    }
+
+    fn save_project_answer(&self, _suggested_name: &str) -> DialogAnswer<std::path::PathBuf> {
+        DialogAnswer::Unavailable
+    }
+
+    fn import_images_answer(&self) -> DialogAnswer<Vec<std::path::PathBuf>> {
+        DialogAnswer::Unavailable
+    }
+
+    fn export_to_answer(
+        &self,
+        _suggested_name: &str,
+        _format: moshionly_export::Format,
+    ) -> DialogAnswer<std::path::PathBuf> {
+        DialogAnswer::Unavailable
+    }
+}
+
+/// What the path field offers.
+fn offered_path(harness: &Harness<'_, Shell>) -> String {
+    harness
+        .get_by_label("Path")
+        .accesskit_node()
+        .value()
+        .expect("the path field has text")
+        .to_string()
+}
+
+/// Replaces what the path field holds with `text` and presses the
+/// prompt's `button`.
+fn type_path(harness: &mut Harness<'_, Shell>, text: &str, button: &str) {
+    harness.get_by_label("Path").click();
+    harness.run();
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    harness.run();
+    harness.get_by_label("Path").type_text(text);
+    harness.run();
+    harness.get_by_label(button).click();
+    harness.run();
+}
+
+/// The demo project copied into a folder of its own, as `name`.
+fn demo_in(folder: &std::path::Path, name: &str) -> std::path::PathBuf {
+    let project = folder.join(name);
+    std::fs::copy(DEMO, &project).unwrap();
+    project
+}
+
+#[test]
+fn typed_project_paths_start_in_the_projects_folder() {
+    let folder = scratch("typed-project");
+    let project = demo_in(&folder, "teaser.moshi");
+    let mut harness = harness_on(&project);
+    harness.state_mut().set_dialogs(Box::new(NoChooser));
+
+    // Save as offers the whole path, in the project's folder.
+    harness.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::S);
+    harness.run();
+    let offered = offered_path(&harness);
+    assert!(
+        offered.starts_with(&folder.display().to_string()) && offered.ends_with(".moshi"),
+        "{offered}"
+    );
+    // A bare name is saved next to the project, with the extension.
+    type_path(&mut harness, "copy", "Save");
+    let copy = folder.join("copy.moshi");
+    assert!(copy.exists(), "saved as {copy:?}");
+    assert_eq!(
+        harness.state().editor().project_file(),
+        Some(copy.as_path())
+    );
+
+    // A bare name to open is looked for in the same folder.
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::O);
+    harness.run();
+    type_path(&mut harness, "teaser.moshi", "Open");
+    assert_eq!(
+        harness.state().editor().project_file(),
+        Some(project.as_path())
+    );
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn a_typed_export_path_is_whole_and_has_its_extension() {
+    let folder = scratch("typed-export");
+    let project = demo_in(&folder, "teaser.moshi");
+    let mut harness = harness_on(&project);
+    harness.state_mut().set_dialogs(Box::new(NoChooser));
+    harness.state_mut().open_export_dialog();
+    harness
+        .state_mut()
+        .export_setup_mut()
+        .unwrap()
+        .choices
+        .set_format(moshionly_export::Format::Png);
+    harness.run();
+    harness.get_by_label("Export…").click();
+    harness.run();
+
+    // The field offers the scene's name, in the project's folder, as a PNG.
+    let offered = offered_path(&harness);
+    assert!(
+        offered.starts_with(&folder.display().to_string()) && offered.ends_with(".png"),
+        "{offered}"
+    );
+    // A bare name is written next to the project, with the extension.
+    type_path(&mut harness, "still", "Save");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while harness.state().is_exporting() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the export took too long"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        harness.step();
+    }
+    assert!(folder.join("still.png").exists());
+    let _ = std::fs::remove_dir_all(&folder);
 }

@@ -231,7 +231,13 @@ impl Shell {
                     }
                     crate::dialogs::DialogAnswer::Cancelled => {}
                     crate::dialogs::DialogAnswer::Unavailable => {
-                        self.ask_for_path(super::files::PathJob::Export, name);
+                        // The whole path, named as the file chooser would.
+                        let file = match format.extension() {
+                            Some(extension) => crate::dialogs::file_name(&name, extension),
+                            None => crate::dialogs::folder_name(&name),
+                        };
+                        let typed = self.typed_suggestion(&file);
+                        self.ask_for_path(super::files::PathJob::Export, typed);
                     }
                 }
             }

@@ -229,7 +229,8 @@ impl Shell {
             DialogAnswer::Chosen(path) => self.save_to(path),
             DialogAnswer::Cancelled => false,
             DialogAnswer::Unavailable => {
-                self.ask_for_path(PathJob::SaveProject, suggested);
+                let typed = self.typed_suggestion(&suggested);
+                self.ask_for_path(PathJob::SaveProject, typed);
                 false
             }
         }
@@ -384,6 +385,47 @@ impl Shell {
         self.path_prompt = Some(PathPrompt { job, text });
     }
 
+    /// The folder a typed path starts in: the project's, or the home
+    /// folder for a project that was never saved.
+    fn typed_base(&self) -> Option<PathBuf> {
+        self.editor
+            .project_file()
+            .and_then(Path::parent)
+            .map(Path::to_owned)
+            .or_else(std::env::home_dir)
+    }
+
+    /// The whole path offered in the path field for a file named
+    /// `file_name`: in the folder a typed path starts in.
+    pub(super) fn typed_suggestion(&self, file_name: &str) -> String {
+        match self.typed_base() {
+            Some(base) => base.join(file_name).display().to_string(),
+            None => file_name.to_owned(),
+        }
+    }
+
+    /// Where the path typed for `job` points, as a whole path: see
+    /// [`typed_path`]. A file to save gets its extension when it has
+    /// another one or none.
+    fn resolve_typed(&self, job: &PathJob, text: &str) -> PathBuf {
+        let path = typed_path(
+            text,
+            self.typed_base().as_deref(),
+            std::env::home_dir().as_deref(),
+        );
+        let extension = match job {
+            PathJob::SaveProject => Some(io::EXTENSION),
+            PathJob::Export => self
+                .export_setup()
+                .and_then(|setup| setup.choices.format().extension()),
+            _ => None,
+        };
+        match extension {
+            Some(extension) => with_extension(path, extension),
+            None => path,
+        }
+    }
+
     /// The path field shown when the system file dialog cannot open.
     pub(super) fn path_prompt(&mut self, ctx: &Context) {
         let Some(prompt) = self.path_prompt.clone() else {
@@ -394,10 +436,10 @@ impl Shell {
         let mut submit = false;
         let mut cancel = false;
         let title = match prompt.job {
-            PathJob::SaveProject | PathJob::Export { .. } => "Save to a path",
+            PathJob::SaveProject | PathJob::Export => "Save to a path",
             _ => "Open a path",
         };
-        let verb = if matches!(prompt.job, PathJob::SaveProject | PathJob::Export { .. }) {
+        let verb = if matches!(prompt.job, PathJob::SaveProject | PathJob::Export) {
             "Save"
         } else {
             "Open"
@@ -437,13 +479,14 @@ impl Shell {
             return;
         }
         if submit {
-            let path = PathBuf::from(text.trim());
+            let path = self.resolve_typed(&prompt.job, &text);
             self.path_prompt = None;
             self.finish_path(ctx, prompt.job, path);
         }
     }
 
-    /// Carries out `job` with the path the person typed.
+    /// Carries out `job` with the path the person typed, made whole by
+    /// [`resolve_typed`](Self::resolve_typed).
     fn finish_path(&mut self, ctx: &Context, job: PathJob, path: PathBuf) {
         match job {
             PathJob::OpenProject => self.open_path(&path),
@@ -502,6 +545,44 @@ pub(super) fn sentence(message: &str) -> String {
     }
 }
 
+/// Where a path typed in place of a file dialog points. A `~` at the start
+/// is `home`. A relative path starts in `base`: the project's folder, or the
+/// home folder for a project never saved. A file chooser would never give
+/// a relative path, and the folder the app was started from means nothing
+/// to the person.
+pub(super) fn typed_path(text: &str, base: Option<&Path>, home: Option<&Path>) -> PathBuf {
+    let text = text.trim();
+    let from_home = text
+        .strip_prefix('~')
+        .filter(|rest| rest.is_empty() || rest.starts_with(std::path::is_separator));
+    let path = match (from_home, home) {
+        (Some(rest), Some(home)) => home.join(rest.trim_start_matches(std::path::is_separator)),
+        _ => PathBuf::from(text),
+    };
+    match base {
+        Some(base) if path.is_relative() => base.join(path),
+        _ => path,
+    }
+}
+
+/// `path` ending in `.extension`: added unless the path already ends in
+/// it, in any case, as a file chooser does. A path with no file name is
+/// left as it is.
+pub(super) fn with_extension(path: PathBuf, extension: &str) -> PathBuf {
+    let has_it = path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case(extension));
+    match path.file_name() {
+        Some(name) if !has_it => {
+            let mut name = name.to_owned();
+            name.push(".");
+            name.push(extension);
+            path.with_file_name(name)
+        }
+        _ => path,
+    }
+}
+
 /// A file's name for messages.
 fn display_name(path: &Path) -> String {
     path.file_name().map_or_else(
@@ -541,5 +622,41 @@ mod tests {
         assert_eq!(sentence("could not save \"x\""), "Could not save \"x\"");
         assert_eq!(display_name(Path::new("/a/b/teaser.moshi")), "teaser.moshi");
         assert_eq!(doing(&FileAction::Close), "closing");
+    }
+
+    #[test]
+    fn typed_paths_start_in_the_projects_folder() {
+        let project = Path::new("/work/teaser");
+        let home = Path::new("/home/sam");
+        let typed = |text: &str| typed_path(text, Some(project), Some(home));
+        assert_eq!(typed("clip"), project.join("clip"));
+        assert_eq!(typed(" out/clip.mp4 "), project.join("out/clip.mp4"));
+        assert_eq!(typed("/tmp/clip.mp4"), PathBuf::from("/tmp/clip.mp4"));
+        assert_eq!(typed("~"), PathBuf::from("/home/sam"));
+        assert_eq!(
+            typed("~/Movies/clip"),
+            PathBuf::from("/home/sam/Movies/clip")
+        );
+        // Only a whole `~` is the home folder.
+        assert_eq!(typed("~clip"), project.join("~clip"));
+        // Without a folder to start in, the path is kept as typed.
+        assert_eq!(typed_path("clip", None, None), PathBuf::from("clip"));
+        assert_eq!(typed_path("~/clip", None, None), PathBuf::from("~/clip"));
+    }
+
+    #[test]
+    fn typed_files_to_save_get_their_extension() {
+        let ext = |path: &str, extension: &str| with_extension(PathBuf::from(path), extension);
+        assert_eq!(ext("/w/clip", "mp4"), PathBuf::from("/w/clip.mp4"));
+        assert_eq!(ext("/w/clip.mp4", "mp4"), PathBuf::from("/w/clip.mp4"));
+        assert_eq!(ext("/w/clip.MP4", "mp4"), PathBuf::from("/w/clip.MP4"));
+        // Another extension is part of the name, as a file chooser treats it.
+        assert_eq!(ext("/w/v1.2", "gif"), PathBuf::from("/w/v1.2.gif"));
+        assert_eq!(
+            ext("/w/clip.webm", "mp4"),
+            PathBuf::from("/w/clip.webm.mp4")
+        );
+        assert_eq!(ext("/w/teaser", "moshi"), PathBuf::from("/w/teaser.moshi"));
+        assert_eq!(ext("/", "moshi"), PathBuf::from("/"));
     }
 }
