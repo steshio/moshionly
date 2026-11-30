@@ -71,7 +71,7 @@ impl Editor {
     /// The selected nodes a drag works on: not locked (a locked artboard
     /// included), and not inside another selected node (which carries
     /// them along).
-    pub(super) fn drag_ids(&self) -> Vec<NodeId> {
+    pub(crate) fn drag_ids(&self) -> Vec<NodeId> {
         let ids = self.selection.ids();
         ids.iter()
             .filter(|id| {

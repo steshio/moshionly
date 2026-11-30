@@ -327,6 +327,34 @@ fn a_selected_scene_moves_by_its_body() {
 }
 
 #[test]
+fn a_drag_inside_a_selected_locked_scene_draws_a_marquee() {
+    let mut harness = harness();
+    harness
+        .state_mut()
+        .editor_mut()
+        .apply(
+            "Lock",
+            &[moshionly_core::Edit::set(
+                NodeId::from("scene"),
+                "locked",
+                true,
+            )],
+        )
+        .unwrap();
+    harness.run();
+    // A click on the name still selects the locked scene...
+    let name = scene_name(&harness, "scene");
+    click(&mut harness, name);
+    assert_eq!(selection(&harness), ["scene"]);
+    // ...but a drag inside it selects layers, as it cannot move.
+    let from = screen(&harness, pos2(40.0, 40.0));
+    let to = screen(&harness, pos2(400.0, 550.0));
+    drag(&mut harness, from, to);
+    assert_eq!(selection(&harness), ["card"]);
+    assert_eq!(position(&harness, "scene"), (0.0, 0.0), "the scene stayed");
+}
+
+#[test]
 fn an_empty_scene_moves_by_its_body() {
     let mut harness = harness_with(moshionly_app::shell::untitled_session());
     let scene = harness.state().editor().document().artboards()[0].clone();

@@ -548,10 +548,14 @@ impl Shell {
                 self.select_for_drag(target, modifiers);
                 true
             }
-            None if self
-                .editor
-                .selection_box()
-                .is_some_and(|b| b.contains(world)) =>
+            // Inside the selection's box, when something in it can move: a
+            // selection that is all locked (a locked scene picked by its
+            // name, say) lets the drag fall through to a marquee.
+            None if !self.editor.drag_ids().is_empty()
+                && self
+                    .editor
+                    .selection_box()
+                    .is_some_and(|b| b.contains(world)) =>
             {
                 true
             }
