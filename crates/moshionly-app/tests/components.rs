@@ -389,7 +389,8 @@ fn a_main_or_its_instance_pasted_into_the_main_goes_beside_it() {
     let instance = insert_instance(&mut harness);
     let scene = NodeId::from("scene");
 
-    let note = "An instance can't go inside its own main component, so it was pasted next to it.";
+    let note =
+        "An instance can't go inside a main component it shows, so it was pasted next to it.";
 
     // ⌘C, ⌘V on the main: a second main just in front of it, as a copy
     // cannot go inside the main it was copied from. That is where a paste
