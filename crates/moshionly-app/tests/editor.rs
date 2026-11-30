@@ -1785,6 +1785,47 @@ fn typed_project_paths_start_in_the_projects_folder() {
 }
 
 #[test]
+fn a_typed_save_path_asks_before_it_replaces_a_file_and_refuses_a_folder() {
+    let folder = scratch("typed-replace");
+    let project = demo_in(&folder, "teaser.moshi");
+    let other = demo_in(&folder, "other.moshi");
+    let before = std::fs::read(&other).unwrap();
+    std::fs::create_dir_all(folder.join("exports")).unwrap();
+    let mut harness = harness_on(&project);
+    harness.state_mut().set_dialogs(Box::new(NoChooser));
+    harness.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::S);
+    harness.run();
+
+    // A folder is not a file to save to.
+    type_path(&mut harness, "exports/", "Save");
+    assert!(
+        harness
+            .query_by_label("That is a folder. Add a file name at the end.")
+            .is_some()
+    );
+    assert_eq!(
+        harness.state().editor().project_file(),
+        Some(project.as_path())
+    );
+
+    // A file that is there is replaced only on a second Save.
+    type_path(&mut harness, "other", "Save");
+    assert_eq!(std::fs::read(&other).unwrap(), before, "not replaced yet");
+    assert!(
+        harness
+            .query_by_label("“other.moshi” is there already. Press Save again to replace it.")
+            .is_some()
+    );
+    harness.get_by_label("Save").click();
+    harness.run();
+    assert_eq!(
+        harness.state().editor().project_file(),
+        Some(other.as_path())
+    );
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+#[test]
 fn a_typed_export_path_is_whole_and_has_its_extension() {
     let folder = scratch("typed-export");
     let project = demo_in(&folder, "teaser.moshi");

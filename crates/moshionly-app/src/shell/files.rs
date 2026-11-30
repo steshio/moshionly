@@ -27,6 +27,11 @@ pub(super) struct PathPrompt {
     pub job: PathJob,
     /// What has been typed.
     pub text: String,
+    /// Why the last try did not go ahead, shown under the field.
+    pub note: Option<String>,
+    /// A file that is there already, which the next Save of the same path
+    /// replaces: the person has been told.
+    pub replace: Option<PathBuf>,
 }
 
 /// Which dialog failed, so the typed path can finish that job.
@@ -384,7 +389,12 @@ impl Shell {
 
     /// Remembers that a file dialog could not open, and asks for a path.
     pub(super) fn ask_for_path(&mut self, job: PathJob, text: String) {
-        self.path_prompt = Some(PathPrompt { job, text });
+        self.path_prompt = Some(PathPrompt {
+            job,
+            text,
+            note: None,
+            replace: None,
+        });
     }
 
     /// The folder a typed path starts in: the project's, or the home
@@ -409,7 +419,8 @@ impl Shell {
     /// Where the path typed for `job` points, as a whole path: see
     /// [`typed_path`]. A file to save gets its extension when it has
     /// another one or none.
-    fn resolve_typed(&self, job: &PathJob, text: &str) -> PathBuf {
+    /// A folder where a file to save was wanted is refused with a note.
+    fn resolve_typed(&self, job: &PathJob, text: &str) -> Result<PathBuf, &'static str> {
         let path = typed_path(
             text,
             self.typed_base().as_deref(),
@@ -423,8 +434,9 @@ impl Shell {
             _ => None,
         };
         match extension {
-            Some(extension) => with_extension(path, extension),
-            None => path,
+            Some(_) if names_a_folder(text, &path) => Err(FOLDER_TYPED),
+            Some(extension) => Ok(with_extension(path, extension)),
+            None => Ok(path),
         }
     }
 
@@ -460,6 +472,14 @@ impl Shell {
                 .hint("Path")
                 .id(egui::Id::unique("moshionly-path-fallback"))
                 .show(ui);
+            if let Some(note) = &prompt.note {
+                ui.add_space(theme.space.sm);
+                ui.label(
+                    RichText::new(note.as_str())
+                        .font(theme.body())
+                        .color(theme.color.warning),
+                );
+            }
             modal_footer(ui, |ui| {
                 let ready = !text.trim().is_empty();
                 if ui.add_enabled(ready, TextButton::primary(verb)).clicked() {
@@ -470,8 +490,13 @@ impl Shell {
                 }
             });
         });
-        if let Some(current) = self.path_prompt.as_mut() {
+        if let Some(current) = self.path_prompt.as_mut()
+            && current.text != text
+        {
+            // A new path: whatever was said about the old one is over.
             current.text = text.clone();
+            current.note = None;
+            current.replace = None;
         }
         if shown.close_requested {
             cancel = true;
@@ -481,7 +506,27 @@ impl Shell {
             return;
         }
         if submit {
-            let path = self.resolve_typed(&prompt.job, &text);
+            let path = match self.resolve_typed(&prompt.job, &text) {
+                Ok(path) => path,
+                Err(note) => {
+                    if let Some(current) = self.path_prompt.as_mut() {
+                        current.note = Some(note.to_owned());
+                    }
+                    return;
+                }
+            };
+            // A file dialog asks before it replaces a file; so does this.
+            let saves = matches!(prompt.job, PathJob::SaveProject | PathJob::Export);
+            if saves && path.exists() && prompt.replace.as_ref() != Some(&path) {
+                if let Some(current) = self.path_prompt.as_mut() {
+                    current.note = Some(format!(
+                        "“{}” is there already. Press {verb} again to replace it.",
+                        display_name(&path)
+                    ));
+                    current.replace = Some(path);
+                }
+                return;
+            }
             self.path_prompt = None;
             self.finish_path(ctx, prompt.job, path);
         }
@@ -537,6 +582,16 @@ impl Shell {
             .cloned()
             .collect()
     }
+}
+
+/// Said when a folder is typed where a file to save was wanted.
+const FOLDER_TYPED: &str = "That is a folder. Add a file name at the end.";
+
+/// Whether `text`, typed for a file to save, names a folder: it ends with a
+/// separator, is the home folder alone, or `path` is a folder that exists.
+fn names_a_folder(text: &str, path: &Path) -> bool {
+    let text = text.trim();
+    text.ends_with('/') || text.ends_with(std::path::MAIN_SEPARATOR) || text == "~" || path.is_dir()
 }
 
 /// The undo step that points image and video layers and sound at their
@@ -649,6 +704,20 @@ mod tests {
         // Without a folder to start in, the path is kept as typed.
         assert_eq!(typed_path("clip", None, None), PathBuf::from("clip"));
         assert_eq!(typed_path("~/clip", None, None), PathBuf::from("~/clip"));
+    }
+
+    #[test]
+    fn a_folder_typed_for_a_file_to_save_is_noticed() {
+        let folder = std::env::temp_dir();
+        assert!(names_a_folder("~", Path::new("/home/sam")));
+        assert!(names_a_folder("~/Movies/", Path::new("/home/sam/Movies")));
+        assert!(names_a_folder("exports/", Path::new("/x/exports")));
+        assert!(names_a_folder("anything", &folder));
+        assert!(!names_a_folder("teaser", Path::new("/nowhere/teaser")));
+        assert!(!names_a_folder(
+            "~/teaser.moshi",
+            Path::new("/nowhere/teaser.moshi")
+        ));
     }
 
     #[test]
