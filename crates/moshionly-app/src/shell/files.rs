@@ -394,10 +394,10 @@ impl Shell {
         let mut submit = false;
         let mut cancel = false;
         let title = match prompt.job {
-            PathJob::SaveProject | PathJob::Export { .. } => "Save to a path",
+            PathJob::SaveProject | PathJob::Export => "Save to a path",
             _ => "Open a path",
         };
-        let verb = if matches!(prompt.job, PathJob::SaveProject | PathJob::Export { .. }) {
+        let verb = if matches!(prompt.job, PathJob::SaveProject | PathJob::Export) {
             "Save"
         } else {
             "Open"
