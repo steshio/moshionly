@@ -711,6 +711,24 @@ fn save_as_names_the_project_after_its_new_file_unless_it_has_its_own_name() {
     assert_eq!(harness.state().project_name(), "teaser");
     assert_eq!(title(&harness), "teaser – Moshionly");
     assert_eq!(saved_name(&first), "teaser");
+
+    // A Save As that cannot be written (a file stands where its folder
+    // should be) leaves the name, the file and the saved state alone.
+    let blocked = first.join("trailer.moshi");
+    harness.state_mut().set_dialogs(Box::new(FakeDialogs {
+        open: None,
+        save: Some(blocked.clone()),
+    }));
+    harness.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::S);
+    harness.run();
+    assert!(!blocked.exists());
+    assert_eq!(harness.state().project_name(), "teaser");
+    assert_eq!(title(&harness), "teaser – Moshionly");
+    assert!(!harness.state().editor().has_unsaved_changes());
+    assert_eq!(
+        harness.state().editor().session().path(),
+        Some(std::path::absolute(&first).unwrap())
+    );
     let _ = std::fs::remove_dir_all(&folder);
 }
 

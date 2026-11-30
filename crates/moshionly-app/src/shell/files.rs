@@ -257,12 +257,11 @@ impl Shell {
             .unwrap_or_default();
         let old_file = self.editor.session().path();
         let rename = takes_file_name(&self.editor.document().name, old_file.as_deref());
-        let result = self.editor.session().write(|session| {
-            if rename && !stem.is_empty() {
-                session.rename(stem);
-            }
-            session.save_as(&path)
-        });
+        let name = (rename && !stem.is_empty()).then_some(stem);
+        let result = self
+            .editor
+            .session()
+            .write(|session| session.save_as_named(&path, name));
         match result {
             Ok(()) => {
                 // Pointing the images at their copies was part of saving
