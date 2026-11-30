@@ -103,7 +103,7 @@ pub fn instance_beside(
         .get(main)
         .ok_or_else(|| BuildError::UnknownNode(main.clone()))?;
     let (Some(layer), Some(parent)) = (node.layer(), node.parent.as_ref()) else {
-        return Err(BuildError::NotAComponent(node.label()));
+        return Err(BuildError::NotAComponent(quoted_name(node)));
     };
     let taken: Vec<(f64, f64)> = document
         .child_nodes(parent, Family::Layer)
@@ -146,12 +146,17 @@ pub fn instance_at(
         .ok_or_else(|| BuildError::UnknownNode(main.clone()))?;
     let layer = node
         .layer()
-        .ok_or_else(|| BuildError::NotAComponent(node.label()))?;
+        .ok_or_else(|| BuildError::NotAComponent(quoted_name(node)))?;
     let corner = Point::new(
         (center.x - layer.width / 2.0).round(),
         (center.y - layer.height / 2.0).round(),
     );
     build::add_instance(document, main, artboard, &Place::Last, corner)
+}
+
+/// A layer's name as the layer list shows it, in quotes, for messages.
+fn quoted_name(node: &Node) -> String {
+    format!("“{}”", display_name(node))
 }
 
 /// What deleting `ids` does to the instances of the main components that
@@ -299,6 +304,17 @@ mod tests {
         );
         // Only components have instances.
         assert!(instance_at(&doc, &id("dot"), &id("away"), Point::ZERO).is_err());
+    }
+
+    #[test]
+    fn a_layer_that_cannot_have_instances_is_named_in_the_message() {
+        let document = document();
+        // An artboard has no parent to put an instance in.
+        let beside = instance_beside(&document, &id("home")).unwrap_err();
+        assert_eq!(beside.to_string(), "“Home” is not a component");
+        // An unnamed layer is named by its type, never by its id.
+        let ellipse = Node::new(moshionly_core::model::EllipseLayer::default());
+        assert_eq!(quoted_name(&ellipse), "“Ellipse”");
     }
 
     #[test]

@@ -96,7 +96,8 @@ pub struct Shell {
     canvas: Option<Rect>,
     /// The part of the canvas not covered by panels, for zoom to fit.
     clear: Option<Rect>,
-    /// Panel sizes or the layout changed and should be written out.
+    /// Panel sizes or the layout changed and should be written out. A
+    /// resize sets it once, when it ends.
     settings_changed: bool,
     /// A path to type because the file dialog could not open.
     path_prompt: Option<PathPrompt>,
@@ -664,9 +665,13 @@ impl Shell {
 
         self.splitters(ui, window, &layout);
 
-        // Toasts stack upwards from just above the tool bar.
+        // Toasts stack upwards from just above the tool bar. Messages from
+        // the engine name layers by id, for agents; people read names.
         let toast_anchor = tool_bar::tool_bar_rect(layout.canvas, theme).center_top()
             - egui::vec2(0.0, theme.space.lg);
+        let document = self.editor.document();
+        self.toasts
+            .reword_new(|text| crate::editor::describe::readable(document, text));
         self.toasts.show(&ctx, toast_anchor);
 
         requested.extend(self.palette.show(&ctx, &self.commands));
@@ -692,6 +697,10 @@ impl Shell {
             }
         }
         self.update_commands();
+        // Messages added after the toasts were drawn show on the next frame.
+        if self.toasts.has_new() {
+            ctx.request_repaint();
+        }
         output.close_window = self.closing;
         output
     }
@@ -1320,11 +1329,13 @@ impl Shell {
             ShellLayout::limits_for(window, &self.settings.panels, size, self.settings.layout);
         let defaults = PanelSizes::default();
         let panels = &mut self.settings.panels;
-        let mut resized = false;
+        let mut finished = false;
 
         // Each splitter works on the size the panel has on screen, which can
         // be smaller than the remembered one in a small window. The
-        // remembered size only changes when the user drags.
+        // remembered size only changes when the user drags. It is written
+        // to disk once, when the drag ends or a double click resets it, not
+        // on every frame of the drag.
         let mut drag = |ui: &mut Ui,
                         salt: &str,
                         edge: Rect,
@@ -1334,9 +1345,12 @@ impl Shell {
                         range: std::ops::RangeInclusive<f32>,
                         default: f32| {
             let mut value = shown;
-            if splitter(ui, salt, edge, grow, &mut value, range, default).changed() {
+            let response = splitter(ui, salt, edge, grow, &mut value, range, default);
+            if response.changed() {
                 *stored = value;
-                resized = true;
+            }
+            if response.drag_stopped() || response.double_clicked() {
+                finished = true;
             }
         };
 
@@ -1385,7 +1399,7 @@ impl Shell {
                 defaults.chat,
             );
         }
-        if resized {
+        if finished {
             self.settings_changed = true;
         }
     }

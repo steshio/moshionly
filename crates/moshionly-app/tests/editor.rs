@@ -7,7 +7,7 @@ use egui_kittest::{
     kittest::{NodeT as _, Queryable as _},
 };
 use moshionly_agent::SessionHandle;
-use moshionly_app::{settings::Settings, shell::Shell, theme};
+use moshionly_app::{dialogs::DialogAnswer, settings::Settings, shell::Shell, theme};
 use moshionly_core::NodeId;
 use moshionly_render::{AssetLoader, FontLibrary, Renderer};
 
@@ -1090,6 +1090,80 @@ fn a_gradient_filled_layer_can_be_selected() {
     assert!(harness.query_by_label("Gradient stop 2 colour").is_some());
 }
 
+/// The fill of a layer, as the document has it.
+fn fill_of(harness: &Harness<'_, Shell>, id: &str) -> moshionly_core::model::Paint {
+    let document = harness.state().editor().document().clone();
+    document
+        .get(&NodeId::from(id))
+        .unwrap()
+        .data
+        .fill()
+        .cloned()
+        .unwrap()
+}
+
+#[test]
+fn each_gradient_stop_shows_its_position_at_the_narrowest_inspector() {
+    let mut harness = harness();
+    let narrowest = theme::Theme::of_ctx(&harness.ctx).size.panel_min;
+    harness.state_mut().panels_mut().right = narrowest;
+    harness
+        .state_mut()
+        .editor_mut()
+        .selection
+        .select(NodeId::from("accent"));
+    harness.run();
+    harness.run();
+
+    let theme = theme::Theme::of_ctx(&harness.ctx);
+    let shell = harness.state();
+    let inspector = moshionly_app::shell::ShellLayout::arrange(
+        harness.ctx.content_rect(),
+        &shell.settings().panels,
+        &theme.size,
+        shell.settings().layout,
+    )
+    .right;
+    assert_eq!(inspector.width(), narrowest);
+    // The widest position there is, as the field writes it.
+    let widest = harness.ctx.fonts_mut(|fonts| {
+        fonts
+            .layout_no_wrap("100%".to_owned(), theme.body(), egui::Color32::WHITE)
+            .size()
+            .x
+    });
+    for (stop, value) in [(1, 0.0), (2, 100.0)] {
+        let name = format!("Gradient stop {stop} position");
+        let position = field(&harness, &name);
+        assert_eq!(position.accesskit_node().numeric_value(), Some(value));
+        let rect = position.rect();
+        let colour = harness
+            .get_by_label(&format!("Gradient stop {stop} colour"))
+            .rect();
+        assert!(
+            inspector.contains_rect(rect) && inspector.contains_rect(colour),
+            "stop {stop} fits in the inspector: {rect:?} {colour:?} in {inspector:?}"
+        );
+        assert!(
+            rect.width() - 2.0 * theme.space.sm >= widest,
+            "\"100%\" fits in the position field: {rect:?}"
+        );
+        assert!(rect.right() < colour.left(), "the position comes first");
+    }
+
+    // Typing a position moves the stop; it cannot pass its neighbour.
+    type_into(&mut harness, "Gradient stop 1 position", "30");
+    let moshionly_core::model::Paint::Gradient(gradient) = fill_of(&harness, "accent") else {
+        panic!("still a gradient");
+    };
+    assert_eq!(gradient.stops()[0].offset, 0.3);
+    type_into(&mut harness, "Gradient stop 2 position", "10");
+    let moshionly_core::model::Paint::Gradient(gradient) = fill_of(&harness, "accent") else {
+        panic!("still a gradient");
+    };
+    assert_eq!(gradient.stops()[1].offset, 0.3);
+}
+
 /// The opacity of a layer, as the document has it.
 fn opacity(harness: &Harness<'_, Shell>, id: &str) -> f64 {
     let document = harness.state().editor().document().clone();
@@ -1789,4 +1863,324 @@ fn a_group_resized_from_a_handle_stretches_its_contents() {
     let accent = drawn(&mut harness, "accent");
     type_into(&mut harness, "Width", "900");
     assert_eq!(drawn(&mut harness, "accent"), accent);
+}
+
+/// The edge between the layers panel and the canvas, on screen.
+fn left_splitter(harness: &Harness<'_, Shell>) -> Pos2 {
+    let theme = theme::Theme::of_ctx(&harness.ctx);
+    let shell = harness.state();
+    let layout = moshionly_app::shell::ShellLayout::arrange(
+        harness.ctx.content_rect(),
+        &shell.settings().panels,
+        &theme.size,
+        shell.settings().layout,
+    );
+    // Just outside the panel, on the splitter's grab area.
+    pos2(layout.left.right() + 2.0, layout.left.center().y)
+}
+
+/// Runs one frame and says whether it asked for the settings to be saved.
+fn step_and_count_save(harness: &mut Harness<'_, Shell>) -> usize {
+    harness.step();
+    usize::from(harness.state_mut().take_settings_changed())
+}
+
+#[test]
+fn a_panel_resize_is_saved_once_when_it_ends() {
+    let mut harness = harness();
+    let _ = harness.state_mut().take_settings_changed();
+    let before = harness.state().settings().panels.left;
+    let from = left_splitter(&harness);
+    let mut saves = 0;
+    harness.hover_at(from);
+    saves += step_and_count_save(&mut harness);
+    harness.drag_at(from);
+    saves += step_and_count_save(&mut harness);
+    // Many frames of dragging, as a hand would.
+    for frame in 1..=30 {
+        harness.hover_at(from + vec2(frame as f32 * 3.0, 0.0));
+        saves += step_and_count_save(&mut harness);
+    }
+    assert_eq!(saves, 0, "nothing is written while the edge moves");
+    let to = from + vec2(90.0, 0.0);
+    harness.drop_at(to);
+    saves += step_and_count_save(&mut harness);
+    for _ in 0..5 {
+        saves += step_and_count_save(&mut harness);
+    }
+    assert_eq!(saves, 1, "the new size is written once, when the drag ends");
+    let after = harness.state().settings().panels.left;
+    assert!(after > before + 60.0, "the panel grew: {before} → {after}");
+
+    // A double click puts the default size back, and that is written too.
+    let edge = left_splitter(&harness);
+    double_click(&mut harness, edge);
+    assert!(harness.state_mut().take_settings_changed());
+    assert_eq!(
+        harness.state().settings().panels.left,
+        moshionly_app::shell::PanelSizes::default().left
+    );
+}
+
+/// Dialogs on a desktop with no file chooser: every question falls back
+/// to a typed path.
+struct NoChooser;
+
+impl moshionly_app::dialogs::Dialogs for NoChooser {
+    fn open_project(&self) -> Option<std::path::PathBuf> {
+        None
+    }
+
+    fn save_project(&self, _suggested_name: &str) -> Option<std::path::PathBuf> {
+        None
+    }
+
+    fn import_images(&self) -> Option<Vec<std::path::PathBuf>> {
+        None
+    }
+
+    fn open_project_answer(&self) -> DialogAnswer<std::path::PathBuf> {
+        DialogAnswer::Unavailable
+    }
+
+    fn save_project_answer(&self, _suggested_name: &str) -> DialogAnswer<std::path::PathBuf> {
+        DialogAnswer::Unavailable
+    }
+
+    fn import_images_answer(&self) -> DialogAnswer<Vec<std::path::PathBuf>> {
+        DialogAnswer::Unavailable
+    }
+
+    fn export_to_answer(
+        &self,
+        _suggested_name: &str,
+        _format: moshionly_export::Format,
+    ) -> DialogAnswer<std::path::PathBuf> {
+        DialogAnswer::Unavailable
+    }
+}
+
+/// What the path field offers.
+fn offered_path(harness: &Harness<'_, Shell>) -> String {
+    harness
+        .get_by_label("Path")
+        .accesskit_node()
+        .value()
+        .expect("the path field has text")
+        .to_string()
+}
+
+/// Replaces what the path field holds with `text` and presses the
+/// prompt's `button`.
+fn type_path(harness: &mut Harness<'_, Shell>, text: &str, button: &str) {
+    harness.get_by_label("Path").click();
+    harness.run();
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    harness.run();
+    harness.get_by_label("Path").type_text(text);
+    harness.run();
+    harness.get_by_label(button).click();
+    harness.run();
+}
+
+/// The demo project copied into a folder of its own, as `name`.
+fn demo_in(folder: &std::path::Path, name: &str) -> std::path::PathBuf {
+    let project = folder.join(name);
+    std::fs::copy(DEMO, &project).unwrap();
+    project
+}
+
+#[test]
+fn typed_project_paths_start_in_the_projects_folder() {
+    let folder = scratch("typed-project");
+    let project = demo_in(&folder, "teaser.moshi");
+    let mut harness = harness_on(&project);
+    harness.state_mut().set_dialogs(Box::new(NoChooser));
+
+    // Save as offers the whole path, in the project's folder.
+    harness.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::S);
+    harness.run();
+    let offered = offered_path(&harness);
+    assert!(
+        offered.starts_with(&folder.display().to_string()) && offered.ends_with(".moshi"),
+        "{offered}"
+    );
+    // A bare name is saved next to the project, with the extension.
+    type_path(&mut harness, "copy", "Save");
+    let copy = folder.join("copy.moshi");
+    assert!(copy.exists(), "saved as {copy:?}");
+    assert_eq!(
+        harness.state().editor().project_file(),
+        Some(copy.as_path())
+    );
+
+    // A bare name to open is looked for in the same folder.
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::O);
+    harness.run();
+    type_path(&mut harness, "teaser.moshi", "Open");
+    assert_eq!(
+        harness.state().editor().project_file(),
+        Some(project.as_path())
+    );
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn a_typed_save_path_asks_before_it_replaces_a_file_and_refuses_a_folder() {
+    let folder = scratch("typed-replace");
+    let project = demo_in(&folder, "teaser.moshi");
+    let other = demo_in(&folder, "other.moshi");
+    let before = std::fs::read(&other).unwrap();
+    std::fs::create_dir_all(folder.join("exports")).unwrap();
+    let mut harness = harness_on(&project);
+    harness.state_mut().set_dialogs(Box::new(NoChooser));
+    harness.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::S);
+    harness.run();
+
+    // A folder is not a file to save to.
+    type_path(&mut harness, "exports/", "Save");
+    assert!(
+        harness
+            .query_by_label("That is a folder. Add a file name at the end.")
+            .is_some()
+    );
+    assert_eq!(
+        harness.state().editor().project_file(),
+        Some(project.as_path())
+    );
+
+    // A file that is there is replaced only on a second Save.
+    type_path(&mut harness, "other", "Save");
+    assert_eq!(std::fs::read(&other).unwrap(), before, "not replaced yet");
+    assert!(
+        harness
+            .query_by_label("“other.moshi” is there already. Press Save again to replace it.")
+            .is_some()
+    );
+    harness.get_by_label("Save").click();
+    harness.run();
+    assert_eq!(
+        harness.state().editor().project_file(),
+        Some(other.as_path())
+    );
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn a_typed_export_path_is_whole_and_has_its_extension() {
+    let folder = scratch("typed-export");
+    let project = demo_in(&folder, "teaser.moshi");
+    let mut harness = harness_on(&project);
+    harness.state_mut().set_dialogs(Box::new(NoChooser));
+    harness.state_mut().open_export_dialog();
+    harness
+        .state_mut()
+        .export_setup_mut()
+        .unwrap()
+        .choices
+        .set_format(moshionly_export::Format::Png);
+    harness.run();
+    harness.get_by_label("Export…").click();
+    harness.run();
+
+    // The field offers the scene's name, in the project's folder, as a PNG.
+    let offered = offered_path(&harness);
+    assert!(
+        offered.starts_with(&folder.display().to_string()) && offered.ends_with(".png"),
+        "{offered}"
+    );
+    // A bare name is written next to the project, with the extension.
+    type_path(&mut harness, "still", "Save");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while harness.state().is_exporting() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the export took too long"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        harness.step();
+    }
+    assert!(folder.join("still.png").exists());
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn the_chat_attaches_a_typed_picture_when_no_chooser_opens() {
+    use moshionly_app::chat::testing::{ScriptedSource, statuses};
+    let folder = scratch("typed-attach");
+    std::fs::write(folder.join("dot.png"), png()).unwrap();
+    let project = demo_in(&folder, "teaser.moshi");
+    let mut harness = harness_on(&project);
+    let registry = moshionly_ai::ProviderRegistry::new(
+        moshionly_ai::AiSettings::default(),
+        std::sync::Arc::new(moshionly_ai::MemoryKeyStore::new()),
+    );
+    let source = ScriptedSource::new(statuses(&["anthropic"]));
+    let mut chat =
+        moshionly_app::chat::Chat::with_source(registry, std::sync::Arc::new(source), None);
+    chat.controller_mut().ensure_checked();
+    assert!(
+        chat.controller_mut()
+            .settle(std::time::Duration::from_secs(10))
+    );
+    harness.state_mut().set_chat(chat);
+    harness.state_mut().set_dialogs(Box::new(NoChooser));
+    harness.state_mut().panels_mut().chat_open = true;
+    harness.run();
+
+    harness.get_by_label("Attach a picture").click();
+    harness.run();
+    // The picker could not open: the path is asked for, from the project's
+    // folder.
+    type_path(&mut harness, "dot.png", "Open");
+    assert_eq!(harness.query_all_by_label("Remove picture").count(), 1);
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn toasts_name_layers_instead_of_ids() {
+    let mut harness = harness();
+    // The engine words its messages for agents, with ids.
+    let label = harness
+        .state()
+        .editor()
+        .document()
+        .get(&NodeId::from("accent"))
+        .unwrap()
+        .label();
+    assert!(label.contains("\"accent\""), "{label}");
+    harness
+        .state_mut()
+        .toast(moshionly_app::widgets::Toast::error(format!(
+            "{label} is not a component"
+        )));
+    harness.run();
+    let shown = harness
+        .get_by_label_contains("is not a component")
+        .accesskit_node()
+        .label()
+        .unwrap_or_default()
+        .to_string();
+    assert_eq!(shown, "“Accent” is not a component");
+}
+
+#[test]
+fn mp4_says_which_formats_can_be_transparent() {
+    let mut harness = harness();
+    harness.state_mut().open_export_dialog();
+    harness
+        .state_mut()
+        .export_setup_mut()
+        .unwrap()
+        .choices
+        .set_format(moshionly_export::Format::Mp4);
+    harness.run();
+    let note =
+        "MP4 can't be transparent. PNG, PNG sequence, GIF, WebM, ProRes 4444 and Lottie can.";
+    assert_eq!(harness.query_all_by_label(note).count(), 1);
+    // The way out is kept when WebM can be written here.
+    let webm = moshionly_export::availability()
+        .iter()
+        .any(|a| a.format == moshionly_export::Format::WebM && a.is_available());
+    assert_eq!(harness.query_by_label("Switch to WebM").is_some(), webm);
 }

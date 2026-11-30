@@ -66,10 +66,6 @@ impl Toast {
     }
 }
 
-/// The queue of toasts currently on screen.
-///
-/// Keep one in the app, [`push`](Self::push) messages into it from anywhere,
-/// and call [`show`](Self::show) once per frame.
 /// One toast on screen, and whether its extra lines are open.
 #[derive(Clone, Debug)]
 struct ShownToast {
@@ -80,6 +76,10 @@ struct ShownToast {
     expanded: bool,
 }
 
+/// The queue of toasts currently on screen.
+///
+/// Keep one in the app, [`push`](Self::push) messages into it from anywhere,
+/// and call [`show`](Self::show) once per frame.
 #[derive(Clone, Debug, Default)]
 pub struct Toasts {
     items: Vec<ShownToast>,
@@ -112,6 +112,35 @@ impl Toasts {
     /// True when nothing is queued.
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
+    }
+
+    /// Rewrites the text of the toasts not drawn yet with `reword`.
+    pub fn reword_new(&mut self, reword: impl Fn(&str) -> String) {
+        for item in self.items.iter_mut().filter(|item| item.shown.is_none()) {
+            item.toast.text = reword(&item.toast.text);
+        }
+    }
+
+    /// True when a toast was added that has not been drawn yet. The shell
+    /// asks for one more frame then, since messages are often added after
+    /// the toasts were drawn for the frame.
+    pub fn has_new(&self) -> bool {
+        self.items.iter().any(|item| item.shown.is_none())
+    }
+
+    /// Seconds from `now` until the toasts look different, so a frame is
+    /// needed: zero while one fades out, the time until the next fade
+    /// begins while an info toast counts down, and `None` when every toast
+    /// waits to be closed. egui fades a new toast in by itself.
+    fn next_change(&self, now: f64) -> Option<f64> {
+        self.items
+            .iter()
+            .filter(|item| item.toast.duration.is_finite())
+            .map(|item| {
+                let start = item.shown.unwrap_or(now);
+                (start + item.toast.duration - FADE - now).max(0.0)
+            })
+            .min_by(f64::total_cmp)
     }
 
     /// Drops the toasts whose time is up at `now` (seconds).
@@ -261,10 +290,18 @@ impl Toasts {
 
         if let Some(index) = dismissed {
             self.items.remove(index);
+            ctx.request_repaint();
         } else if let Some(index) = toggle {
             self.items[index].expanded = !self.items[index].expanded;
+            ctx.request_repaint();
         }
-        ctx.request_repaint_after(std::time::Duration::from_millis(50));
+        // Frames only while something moves: a message waiting to be
+        // closed costs nothing.
+        match self.next_change(now) {
+            Some(wait) if wait <= 0.0 => ctx.request_repaint(),
+            Some(wait) => ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait)),
+            None => {}
+        }
     }
 }
 
@@ -306,5 +343,41 @@ mod tests {
         // Errors stay until they are dismissed.
         toasts.expire(100.0);
         assert_eq!(toasts.iter().count(), 1);
+    }
+
+    #[test]
+    fn only_moving_toasts_ask_for_frames() {
+        let mut toasts = Toasts::default();
+        assert_eq!(toasts.next_change(0.0), None);
+        // An error or a warning waits to be closed: no frames at all.
+        toasts.push(Toast::error("broken"));
+        toasts.push(Toast::warning("careful"));
+        assert!(toasts.has_new());
+        for item in &mut toasts.items {
+            item.shown = Some(10.0);
+        }
+        assert!(!toasts.has_new());
+        // Only toasts not drawn yet are reworded.
+        toasts.push(Toast::info("new"));
+        toasts.reword_new(|text| text.to_uppercase());
+        let texts: Vec<_> = toasts.iter().map(|t| t.text.as_str()).collect();
+        assert_eq!(texts, ["broken", "careful", "NEW"]);
+        toasts.items.pop();
+        assert_eq!(toasts.next_change(10.0), None);
+        assert_eq!(toasts.next_change(500.0), None);
+
+        // An info toast counts down: one frame when its fade begins.
+        toasts.push(Toast::info("saved"));
+        toasts.items.last_mut().unwrap().shown = Some(20.0);
+        let wait = toasts.next_change(20.0).unwrap();
+        assert!((wait - (6.0 - FADE)).abs() < 1e-9, "{wait}");
+        let wait = toasts.next_change(24.0).unwrap();
+        assert!((wait - (2.0 - FADE)).abs() < 1e-9, "{wait}");
+        // While it fades out, every frame.
+        assert_eq!(toasts.next_change(25.8), Some(0.0));
+        // Once it has gone, the error is all that is left: no frames.
+        toasts.expire(26.1);
+        assert_eq!(toasts.iter().count(), 2);
+        assert_eq!(toasts.next_change(26.1), None);
     }
 }

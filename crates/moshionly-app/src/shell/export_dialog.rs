@@ -11,6 +11,7 @@ use moshionly_export::{Availability, Exported, Format, Phase, Quality, availabil
 
 use super::Shell;
 use crate::{
+    editor::describe::readable,
     export::{
         ExportRun, ExportSetup, FRAME_RATES, GifLoop, RunOutcome, SCALES, file_manager_name,
         file_size, reveal,
@@ -157,7 +158,9 @@ impl Shell {
                 self.toasts.push(Toast::info("Export cancelled"));
                 Stage::Choosing
             }
-            RunOutcome::Failed(message) => Stage::Failed(sentence(message)),
+            RunOutcome::Failed(message) => {
+                Stage::Failed(sentence(&readable(self.editor.document(), message)))
+            }
         };
         Some(outcome)
     }
@@ -231,7 +234,13 @@ impl Shell {
                     }
                     crate::dialogs::DialogAnswer::Cancelled => {}
                     crate::dialogs::DialogAnswer::Unavailable => {
-                        self.ask_for_path(super::files::PathJob::Export, name);
+                        // The whole path, named as the file chooser would.
+                        let file = match format.extension() {
+                            Some(extension) => crate::dialogs::file_name(&name, extension),
+                            None => crate::dialogs::folder_name(&name),
+                        };
+                        let typed = self.typed_suggestion(&file);
+                        self.ask_for_path(super::files::PathJob::Export, typed);
                     }
                 }
             }
@@ -392,9 +401,10 @@ fn choosing(
             setup.choices.transparent = transparent;
         }
     } else {
-        checkbox.on_disabled_hover_text("MP4 can't be transparent. Use PNG, WebM or ProRes.");
+        let note = transparency_note(format, availability);
+        checkbox.on_disabled_hover_text(&note);
         ui.label(
-            RichText::new("MP4 can't be transparent. Use PNG, WebM or ProRes.")
+            RichText::new(&note)
                 .font(theme.small())
                 .color(c.text_secondary),
         );
@@ -590,7 +600,7 @@ fn done(ui: &mut Ui, exported: &Exported, document: &moshionly_core::Document) -
         ScrollArea::vertical().max_height(140.0).show(ui, |ui| {
             for warning in &exported.warnings {
                 ui.label(
-                    RichText::new(sentence(&named_layers(document, warning)))
+                    RichText::new(sentence(&readable(document, warning)))
                         .font(theme.small())
                         .color(c.text_secondary),
                 );
@@ -637,6 +647,30 @@ fn failed(ui: &mut Ui, message: &str) -> Option<Action> {
     action
 }
 
+/// Why `format` cannot be transparent, and which of the formats that can
+/// be written now can be: "MP4 can't be transparent. PNG, GIF, … can."
+fn transparency_note(format: Format, availability: &[Availability]) -> String {
+    let can: Vec<&str> = availability
+        .iter()
+        .filter(|a| a.is_available() && a.format.supports_transparency())
+        .map(|a| a.format.label())
+        .collect();
+    format!(
+        "{} can't be transparent. {} can.",
+        format.label(),
+        listed(&can)
+    )
+}
+
+/// Words in a list people read: "a", "a and b", "a, b and c".
+fn listed(words: &[&str]) -> String {
+    match words {
+        [] => String::new(),
+        [one] => (*one).to_owned(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
 /// The file or folder name of an export, in quotes.
 fn job_name(path: &std::path::Path) -> String {
     let name = path.file_name().map_or_else(
@@ -644,19 +678,6 @@ fn job_name(path: &std::path::Path) -> String {
         |name| name.to_string_lossy().into_owned(),
     );
     format!("“{name}”")
-}
-
-/// Rewrites `layer "<id>"` in a render warning as the layer's name.
-fn named_layers(document: &moshionly_core::Document, message: &str) -> String {
-    let mut text = message.to_owned();
-    for node in document.nodes() {
-        let needle = format!("layer \"{}\"", node.id);
-        if text.contains(&needle) {
-            let name = crate::editor::describe::display_name(node);
-            text = text.replace(&needle, &format!("layer \"{name}\""));
-        }
-    }
-    text
 }
 
 /// A message as a sentence: a capital at the start and a full stop at the
@@ -672,4 +693,35 @@ fn sentence(message: &str) -> String {
         text.push('.');
     }
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_mp4_note_names_the_formats_that_can_be_transparent() {
+        let everything: Vec<Availability> = Format::ALL
+            .into_iter()
+            .map(|format| Availability {
+                format,
+                missing: None,
+            })
+            .collect();
+        assert_eq!(
+            transparency_note(Format::Mp4, &everything),
+            "MP4 can't be transparent. PNG, PNG sequence, GIF, WebM, ProRes 4444 and Lottie can."
+        );
+        // Without ffmpeg, only what can be written is offered.
+        assert_eq!(
+            transparency_note(
+                Format::Mp4,
+                &moshionly_export::available::availability_with(None)
+            ),
+            "MP4 can't be transparent. PNG, PNG sequence, GIF and Lottie can."
+        );
+        assert_eq!(listed(&[]), "");
+        assert_eq!(listed(&["WebM"]), "WebM");
+        assert_eq!(listed(&["GIF", "WebM"]), "GIF and WebM");
+    }
 }
