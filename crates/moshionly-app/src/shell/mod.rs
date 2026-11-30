@@ -687,6 +687,10 @@ impl Shell {
             }
         }
         self.update_commands();
+        // Messages added after the toasts were drawn show on the next frame.
+        if self.toasts.has_new() {
+            ctx.request_repaint();
+        }
         output.close_window = self.closing;
         output
     }
