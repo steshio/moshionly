@@ -77,7 +77,7 @@ cargo run --release -- crates/moshionly-core/examples/demo.moshi
 
 In the editor:
 
-- **Design** in the Design tab: draw shapes and text, style them in the inspector, arrange layers.
+- **Design** in the Design tab: draw shapes and text, style them in the inspector, arrange layers. In a scene that has layers, dragging an empty spot draws a selection box. To move the scene, drag its name above it, or select the scene and then drag anywhere inside it. A scene with no layers yet moves when you drag it.
 - **Animate** in the Animate tab (press M): pick a layer, choose "Add action", then drag its bar on the timeline. Space plays.
 - **Export** with the Export button or ⌘E: PNG, PNG sequence, GIF, MP4, WebM, ProRes or Lottie.
 - **Chat** with the chat button in the top bar. Its settings let you pick a subscription you already have (Claude Code and other command-line agents) or an API key.

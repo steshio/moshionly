@@ -4,10 +4,13 @@
 //!
 //! The drawing's maths is kept in plain functions: [`curve`] samples an
 //! easing, [`value_range`] says how much room the drawing needs above and
-//! below for curves that overshoot, and [`to_screen`] places a point of the
-//! curve in the drawing.
+//! below for curves that overshoot, [`to_screen`] places a point of the
+//! curve in the drawing and [`from_screen`] finds the point under the
+//! pointer. A custom curve's two control points can be dragged there.
 
-use egui::{Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2, pos2};
+use std::ops::RangeInclusive;
+
+use egui::{CursorIcon, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2, pos2};
 use moshionly_core::{Easing, Edit, Node, ease};
 
 use super::Bind;
@@ -50,6 +53,17 @@ const SAMPLES: usize = 96;
 
 /// The height of the drawing, in points.
 const PREVIEW_HEIGHT: f32 = 84.0;
+
+/// How far a control point of a custom curve may go across: from the
+/// start to the end of the action.
+const POINT_X: RangeInclusive<f64> = 0.0..=1.0;
+
+/// How far a control point may go up and down, in values: well past both
+/// ends, for curves that overshoot.
+const POINT_Y: RangeInclusive<f64> = -2.0..=3.0;
+
+/// The size of the spot around a control point that grabs it, in points.
+const HANDLE_REACH: f32 = 14.0;
 
 impl EasingKind {
     /// The kind of an easing.
@@ -142,20 +156,148 @@ pub(super) fn to_screen(rect: Rect, range: (f64, f64), (t, v): (f64, f64)) -> Po
     pos2(x, y)
 }
 
-/// Draws the curve of `easing` across the available width.
-pub(super) fn curve_preview(ui: &mut Ui, easing: &Easing) {
+/// The point `(progress, value)` at `pos` in `rect` when the drawing shows
+/// the values in `range`: the reverse of [`to_screen`].
+pub(super) fn from_screen(rect: Rect, range: (f64, f64), pos: Pos2) -> (f64, f64) {
+    let (low, high) = range;
+    let across = f64::from((pos.x - rect.left()) / rect.width().max(f32::EPSILON));
+    let up = f64::from((rect.bottom() - pos.y) / rect.height().max(f32::EPSILON));
+    (across, low + (high - low) * up)
+}
+
+/// The values the drawing of `easing` shows: those of its curve, `points`,
+/// and for a custom curve its control points too, so that they can always
+/// be seen and grabbed.
+fn drawn_range(easing: &Easing, points: &[(f64, f64)]) -> (f64, f64) {
+    match *easing {
+        Easing::Bezier { x1, y1, x2, y2 } => {
+            let mut all = points.to_vec();
+            all.extend([(x1, y1), (x2, y2)]);
+            value_range(&all)
+        }
+        _ => value_range(points),
+    }
+}
+
+/// A control point put where the pointer is: kept within the ranges the
+/// Point fields take, and rounded to the hundredths they show.
+pub(super) fn control_point((x, y): (f64, f64)) -> (f64, f64) {
+    let hundredths = |value: f64| (value * 100.0).round() / 100.0;
+    (
+        hundredths(x.clamp(*POINT_X.start(), *POINT_X.end())),
+        hundredths(y.clamp(*POINT_Y.start(), *POINT_Y.end())),
+    )
+}
+
+/// A control point of a custom curve being dragged, remembered while the
+/// drag lasts.
+#[derive(Clone, Copy, Debug)]
+struct Held {
+    /// The values the drawing showed when the drag began. It keeps showing
+    /// them until the drag ends, so that the point stays under the pointer
+    /// however the curve grows.
+    range: (f64, f64),
+    /// Where the point was from the pointer when it was grabbed.
+    grab: Vec2,
+    /// Where the pointer went down. Until it leaves this spot the curve
+    /// stays as it is, so a click on a point changes nothing.
+    press: Pos2,
+}
+
+/// What was done in the drawing of a custom curve.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct CurveDrag {
+    /// The curve with a control point where it was dragged, on a frame
+    /// it moved.
+    pub moved: Option<Easing>,
+    /// A drag of a control point ended.
+    pub finished: bool,
+}
+
+/// Draws the curve of `easing` across the available width. A custom
+/// curve's two control points can be dragged; returns what that did.
+pub(super) fn curve_preview(ui: &mut Ui, easing: &Easing) -> CurveDrag {
     let theme = Theme::of(ui);
     let c = &theme.color;
+    let id = ui.make_persistent_id("curve-preview");
     let (outer, _) = ui.allocate_exact_size(
         Vec2::new(ui.available_width(), PREVIEW_HEIGHT),
         Sense::hover(),
     );
+    let rect = outer.shrink2(Vec2::new(theme.space.lg, theme.space.md));
+    let held: Option<Held> = ui.data(|d| d.get_temp(id));
+    let range = held.map_or_else(
+        || drawn_range(easing, &curve(easing, SAMPLES)),
+        |held| held.range,
+    );
+    // On the drawing's edge when it is beyond it, so it can be seen.
+    let place = |point| to_screen(rect, range, point).clamp(outer.min, outer.max);
+
+    // The control points first: where they are dragged is what is drawn.
+    let mut out = CurveDrag::default();
+    let mut shown = *easing;
+    let mut active = [false; 2];
+    // A point is being dragged, or its drag ends, on this frame.
+    let mut holding = false;
+    if let Easing::Bezier { x1, y1, x2, y2 } = *easing {
+        let mut controls = [(x1, y1), (x2, y2)];
+        for (which, control) in [(x1, y1), (x2, y2)].into_iter().enumerate() {
+            let at = place(control);
+            let name = ["Curve point 1", "Curve point 2"][which];
+            let response = ui
+                .interact(
+                    Rect::from_center_size(at, Vec2::splat(HANDLE_REACH)),
+                    id.with(which),
+                    Sense::drag(),
+                )
+                .on_hover_cursor(CursorIcon::Grab);
+            response.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), name)
+            });
+            if response.drag_started()
+                && let Some(pointer) = response.interact_pointer_pos()
+            {
+                let grab = at - pointer;
+                let held = Held {
+                    range,
+                    grab,
+                    press: pointer,
+                };
+                ui.data_mut(|d| d.insert_temp(id, held));
+            }
+            let grabbed: Option<Held> = ui.data(|d| d.get_temp(id));
+            if response.dragged() {
+                ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+            }
+            if response.dragged()
+                && let (Some(pointer), Some(grabbed)) = (response.interact_pointer_pos(), grabbed)
+                && pointer != grabbed.press
+            {
+                let to = control_point(from_screen(rect, grabbed.range, pointer + grabbed.grab));
+                if to != control {
+                    controls[which] = to;
+                    let [(x1, y1), (x2, y2)] = controls;
+                    shown = Easing::Bezier { x1, y1, x2, y2 };
+                    out.moved = Some(shown);
+                }
+            }
+            if response.drag_stopped() {
+                ui.data_mut(|d| d.remove::<Held>(id));
+                out.finished = true;
+            }
+            holding |= response.dragged() || response.drag_stopped();
+            active[which] = response.hovered() || response.dragged();
+        }
+    }
+    // A drag that ended unseen (the action was deleted or deselected while
+    // the button was down) leaves nothing behind to freeze the next curve.
+    if !holding {
+        ui.data_mut(|d| d.remove::<Held>(id));
+    }
+
     let painter = ui.painter_at(outer);
     painter.rect_filled(outer, theme.radius.sm, c.well);
-    let rect = outer.shrink2(Vec2::new(theme.space.lg, theme.space.md));
-    let points = curve(easing, SAMPLES);
-    let range = value_range(&points);
-    let place = |point| to_screen(rect, range, point);
+    let points = curve(&shown, SAMPLES);
 
     // The start and end values, and the straight line between them.
     let guide = Stroke::new(1.0, c.border_strong);
@@ -167,11 +309,17 @@ pub(super) fn curve_preview(ui: &mut Ui, easing: &Easing) {
         [place((0.0, 0.0)), place((1.0, 1.0))],
         Stroke::new(1.0, c.border),
     );
-    if let Easing::Bezier { x1, y1, x2, y2 } = *easing {
+    if let Easing::Bezier { x1, y1, x2, y2 } = shown {
         let handle = Stroke::new(1.0, c.text_tertiary);
-        for (anchor, control) in [((0.0, 0.0), (x1, y1)), ((1.0, 1.0), (x2, y2))] {
+        let pairs = [((0.0, 0.0), (x1, y1)), ((1.0, 1.0), (x2, y2))];
+        for ((anchor, control), active) in pairs.into_iter().zip(active) {
             painter.line_segment([place(anchor), place(control)], handle);
-            painter.circle_filled(place(control), 3.0, c.text_tertiary);
+            let (radius, ink) = if active {
+                (4.5, c.accent)
+            } else {
+                (3.5, c.text_secondary)
+            };
+            painter.circle_filled(place(control), radius, ink);
         }
     }
     let line: Vec<Pos2> = points.iter().copied().map(place).collect();
@@ -179,6 +327,7 @@ pub(super) fn curve_preview(ui: &mut Ui, easing: &Easing) {
     for end in [(0.0, 0.0), (1.0, 1.0)] {
         painter.circle_filled(place(end), 3.0, c.accent);
     }
+    out
 }
 
 /// The easing section of the selected action `node`.
@@ -188,6 +337,7 @@ pub(super) fn easing_section(ui: &mut Ui, bind: &mut Bind<'_>, node: &Node) {
     };
     let mut open = bind.state.open.easing;
     let mut picked: Option<Easing> = None;
+    let mut dragged = CurveDrag::default();
     let mut fields: Vec<(NumericResponse, Easing)> = Vec::new();
     section(
         ui,
@@ -206,8 +356,10 @@ pub(super) fn easing_section(ui: &mut Ui, bind: &mut Bind<'_>, node: &Node) {
             });
             let theme = Theme::of(ui);
             ui.add_space(theme.space.xs);
-            curve_preview(ui, &picked.unwrap_or(easing));
+            dragged = curve_preview(ui, &picked.unwrap_or(easing));
             ui.add_space(theme.space.xs);
+            // The fields show a dragged point at once.
+            let easing = dragged.moved.unwrap_or(easing);
             if let Some(intensity) = easing.intensity() {
                 let mut value = intensity;
                 let response = property_row(ui, "Intensity", |ui| {
@@ -228,7 +380,7 @@ pub(super) fn easing_section(ui: &mut Ui, bind: &mut Bind<'_>, node: &Node) {
                                 x_response = Some(
                                     NumericField::new(&mut x, "X")
                                         .label("X")
-                                        .range(0.0..=1.0)
+                                        .range(POINT_X)
                                         .step(0.01)
                                         .decimals(2)
                                         .id_salt(("bezier-x", row))
@@ -239,7 +391,7 @@ pub(super) fn easing_section(ui: &mut Ui, bind: &mut Bind<'_>, node: &Node) {
                                 y_response = Some(
                                     NumericField::new(&mut y, "Y")
                                         .label("Y")
-                                        .range(-2.0..=3.0)
+                                        .range(POINT_Y)
                                         .step(0.01)
                                         .decimals(2)
                                         .id_salt(("bezier-y", row))
@@ -271,6 +423,18 @@ pub(super) fn easing_section(ui: &mut Ui, bind: &mut Bind<'_>, node: &Node) {
     if let Some(easing) = picked {
         bind.apply("Change easing", &edit(&easing));
     }
+    // A whole drag of a control point is one undo step.
+    bind.continuous(
+        dragged.moved.is_some(),
+        dragged.finished,
+        "Change easing",
+        || {
+            dragged
+                .moved
+                .map(|easing| edit(&easing))
+                .unwrap_or_default()
+        },
+    );
     for (response, easing) in fields {
         bind.field(&response, "Change easing", || edit(&easing));
     }
@@ -314,6 +478,46 @@ mod tests {
         // With room for overshoot, 1 sits below the top.
         let top = to_screen(rect, (0.0, 1.25), (1.0, 1.0));
         assert_eq!(top, pos2(110.0, 30.0));
+    }
+
+    #[test]
+    fn the_pointer_finds_the_point_under_it() {
+        let rect = Rect::from_min_size(pos2(10.0, 20.0), vec2(100.0, 50.0));
+        for range in [(0.0, 1.0), (-0.4, 1.6)] {
+            for point in [(0.0, 0.0), (0.25, 0.1), (1.0, 1.0), (0.5, 1.5)] {
+                let (t, v) = from_screen(rect, range, to_screen(rect, range, point));
+                assert!((t - point.0).abs() < 1e-4 && (v - point.1).abs() < 1e-4);
+            }
+        }
+        // Beyond the drawing, the values go on.
+        let (t, v) = from_screen(rect, (0.0, 1.0), pos2(160.0, -5.0));
+        assert!(t > 1.0 && v > 1.0);
+    }
+
+    #[test]
+    fn a_dragged_control_point_stays_within_what_the_fields_take() {
+        assert_eq!(control_point((0.256, 0.104)), (0.26, 0.1));
+        assert_eq!(control_point((-0.3, 7.0)), (0.0, 3.0));
+        assert_eq!(control_point((1.4, -5.0)), (1.0, -2.0));
+    }
+
+    #[test]
+    fn the_drawing_of_a_custom_curve_shows_its_control_points() {
+        let curve_of = |easing: &Easing| curve(easing, 32);
+        let high = Easing::Bezier {
+            x1: 0.2,
+            y1: 2.5,
+            x2: 0.8,
+            y2: -1.0,
+        };
+        let (low, top) = drawn_range(&high, &curve_of(&high));
+        assert!(low < -1.0 && top > 2.5, "{low} {top}");
+        // Other kinds show their curve only.
+        let smooth = Easing::smooth();
+        assert_eq!(
+            drawn_range(&smooth, &curve_of(&smooth)),
+            value_range(&curve_of(&smooth))
+        );
     }
 
     #[test]

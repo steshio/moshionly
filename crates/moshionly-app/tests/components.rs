@@ -389,10 +389,15 @@ fn a_main_or_its_instance_pasted_into_the_main_goes_beside_it() {
     let instance = insert_instance(&mut harness);
     let scene = NodeId::from("scene");
 
+    let note =
+        "An instance can't go inside a main component it shows, so it was pasted next to it.";
+
     // ⌘C, ⌘V on the main: a second main just in front of it, as a copy
-    // cannot go inside the main it was copied from.
+    // cannot go inside the main it was copied from. That is where a paste
+    // puts a copy anyway, so nothing is said.
     let main = copy(&mut harness, std::slice::from_ref(&card));
     let pasted = paste(&mut harness, &main, "card");
+    assert!(harness.query_by_label(note).is_none());
     assert_eq!(of_type(&harness, NodeType::Component).len(), 2);
     assert_eq!(pasted.len(), 1);
     assert_eq!(type_of(&harness, &pasted[0]), Some(NodeType::Component));
@@ -407,11 +412,13 @@ fn a_main_or_its_instance_pasted_into_the_main_goes_beside_it() {
     assert_eq!(of_type(&harness, NodeType::Component).len(), 3);
     assert_eq!(parent_of(&harness, &pasted[0]), Some(scene.clone()));
 
-    // An instance of the card cannot show inside the card either.
+    // An instance of the card cannot show inside the card either. It is
+    // pasted all the same, next to the card, and that is said.
     let copied = copy(&mut harness, std::slice::from_ref(&instance));
     let pasted = paste(&mut harness, &copied, "accent");
     assert_eq!(type_of(&harness, &pasted[0]), Some(NodeType::Instance));
     assert_eq!(parent_of(&harness, &pasted[0]), Some(scene.clone()));
+    assert!(harness.query_by_label(note).is_some(), "the note is shown");
     assert_eq!(
         harness
             .state()
@@ -601,4 +608,65 @@ fn the_time_offset_is_typed_as_one_undo_step() {
     );
     harness.state_mut().editor_mut().undo().unwrap();
     assert_eq!(offset(&harness), 0.0);
+}
+
+#[test]
+fn escape_during_a_drag_from_the_components_tab_ends_the_whole_press() {
+    let mut harness = harness();
+    let card = card_component(&mut harness);
+    // The scene itself is selected, so a drag on its body would move it.
+    let scene = NodeId::from("scene");
+    harness
+        .state_mut()
+        .editor_mut()
+        .selection
+        .select(scene.clone());
+    press_button(&mut harness, "Components");
+    let before = (
+        frame(&harness, &scene),
+        harness
+            .state()
+            .editor()
+            .document()
+            .instances_of(&card)
+            .len(),
+        selection(&harness),
+        harness.state().editor().undo_label(),
+    );
+
+    // From the card's row onto the empty part of the scene, where Escape
+    // lets go of the card; the button is still down, and the pointer goes
+    // on moving before it comes up.
+    let row = center_of(&harness, "Card");
+    let over = screen(&harness, pos2(100.0, 100.0));
+    harness.hover_at(row);
+    harness.drag_at(row);
+    harness.step();
+    for step in 1..=4 {
+        let t = step as f32 / 4.0;
+        harness.hover_at(row + (over - row) * t);
+        harness.step();
+    }
+    harness.key_press(Key::Escape);
+    harness.step();
+    for step in 1..=4 {
+        harness.hover_at(over + vec2(15.0, 10.0) * step as f32);
+        harness.step();
+    }
+    harness.drop_at(over + vec2(60.0, 40.0));
+    harness.step();
+    harness.step();
+
+    let after = (
+        frame(&harness, &scene),
+        harness
+            .state()
+            .editor()
+            .document()
+            .instances_of(&card)
+            .len(),
+        selection(&harness),
+        harness.state().editor().undo_label(),
+    );
+    assert_eq!(after, before, "nothing moved, was placed or selected");
 }

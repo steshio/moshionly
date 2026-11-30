@@ -105,3 +105,65 @@ fn dragging_scrubs_the_value() {
     harness.run();
     assert_eq!(*harness.state(), 65.0);
 }
+
+/// Two clicks at `at`, a few frames apart: a double click.
+fn double_click(harness: &mut Harness<'_, f64>, at: egui::Pos2) {
+    harness.hover_at(at);
+    harness.step();
+    for _ in 0..2 {
+        for pressed in [true, false] {
+            harness.event(egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+            harness.step();
+        }
+    }
+    harness.run();
+}
+
+/// Types `text` the way a keyboard does: key down, its character, key up.
+fn type_keys(harness: &mut Harness<'_, f64>, text: &str) {
+    for c in text.chars() {
+        let key = if c == '.' {
+            Key::Period
+        } else {
+            Key::from_name(&c.to_string()).expect("a key")
+        };
+        for pressed in [true, false] {
+            harness.event(egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            });
+            if pressed {
+                harness.event(egui::Event::Text(c.to_string()));
+            }
+        }
+    }
+    harness.run();
+}
+
+#[test]
+fn a_double_click_anywhere_on_the_field_types_into_it() {
+    // In the middle, on the label, and near the edges: the second click
+    // must not end the typing the first one started.
+    let rect = harness(40.0).get_by_label("Width").rect();
+    for at in [
+        rect.center(),
+        pos2(rect.left() + 4.0, rect.center().y),
+        pos2(rect.center().x, rect.top() + 2.0),
+        pos2(rect.right() - 3.0, rect.bottom() - 2.0),
+    ] {
+        let mut harness = harness(40.0);
+        double_click(&mut harness, at);
+        type_keys(&mut harness, "12.5");
+        harness.key_press(Key::Enter);
+        harness.run();
+        assert_eq!(*harness.state(), 12.5, "double click at {at:?}");
+    }
+}
