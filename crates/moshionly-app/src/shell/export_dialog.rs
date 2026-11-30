@@ -11,6 +11,7 @@ use moshionly_export::{Availability, Exported, Format, Phase, Quality, availabil
 
 use super::Shell;
 use crate::{
+    editor::describe::readable,
     export::{
         ExportRun, ExportSetup, FRAME_RATES, GifLoop, RunOutcome, SCALES, file_manager_name,
         file_size, reveal,
@@ -157,7 +158,9 @@ impl Shell {
                 self.toasts.push(Toast::info("Export cancelled"));
                 Stage::Choosing
             }
-            RunOutcome::Failed(message) => Stage::Failed(sentence(message)),
+            RunOutcome::Failed(message) => {
+                Stage::Failed(sentence(&readable(self.editor.document(), message)))
+            }
         };
         Some(outcome)
     }
@@ -596,7 +599,7 @@ fn done(ui: &mut Ui, exported: &Exported, document: &moshionly_core::Document) -
         ScrollArea::vertical().max_height(140.0).show(ui, |ui| {
             for warning in &exported.warnings {
                 ui.label(
-                    RichText::new(sentence(&named_layers(document, warning)))
+                    RichText::new(sentence(&readable(document, warning)))
                         .font(theme.small())
                         .color(c.text_secondary),
                 );
@@ -650,19 +653,6 @@ fn job_name(path: &std::path::Path) -> String {
         |name| name.to_string_lossy().into_owned(),
     );
     format!("“{name}”")
-}
-
-/// Rewrites `layer "<id>"` in a render warning as the layer's name.
-fn named_layers(document: &moshionly_core::Document, message: &str) -> String {
-    let mut text = message.to_owned();
-    for node in document.nodes() {
-        let needle = format!("layer \"{}\"", node.id);
-        if text.contains(&needle) {
-            let name = crate::editor::describe::display_name(node);
-            text = text.replace(&needle, &format!("layer \"{name}\""));
-        }
-    }
-    text
 }
 
 /// A message as a sentence: a capital at the start and a full stop at the

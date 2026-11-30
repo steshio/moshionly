@@ -655,9 +655,13 @@ impl Shell {
 
         self.splitters(ui, window, &layout);
 
-        // Toasts stack upwards from just above the tool bar.
+        // Toasts stack upwards from just above the tool bar. Messages from
+        // the engine name layers by id, for agents; people read names.
         let toast_anchor = tool_bar::tool_bar_rect(layout.canvas, theme).center_top()
             - egui::vec2(0.0, theme.space.lg);
+        let document = self.editor.document();
+        self.toasts
+            .reword_new(|text| crate::editor::describe::readable(document, text));
         self.toasts.show(&ctx, toast_anchor);
 
         requested.extend(self.palette.show(&ctx, &self.commands));

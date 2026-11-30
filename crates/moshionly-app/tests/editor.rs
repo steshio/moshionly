@@ -1854,3 +1854,30 @@ fn the_chat_attaches_a_typed_picture_when_no_chooser_opens() {
     assert_eq!(harness.query_all_by_label("Remove picture").count(), 1);
     let _ = std::fs::remove_dir_all(&folder);
 }
+
+#[test]
+fn toasts_name_layers_instead_of_ids() {
+    let mut harness = harness();
+    // The engine words its messages for agents, with ids.
+    let label = harness
+        .state()
+        .editor()
+        .document()
+        .get(&NodeId::from("accent"))
+        .unwrap()
+        .label();
+    assert!(label.contains("\"accent\""), "{label}");
+    harness
+        .state_mut()
+        .toast(moshionly_app::widgets::Toast::error(format!(
+            "{label} is not a component"
+        )));
+    harness.run();
+    let shown = harness
+        .get_by_label_contains("is not a component")
+        .accesskit_node()
+        .label()
+        .unwrap_or_default()
+        .to_string();
+    assert_eq!(shown, "“Accent” is not a component");
+}

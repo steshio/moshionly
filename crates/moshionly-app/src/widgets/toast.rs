@@ -114,6 +114,13 @@ impl Toasts {
         self.items.is_empty()
     }
 
+    /// Rewrites the text of the toasts not drawn yet with `reword`.
+    pub fn reword_new(&mut self, reword: impl Fn(&str) -> String) {
+        for item in self.items.iter_mut().filter(|item| item.shown.is_none()) {
+            item.toast.text = reword(&item.toast.text);
+        }
+    }
+
     /// True when a toast was added that has not been drawn yet. The shell
     /// asks for one more frame then, since messages are often added after
     /// the toasts were drawn for the frame.
@@ -350,6 +357,12 @@ mod tests {
             item.shown = Some(10.0);
         }
         assert!(!toasts.has_new());
+        // Only toasts not drawn yet are reworded.
+        toasts.push(Toast::info("new"));
+        toasts.reword_new(|text| text.to_uppercase());
+        let texts: Vec<_> = toasts.iter().map(|t| t.text.as_str()).collect();
+        assert_eq!(texts, ["broken", "careful", "NEW"]);
+        toasts.items.pop();
         assert_eq!(toasts.next_change(10.0), None);
         assert_eq!(toasts.next_change(500.0), None);
 
