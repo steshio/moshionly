@@ -1,6 +1,6 @@
 //! Small pieces shared by the parts of the shell.
 
-use egui::{Align, Color32, Layout, Rect, Sense, Stroke, Ui, UiBuilder, pos2};
+use egui::{Align, Color32, Layout, Rect, Response, Sense, Stroke, Ui, UiBuilder, pos2};
 
 use crate::{
     commands::{CommandId, CommandRegistry},
@@ -93,6 +93,17 @@ pub fn command_item(
     commands: &CommandRegistry,
     checked: Option<bool>,
 ) -> bool {
+    command_row(ui, id, commands, checked).clicked()
+}
+
+/// [`command_item`], handing back the row's response, for a tooltip of its
+/// own.
+pub fn command_row(
+    ui: &mut Ui,
+    id: CommandId,
+    commands: &CommandRegistry,
+    checked: Option<bool>,
+) -> Response {
     let shortcut = id.shortcut_label().unwrap_or_default();
     let mut item = MenuItem::new(commands.label(id));
     if let Some(icon) = id.icon() {
@@ -105,9 +116,8 @@ pub fn command_item(
         item = item.shortcut(&shortcut);
     }
     let response = ui.add_enabled(commands.is_enabled(id), item);
-    let response = match commands.disabled_reason(id) {
+    match commands.disabled_reason(id) {
         Some(reason) => response.on_disabled_hover_text(reason),
         None => response,
-    };
-    response.clicked()
+    }
 }

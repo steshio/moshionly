@@ -565,6 +565,8 @@ impl Shell {
             agents: AgentLight::of(self.server.status()),
             agents_status: &agents_status,
             theme_mode: self.settings.theme,
+            system_theme_hint: (!theme::system_theme_known(&ctx))
+                .then_some(theme::SYSTEM_THEME_UNKNOWN),
             layout: self.settings.layout,
             commands: &self.commands,
             leading_inset: self.title_inset.filter(|_| !fullscreen).unwrap_or(0.0),
@@ -1705,10 +1707,15 @@ impl Shell {
         }
     }
 
+    /// Shows `mode` from now on and remembers it. Following a system that
+    /// does not say whether it is light or dark shows dark, and says so.
     fn set_theme(&mut self, ctx: &Context, mode: ThemeMode) {
         self.settings.theme = mode;
         self.settings_changed = true;
         theme::set_mode(ctx, mode);
+        if mode == ThemeMode::System && !theme::system_theme_known(ctx) {
+            self.toasts.push(Toast::info(theme::SYSTEM_THEME_UNKNOWN));
+        }
     }
 }
 

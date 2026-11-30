@@ -1888,3 +1888,37 @@ fn a_dropped_image_lands_under_the_pointer_when_it_is_known() {
     assert!((center - middle).length() < 1.0, "{center:?}");
     let _ = std::fs::remove_dir_all(&folder);
 }
+
+#[test]
+fn following_a_system_that_does_not_say_light_or_dark_uses_dark() {
+    let mut harness = harness();
+    let hint = moshionly_app::theme::SYSTEM_THEME_UNKNOWN;
+    // Light first, so the change shows.
+    moshionly_app::theme::set_mode(&harness.ctx, moshionly_app::theme::ThemeMode::Light);
+    harness.run();
+    // The main menu's View commands; nothing here says light or dark.
+    let menu = harness.get_by_label_contains("Main menu:").rect().center();
+    click(&mut harness, menu);
+    let view = harness.get_by_label("View").rect().center();
+    harness.hover_at(view);
+    harness.run();
+    let follow = harness
+        .get_by_label("Theme: follow the system")
+        .rect()
+        .center();
+    // Resting on it says what it does here.
+    harness.hover_at(follow);
+    for _ in 0..60 {
+        harness.step();
+    }
+    harness.run();
+    assert!(harness.query_by_label(hint).is_some(), "the hint");
+    click(&mut harness, follow);
+    assert_eq!(
+        harness.state().settings().theme,
+        moshionly_app::theme::ThemeMode::System
+    );
+    assert_eq!(harness.ctx.theme(), egui::Theme::Dark);
+    // And choosing it says so too.
+    assert!(harness.query_by_label(hint).is_some(), "the message");
+}

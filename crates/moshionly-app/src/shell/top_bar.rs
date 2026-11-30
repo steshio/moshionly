@@ -11,7 +11,7 @@ use egui::{
 };
 
 use super::LayoutStyle;
-use super::parts::command_item;
+use super::parts::{command_item, command_row};
 use crate::{
     commands::{Category, CommandId, CommandRegistry},
     theme::{Theme, ThemeMode, brand, icons},
@@ -38,6 +38,9 @@ pub struct TopBar<'a> {
     pub agents_status: &'a str,
     /// The theme choice, for the check marks in the menu.
     pub theme_mode: ThemeMode,
+    /// Said about following the system when the system does not say
+    /// whether it is light or dark.
+    pub system_theme_hint: Option<&'a str>,
     /// Floating or docked panels, for the check marks in the menu.
     pub layout: LayoutStyle,
     /// Which commands are enabled.
@@ -362,7 +365,12 @@ fn main_menu(ui: &mut Ui, bar: &TopBar<'_>) -> Option<Chosen> {
                     CommandId::LayoutDocked => Some(bar.layout == LayoutStyle::Docked),
                     _ => None,
                 };
-                if command_item(ui, id, bar.commands, checked) {
+                let row = command_row(ui, id, bar.commands, checked);
+                let row = match bar.system_theme_hint {
+                    Some(hint) if id == CommandId::ThemeSystem => row.on_hover_text(hint),
+                    _ => row,
+                };
+                if row.clicked() {
                     chosen = Some(Chosen::Command(id));
                 }
             }
