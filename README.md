@@ -24,7 +24,7 @@ There is nothing to keyframe and nothing breaks when you change the design later
 
 - **Canvas and layers**: artboards, rectangles, ellipses, stars, pen paths, text, images, video, groups and masks.
 - **Video and sound**: drop in video clips and sound files, place and trim them on the timeline, hear them in sync while playing, and get the sound in MP4, WebM and ProRes exports (needs [ffmpeg](https://ffmpeg.org)).
-- **Components**: make a reusable piece once, place copies of it anywhere, and edit the main one to change every copy, animations included. Each copy can play the motion a little later, for staggered effects.
+- **Components**: make a reusable piece once, place copies of it anywhere, and edit the main one to change every copy, animations included. Each copy can play the motion a little later, for staggered effects. Copies play the actions of the layers inside the main, not actions on the main itself, because each copy keeps its own place.
 - **Styling**: solid and gradient fills, strokes, corner radius, shadow, blur, blend modes.
 - **Effects**: glow, film grain and directional (motion-style) blur on any layer, each with an action to animate it. Video, GIF and PNG exports draw them all; Lottie keeps the glow and the blur.
 - **Actions**: move, scale, rotate, opacity, resize, colour, effects and more, plus ready-made presets (fade, slide, grow, shrink, spin, blur, reveal) and text animations by letter, word or line.

@@ -59,7 +59,7 @@ pub(super) fn main_summary(instances: usize) -> String {
 }
 
 /// A line of quiet, wrapping text under the controls.
-fn note(ui: &mut Ui, text: &str) {
+pub(super) fn note(ui: &mut Ui, text: &str) {
     let theme = Theme::of(ui);
     ui.add_space(theme.space.xs);
     ui.add(

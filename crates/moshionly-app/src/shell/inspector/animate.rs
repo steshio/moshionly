@@ -11,7 +11,7 @@
 use egui::{Popup, PopupCloseBehavior, RichText, ScrollArea, Ui, Vec2};
 use moshionly_core::{Node, NodeId, NodeType};
 
-use super::{Bind, action, media};
+use super::{Bind, action, component::note, media};
 use crate::{
     editor::{
         actions::{MenuSection, actions_of, leaf_actions, menu_for},
@@ -26,6 +26,12 @@ use crate::{
         section_header,
     },
 };
+
+/// Said under the actions of a main component. Its copies keep their own
+/// place, so an action on the main itself would pull every copy onto the
+/// main: copies play only the actions of the layers inside it.
+const MAIN_ACTIONS_HINT: &str =
+    "Copies don't play actions on the main itself. Animate the layers inside it instead.";
 
 /// The tallest the add menu grows before it scrolls, in points.
 const MENU_HEIGHT: f32 = 420.0;
@@ -75,6 +81,12 @@ pub(super) fn animate_tab(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspecte
         } else {
             action_list(ui, bind, &document, &actions, several_layers);
             ui.add_space(theme.space.md);
+        }
+        let a_main = matches!(layers.as_slice(), [one] if document
+            .get(one)
+            .is_some_and(|node| node.node_type() == NodeType::Component));
+        if a_main {
+            padded(ui, |ui| note(ui, MAIN_ACTIONS_HINT));
         }
     }
     if let Some(ty) = chosen {
