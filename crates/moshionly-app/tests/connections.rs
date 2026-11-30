@@ -477,3 +477,38 @@ fn another_document_closes_the_export_dialog_and_cancels_its_export() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn cancelling_an_export_in_the_dialog_says_so() {
+    use egui_kittest::kittest::Queryable as _;
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(1440.0, 900.0))
+        .with_step_dt(1.0 / 60.0)
+        .with_context_setup(moshionly_app::theme::install)
+        .build_ui_state(
+            |ui, shell: &mut Shell| {
+                shell.show(ui);
+            },
+            demo_shell(),
+        );
+    harness.run();
+    let dir = start_long_export(harness.state_mut(), "cancel-message");
+    harness.run_steps(2);
+    assert!(harness.query_by_label_contains("Exporting").is_some());
+    harness.get_by_label("Cancel").click();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while harness.query_by_label("Export cancelled").is_none() {
+        assert!(Instant::now() < deadline, "nothing said the export stopped");
+        std::thread::sleep(Duration::from_millis(5));
+        harness.step();
+    }
+    // The dialog is back to its choices, and the unfinished file is gone.
+    assert!(harness.state().is_export_dialog_open());
+    assert!(harness.query_by_label("Export…").is_some());
+    assert!(
+        files_in(&dir).is_empty(),
+        "left behind: {:?}",
+        files_in(&dir)
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -724,3 +724,59 @@ fn a_clip_is_not_trimmed_past_the_end_of_its_file() {
     assert_eq!(clip(&harness).end, 4700.0);
     assert_eq!(harness.query_all_by_label(message).count(), before);
 }
+
+#[test]
+fn a_video_replaced_by_sound_alone_says_why_until_dismissed() {
+    let Some(tools) = tools("a_video_replaced_by_sound_alone_says_why_until_dismissed") else {
+        return;
+    };
+    let dir = scratch("replace-with-sound");
+    let film = video(&tools, &dir);
+    let tone = sound(&tools, &dir);
+    let (mut harness, _audio, _asked) = harness(Some(&tools), vec![film]);
+    harness.key_press_modifiers(Modifiers::COMMAND | Modifiers::ALT, Key::I);
+    harness.run();
+    let videos = nodes_of(&harness, NodeType::Video);
+    assert_eq!(videos.len(), 1);
+    let before = harness
+        .state()
+        .editor()
+        .document()
+        .get(&videos[0])
+        .unwrap()
+        .data
+        .source()
+        .unwrap()
+        .to_owned();
+    // The dialog now picks the sound, for the video's Replace button.
+    harness.state_mut().set_dialogs(Box::new(MediaDialogs {
+        media: vec![tone],
+        asked: std::sync::Arc::default(),
+    }));
+    harness
+        .state_mut()
+        .editor_mut()
+        .selection
+        .set(videos.clone());
+    harness.run();
+    harness.get_by_label("Replace video…").click();
+    harness.run();
+    let message = "tone.wav has no picture, so a video layer cannot show it.";
+    assert!(harness.query_by_label(message).is_some());
+    // The video is as it was.
+    let after = harness
+        .state()
+        .editor()
+        .document()
+        .get(&videos[0])
+        .unwrap()
+        .data
+        .source()
+        .unwrap()
+        .to_owned();
+    assert_eq!(after, before);
+    // An error stays until it is dismissed: still there ten seconds on.
+    harness.run_steps(600);
+    assert!(harness.query_by_label(message).is_some());
+    let _ = std::fs::remove_dir_all(&dir);
+}
