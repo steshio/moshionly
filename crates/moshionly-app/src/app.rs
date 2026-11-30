@@ -127,6 +127,8 @@ impl MoshionlyApp {
                 "\"{}\" is not available yet",
                 id.name().trim_end_matches('…')
             )));
+            // Added after this frame's messages were drawn: show it now.
+            ctx.request_repaint();
         }
     }
 }
