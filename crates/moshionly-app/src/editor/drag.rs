@@ -610,6 +610,39 @@ mod tests {
     }
 
     #[test]
+    fn a_scene_lands_on_whole_pixels_and_a_layer_keeps_hundredths() {
+        let mut editor = editor();
+        editor.selection.select(id("ab2"));
+        let drag = editor.begin_move(pos2(1300.0, 200.0), false).unwrap();
+        // At most zooms the pointer moves by parts of a pixel.
+        editor
+            .drag_to(&drag, pos2(1312.4, 194.45), Modifiers::CTRL, 1.0)
+            .unwrap();
+        assert_eq!(
+            (frame(&editor, "ab2").0, frame(&editor, "ab2").1),
+            (1112.0, -6.0)
+        );
+        editor.end_drag();
+        // A nudge keeps it whole too, even from a position that was not.
+        editor
+            .apply("Place", &[moshionly_core::Edit::set("ab2", "y", -5.55)])
+            .unwrap();
+        editor.nudge(vec2(1.0, 0.0)).unwrap();
+        assert_eq!(
+            (frame(&editor, "ab2").0, frame(&editor, "ab2").1),
+            (1113.0, -6.0)
+        );
+
+        editor.selection.select(id("loose"));
+        let drag = editor.begin_move(pos2(720.0, 120.0), false).unwrap();
+        editor
+            .drag_to(&drag, pos2(732.456, 120.0), Modifiers::CTRL, 1.0)
+            .unwrap();
+        editor.end_drag();
+        assert_eq!(frame(&editor, "loose").0, 712.46);
+    }
+
+    #[test]
     fn a_locked_artboard_stays_where_it_is() {
         let mut editor = editor();
         editor

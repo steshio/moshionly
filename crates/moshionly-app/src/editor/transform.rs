@@ -189,6 +189,10 @@ impl Item {
     }
 
     /// The edit that moves the layer by `delta` on the canvas.
+    ///
+    /// A layer keeps a hundredth of a pixel. An artboard lands on whole
+    /// pixels, so that dragging it at any zoom leaves its edges crisp and
+    /// its position a plain number.
     pub fn moved(&self, delta: Vec2) -> Edit {
         let (dx, dy) = (f64::from(delta.x), f64::from(delta.y));
         let local = if self.artboard {
@@ -198,12 +202,13 @@ impl Item {
                 inverse.apply_vector(Point::new(dx, dy))
             })
         };
+        let (mut x, mut y) = (self.x + local.x, self.y + local.y);
+        if self.artboard {
+            (x, y) = (x.round(), y.round());
+        }
         Edit::update(
             self.id.clone(),
-            [
-                ("x", Value::from(tidy(self.x + local.x))),
-                ("y", Value::from(tidy(self.y + local.y))),
-            ],
+            [("x", Value::from(tidy(x))), ("y", Value::from(tidy(y)))],
         )
     }
 
