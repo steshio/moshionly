@@ -133,6 +133,9 @@ impl Default for Sections {
 pub(super) struct InspectorOutput {
     /// An edit was refused: why, in a few words.
     pub error: Option<String>,
+    /// Something to know about an edit that was made, such as a clip that
+    /// stops where its file ends.
+    pub info: Option<String>,
     /// The person asked to choose another image for the selected images.
     pub replace_image: bool,
     /// The person asked to choose another file for these video layers or

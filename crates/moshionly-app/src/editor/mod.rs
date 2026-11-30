@@ -144,6 +144,8 @@ pub struct Editor {
     /// The project file changed since [`take_project_change`](Self::take_project_change)
     /// was last asked.
     project_changed: bool,
+    /// How long the video and sound files clips play are.
+    lengths: clips::FileLengths,
 }
 
 impl Editor {
@@ -175,6 +177,7 @@ impl Editor {
             drag_start: None,
             project,
             project_changed: false,
+            lengths: clips::FileLengths::default(),
         };
         editor.artboard = editor.document.artboards().first().cloned();
         editor

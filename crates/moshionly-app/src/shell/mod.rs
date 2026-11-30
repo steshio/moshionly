@@ -359,6 +359,12 @@ impl Shell {
             .as_ref()
             .map(|tools| std::sync::Arc::new(SoundDecoder::new(tools.clone())));
         self.soundtrack.set_decoder(decoder);
+        // A clip's end stops where its file does, once its length is read.
+        let probe = tools.as_ref().map(|tools| {
+            std::sync::Arc::new(crate::media::FfmpegProbe::with_tools(tools.clone()))
+                as std::sync::Arc<dyn moshionly_agent::MediaProbe>
+        });
+        self.editor.set_media_probe(probe);
         self.media = tools;
     }
 
@@ -640,6 +646,9 @@ impl Shell {
         }
         if let Some(message) = inspected.error {
             self.toasts.push(Toast::error(message));
+        }
+        if let Some(message) = inspected.info {
+            self.toasts.push(Toast::info(message));
         }
         if inspected.replace_image {
             self.replace_image_dialog();

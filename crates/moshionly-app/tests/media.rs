@@ -482,6 +482,11 @@ fn the_inspector_sets_when_a_video_and_a_sound_play() {
 
 /// The middle of the timeline bar `key` on screen.
 fn bar_center(harness: &Harness<'_, Shell>, key: &str) -> Pos2 {
+    bar_rect(harness, key).center()
+}
+
+/// Where the timeline bar `key` is on screen.
+fn bar_rect(harness: &Harness<'_, Shell>, key: &str) -> egui::Rect {
     let shell = harness.state();
     let document = shell.editor().document();
     let artboard = shell.editor().artboard().unwrap().clone();
@@ -497,7 +502,7 @@ fn bar_center(harness: &Harness<'_, Shell>, key: &str) -> Pos2 {
         })
         .unwrap_or_else(|| panic!("no bar {key}"));
     let layout = shell.timeline_layout().expect("the timeline was drawn");
-    layout.bar_rect(row, bar.start, bar.end).center()
+    layout.bar_rect(row, bar.start, bar.end)
 }
 
 /// Presses at `from`, moves to `to` in a few steps and lets go.
@@ -653,4 +658,69 @@ fn scrubbing_a_clip_time_back_to_where_it_began_puts_the_clip_back() {
         harness.run();
         assert_eq!(film(&harness), (1000.0, 3000.0), "{name} after the scrub");
     }
+}
+
+/// Says every file is 4.2 seconds long.
+struct FourPointTwo;
+
+impl moshionly_agent::MediaProbe for FourPointTwo {
+    fn probe(&self, _: &Path) -> Result<moshionly_agent::MediaInfo, moshionly_agent::HostError> {
+        Ok(moshionly_agent::MediaInfo {
+            duration_ms: Some(4200.0),
+            width: 160,
+            height: 90,
+            has_video: true,
+            has_sound: true,
+        })
+    }
+}
+
+#[test]
+fn a_clip_is_not_trimmed_past_the_end_of_its_file() {
+    let mut harness = scene_harness();
+    let message = "The file is only 4.2 s long, so the clip ends there.";
+    let film = NodeId::from("film");
+    let clip = |harness: &Harness<'_, Shell>| {
+        *harness
+            .state()
+            .editor()
+            .document()
+            .get(&film)
+            .unwrap()
+            .data
+            .clip()
+            .unwrap()
+    };
+    harness
+        .state_mut()
+        .editor_mut()
+        .selection
+        .select(film.clone());
+    harness.run();
+    // While the file's length is not known, the end goes where it is put.
+    type_into(&mut harness, "End", "9");
+    assert_eq!(clip(&harness).end, 9000.0);
+    assert!(harness.query_by_label(message).is_none());
+
+    // Known: 4.2 s of file from 0.5 s in, starting at 1 s, ends at 4.7 s.
+    harness
+        .state_mut()
+        .editor_mut()
+        .set_media_probe(Some(std::sync::Arc::new(FourPointTwo)));
+    type_into(&mut harness, "End", "3");
+    assert_eq!(clip(&harness).end, 3000.0, "shorter is fine");
+    assert!(harness.query_by_label(message).is_none());
+    type_into(&mut harness, "End", "8");
+    assert_eq!(clip(&harness).end, 4700.0);
+    assert!(harness.query_by_label(message).is_some(), "typed: said");
+
+    // Dragging the clip's right edge on the timeline only stops there.
+    type_into(&mut harness, "End", "3");
+    let edge = bar_rect(&harness, "film/clip").right_center() - vec2(2.0, 0.0);
+    let layout = harness.state().timeline_layout().unwrap();
+    let further = edge + vec2(layout.scale.points_per_ms * 2000.0, 0.0);
+    let before = harness.query_all_by_label(message).count();
+    drag(&mut harness, edge, further);
+    assert_eq!(clip(&harness).end, 4700.0);
+    assert_eq!(harness.query_all_by_label(message).count(), before);
 }
