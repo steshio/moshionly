@@ -292,3 +292,58 @@ fn two_quick_clicks_are_a_double_click() {
         "{events:?}"
     );
 }
+
+#[test]
+fn a_press_held_still_reports_no_movement_until_the_pointer_really_moves() {
+    let mut harness = harness(camera());
+    let a = pos2(100.0, 100.0);
+    harness.hover_at(a);
+    harness.drag_at(a);
+    // Held for a second, trembling by a point or two: egui calls it a drag
+    // after a moment, but it has gone nowhere.
+    for frame in 0..60 {
+        let tremor = if frame % 2 == 0 { 2.0 } else { -2.0 };
+        harness.hover_at(a + vec2(tremor, tremor / 2.0));
+        harness.step();
+    }
+    let started = |events: &[ViewportEvent]| {
+        events
+            .iter()
+            .any(|event| matches!(event, ViewportEvent::DragStarted { .. }))
+    };
+    let moved = |events: &[ViewportEvent]| {
+        events
+            .iter()
+            .any(|event| matches!(event, ViewportEvent::Dragged { .. }))
+    };
+    assert!(started(&harness.state().events), "the press became a drag");
+    assert!(!moved(&harness.state().events), "but nothing moved");
+    // Once it moves for real, the drag follows, from where it started.
+    harness.hover_at(a + vec2(30.0, 0.0));
+    harness.run();
+    let events = &harness.state().events;
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            ViewportEvent::Dragged { world, .. } if close(*world, pos2(65.0, 75.0))
+        )),
+        "{events:?}"
+    );
+    // Back near where it started, it still follows.
+    harness.state_mut().events.clear();
+    harness.hover_at(a + vec2(2.0, 0.0));
+    harness.run();
+    assert!(moved(&harness.state().events));
+    harness.drop_at(a + vec2(2.0, 0.0));
+    harness.run();
+    // A new press starts from nothing again.
+    harness.state_mut().events.clear();
+    harness.drag_at(a);
+    for _ in 0..60 {
+        harness.hover_at(a + vec2(1.0, 1.0));
+        harness.step();
+    }
+    harness.drop_at(a + vec2(1.0, 1.0));
+    harness.run();
+    assert!(!moved(&harness.state().events));
+}

@@ -374,6 +374,39 @@ fn a_scene_moves_by_its_name() {
 }
 
 #[test]
+fn a_press_held_still_moves_nothing() {
+    let mut harness = harness();
+    let name = scene_name(&harness, "scene");
+    click(&mut harness, name);
+    // Pressed on the selected scene and held for a second while the hand
+    // trembles a little: the press turns into a drag, but nothing moves.
+    let at = screen(&harness, pos2(40.0, 40.0));
+    harness.hover_at(at);
+    harness.drag_at(at);
+    for frame in 0..60 {
+        let tremor = if frame % 2 == 0 { 2.0 } else { -1.5 };
+        harness.hover_at(at + vec2(tremor, -tremor));
+        harness.step();
+    }
+    harness.drop_at(at + vec2(2.0, 1.0));
+    harness.run();
+    assert_eq!(position(&harness, "scene"), (0.0, 0.0));
+    assert_eq!(harness.state().editor().undo_label(), None);
+    // The same on its name.
+    let name = scene_name(&harness, "scene");
+    harness.hover_at(name);
+    harness.drag_at(name);
+    for _ in 0..60 {
+        harness.hover_at(name + vec2(1.0, 2.0));
+        harness.step();
+    }
+    harness.drop_at(name + vec2(1.0, 2.0));
+    harness.run();
+    assert_eq!(position(&harness, "scene"), (0.0, 0.0));
+    assert_eq!(harness.state().editor().undo_label(), None);
+}
+
+#[test]
 fn shape_shortcuts_update_the_toolbar_shape() {
     let mut harness = harness();
     assert_eq!(harness.state().tool(), moshionly_app::shell::Tool::Select);

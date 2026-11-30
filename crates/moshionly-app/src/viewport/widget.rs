@@ -292,18 +292,21 @@ impl<'a> Viewport<'a> {
         let pointer_world =
             |camera: &Camera| camera.screen_to_world(rect, pointer_screen.unwrap_or(rect.center()));
         if response.dragged() {
+            let travelled = has_travelled(ui, id);
             match gesture {
                 Some(Gesture::Pan) => camera.pan(response.drag_delta()),
-                Some(Gesture::Handle(handle)) => events.push(ViewportEvent::HandleDragged {
-                    handle,
+                Some(Gesture::Handle(handle)) if travelled => {
+                    events.push(ViewportEvent::HandleDragged {
+                        handle,
+                        world: pointer_world(camera),
+                        modifiers,
+                    });
+                }
+                Some(Gesture::Content) if travelled => events.push(ViewportEvent::Dragged {
                     world: pointer_world(camera),
                     modifiers,
                 }),
-                Some(Gesture::Content) => events.push(ViewportEvent::Dragged {
-                    world: pointer_world(camera),
-                    modifiers,
-                }),
-                Some(Gesture::Ignored) | None => {}
+                Some(_) | None => {}
             }
         }
         if response.drag_stopped() {
@@ -320,6 +323,7 @@ impl<'a> Viewport<'a> {
                 _ => {}
             }
             ui.data_mut(|d| d.remove::<Gesture>(gesture_id));
+            forget_travel(ui, id);
         }
 
         // Clicks. Holding Space means "about to pan", not "click".
@@ -493,6 +497,7 @@ fn artboard_name(
     }
     if response.dragged()
         && let Some(screen) = response.interact_pointer_pos()
+        && has_travelled(ui, response.id)
     {
         events.push(ViewportEvent::Dragged {
             world: world_at(screen),
@@ -500,6 +505,7 @@ fn artboard_name(
         });
     }
     if response.drag_stopped() {
+        forget_travel(ui, response.id);
         let screen = response.interact_pointer_pos().unwrap_or_else(|| {
             ui.input(|i| i.pointer.press_origin())
                 .unwrap_or(hit.center())
@@ -516,6 +522,37 @@ fn artboard_name(
         });
     }
     events
+}
+
+/// Whether the pointer of the drag on the widget `id` has gone further from
+/// where the button went down than a click may wander, at any moment of
+/// this press.
+///
+/// A press held still for a moment becomes a drag without the pointer
+/// moving. Until it really moves, such a drag reports no movement, so that
+/// a hand's tremor does not nudge what is under it.
+fn has_travelled(ui: &Ui, id: egui::Id) -> bool {
+    let key = id.with("travelled");
+    if ui.data(|d| d.get_temp::<bool>(key)).unwrap_or(false) {
+        return true;
+    }
+    let reach = ui.ctx().options(|o| o.input_options.max_click_dist);
+    let travelled = ui.input(|i| {
+        let pointer = &i.pointer;
+        pointer
+            .press_origin()
+            .zip(pointer.latest_pos())
+            .is_some_and(|(origin, now)| origin.distance(now) > reach)
+    });
+    if travelled {
+        ui.data_mut(|d| d.insert_temp(key, true));
+    }
+    travelled
+}
+
+/// Forgets how far the drag on the widget `id` went, once it ends.
+fn forget_travel(ui: &Ui, id: egui::Id) {
+    ui.data_mut(|d| d.remove::<bool>(id.with("travelled")));
 }
 
 /// Moves a rectangle so its top-left corner is on a whole point, which keeps
