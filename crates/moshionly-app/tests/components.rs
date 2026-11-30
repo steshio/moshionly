@@ -389,10 +389,14 @@ fn a_main_or_its_instance_pasted_into_the_main_goes_beside_it() {
     let instance = insert_instance(&mut harness);
     let scene = NodeId::from("scene");
 
+    let note = "An instance can't go inside its own main component, so it was pasted next to it.";
+
     // ⌘C, ⌘V on the main: a second main just in front of it, as a copy
-    // cannot go inside the main it was copied from.
+    // cannot go inside the main it was copied from. That is where a paste
+    // puts a copy anyway, so nothing is said.
     let main = copy(&mut harness, std::slice::from_ref(&card));
     let pasted = paste(&mut harness, &main, "card");
+    assert!(harness.query_by_label(note).is_none());
     assert_eq!(of_type(&harness, NodeType::Component).len(), 2);
     assert_eq!(pasted.len(), 1);
     assert_eq!(type_of(&harness, &pasted[0]), Some(NodeType::Component));
@@ -407,11 +411,13 @@ fn a_main_or_its_instance_pasted_into_the_main_goes_beside_it() {
     assert_eq!(of_type(&harness, NodeType::Component).len(), 3);
     assert_eq!(parent_of(&harness, &pasted[0]), Some(scene.clone()));
 
-    // An instance of the card cannot show inside the card either.
+    // An instance of the card cannot show inside the card either. It is
+    // pasted all the same, next to the card, and that is said.
     let copied = copy(&mut harness, std::slice::from_ref(&instance));
     let pasted = paste(&mut harness, &copied, "accent");
     assert_eq!(type_of(&harness, &pasted[0]), Some(NodeType::Instance));
     assert_eq!(parent_of(&harness, &pasted[0]), Some(scene.clone()));
+    assert!(harness.query_by_label(note).is_some(), "the note is shown");
     assert_eq!(
         harness
             .state()
