@@ -525,7 +525,43 @@ fn closing_with_unsaved_changes_asks_first() {
     assert!(harness.state().is_asking());
     harness.get_by_label("Don't save").click();
     harness.run();
+    assert!(harness.state().is_closing(), "the window closes");
     assert!(harness.state_mut().may_close());
+}
+
+#[test]
+fn closing_while_asked_about_a_new_project_closes_after_dont_save() {
+    let mut harness = harness();
+    let card = screen(&harness, pos2(400.0, 650.0));
+    click(&mut harness, card);
+    harness.key_press(Key::ArrowRight);
+    harness.run();
+    // Asked about the changes before a new project...
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::N);
+    harness.run();
+    assert!(harness.state().is_asking());
+    assert!(
+        harness
+            .query_by_label_contains("before starting a new project")
+            .is_some()
+    );
+    // ...the window is closed: the question is now about closing.
+    assert!(!harness.state_mut().may_close());
+    harness.run();
+    assert!(harness.query_by_label_contains("before closing").is_some());
+    harness.get_by_label("Don't save").click();
+    harness.run();
+    // The window closes; no new, untitled project took its place.
+    assert!(harness.state().is_closing());
+    assert!(harness.state_mut().may_close());
+    assert!(
+        harness
+            .state()
+            .editor()
+            .document()
+            .contains(&NodeId::from("card"))
+    );
+    assert_ne!(harness.state().project_name(), "Untitled");
 }
 
 #[test]

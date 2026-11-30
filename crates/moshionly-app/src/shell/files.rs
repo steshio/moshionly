@@ -105,6 +105,11 @@ impl Shell {
     /// Whether the window may close right now. When it may not, the shell
     /// asks about the unsaved changes and closes it later itself (see
     /// [`ShellOutput::close_window`](super::ShellOutput::close_window)).
+    ///
+    /// Closing comes before anything else waiting for that answer: when
+    /// the question was asked for a new or another project, it is now
+    /// about closing, so that "Don't save" closes the window rather than
+    /// opening a project in it.
     pub fn may_close(&mut self) -> bool {
         if self.closing {
             return true;
@@ -115,10 +120,16 @@ impl Shell {
         if !self.editor.has_unsaved_changes() {
             return true;
         }
-        if self.pending.is_none() {
+        if self.pending != Some(FileAction::Close) {
             self.request(FileAction::Close);
         }
         false
+    }
+
+    /// Whether the person agreed to close the window: it closes on the
+    /// next frame.
+    pub fn is_closing(&self) -> bool {
+        self.closing
     }
 
     /// Puts what is being made on the canvas into the document: a drag in
