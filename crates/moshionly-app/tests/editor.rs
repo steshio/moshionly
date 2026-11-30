@@ -24,7 +24,11 @@ fn harness() -> Harness<'static, Shell> {
 
 /// The editor on the project at `path`, in a 1440 by 900 window.
 fn harness_on(path: &std::path::Path) -> Harness<'static, Shell> {
-    let session = SessionHandle::open(path).expect("the project opens");
+    harness_with(SessionHandle::open(path).expect("the project opens"))
+}
+
+/// The editor on `session`, in a 1440 by 900 window.
+fn harness_with(session: SessionHandle) -> Harness<'static, Shell> {
     let renderer = Renderer::new(FontLibrary::bundled(), AssetLoader::default());
     let shell = Shell::headless(Settings::default(), session, renderer);
     let mut harness = Harness::builder()
@@ -278,7 +282,7 @@ fn arrow_keys_nudge_and_delete_removes() {
 fn a_marquee_selects_what_it_touches() {
     let mut harness = harness();
     // From the canvas beside the scene, across its empty edge and into the
-    // card. A drag that starts on the scene itself moves the scene.
+    // card.
     let from = screen(&harness, pos2(-20.0, 400.0));
     let to = screen(&harness, pos2(400.0, 550.0));
     drag(&mut harness, from, to);
@@ -287,9 +291,52 @@ fn a_marquee_selects_what_it_touches() {
 }
 
 #[test]
-fn a_scene_moves_by_its_body_and_by_its_name() {
+fn a_drag_inside_a_scene_with_layers_draws_a_marquee() {
     let mut harness = harness();
-    // The empty corner of the demo scene.
+    // From the empty corner of the scene into the card: the layers it
+    // touches are selected, as from outside the scene.
+    let from = screen(&harness, pos2(40.0, 40.0));
+    let to = screen(&harness, pos2(400.0, 550.0));
+    drag(&mut harness, from, to);
+    assert_eq!(selection(&harness), ["card"]);
+    assert_eq!(position(&harness, "scene"), (0.0, 0.0), "the scene stayed");
+    assert_eq!(harness.state().editor().undo_label(), None, "nothing moved");
+    // With a layer selected it is the same.
+    let from = screen(&harness, pos2(40.0, 900.0));
+    let to = screen(&harness, pos2(300.0, 700.0));
+    drag(&mut harness, from, to);
+    assert_eq!(selection(&harness), ["card"]);
+    assert_eq!(position(&harness, "scene"), (0.0, 0.0), "the scene stayed");
+    // A plain click there lets go of the selection.
+    let corner = screen(&harness, pos2(40.0, 40.0));
+    click(&mut harness, corner);
+    assert!(selection(&harness).is_empty());
+}
+
+/// Where the name above the scene `id` is on screen.
+fn scene_name(harness: &Harness<'_, Shell>, id: &str) -> Pos2 {
+    let canvas = harness.state().canvas_rect().unwrap();
+    let rect = harness
+        .state()
+        .editor()
+        .artboard_rect(&NodeId::from(id))
+        .unwrap();
+    let on_screen = harness.state().camera().rect_to_screen(canvas, rect);
+    pos2(on_screen.left() + 24.0, on_screen.top() - 12.0)
+}
+
+/// Whether both numbers are whole.
+fn whole((x, y): (f64, f64)) -> bool {
+    x.fract() == 0.0 && y.fract() == 0.0
+}
+
+#[test]
+fn a_selected_scene_moves_by_its_body() {
+    let mut harness = harness();
+    // A click on the name selects the scene.
+    let name = scene_name(&harness, "scene");
+    click(&mut harness, name);
+    assert_eq!(selection(&harness), ["scene"]);
     let from = screen(&harness, pos2(40.0, 40.0));
     let to = screen(&harness, pos2(90.0, 70.0));
     drag(&mut harness, from, to);
@@ -299,6 +346,7 @@ fn a_scene_moves_by_its_body_and_by_its_name() {
         moved.0 > 20.0 && moved.1 > 10.0,
         "the scene moved: {moved:?}"
     );
+    assert!(whole(moved), "on whole pixels: {moved:?}");
     assert_eq!(
         harness.state().editor().undo_label().as_deref(),
         Some("Undo Move")
@@ -306,16 +354,70 @@ fn a_scene_moves_by_its_body_and_by_its_name() {
     harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
     harness.run();
     assert_eq!(position(&harness, "scene"), (0.0, 0.0));
+}
 
-    // The name above the scene, like a frame's title.
-    let canvas = harness.state().canvas_rect().unwrap();
-    let rect = harness
-        .state()
-        .editor()
-        .artboard_rect(&NodeId::from("scene"))
+#[test]
+fn a_drag_inside_a_selected_locked_scene_draws_a_marquee() {
+    let mut harness = harness();
+    harness
+        .state_mut()
+        .editor_mut()
+        .apply(
+            "Lock",
+            &[moshionly_core::Edit::set(
+                NodeId::from("scene"),
+                "locked",
+                true,
+            )],
+        )
         .unwrap();
-    let on_screen = harness.state().camera().rect_to_screen(canvas, rect);
-    let name = pos2(on_screen.left() + 24.0, on_screen.top() - 12.0);
+    harness.run();
+    // A click on the name still selects the locked scene...
+    let name = scene_name(&harness, "scene");
+    click(&mut harness, name);
+    assert_eq!(selection(&harness), ["scene"]);
+    // ...but a drag inside it selects layers, as it cannot move.
+    let from = screen(&harness, pos2(40.0, 40.0));
+    let to = screen(&harness, pos2(400.0, 550.0));
+    drag(&mut harness, from, to);
+    assert_eq!(selection(&harness), ["card"]);
+    assert_eq!(position(&harness, "scene"), (0.0, 0.0), "the scene stayed");
+}
+
+#[test]
+fn an_empty_scene_moves_by_its_body() {
+    let mut harness = harness_with(moshionly_app::shell::untitled_session());
+    let scene = harness.state().editor().document().artboards()[0].clone();
+    let at = |harness: &Harness<'_, Shell>| {
+        let layer = harness
+            .state()
+            .editor()
+            .document()
+            .get(&scene)
+            .unwrap()
+            .layer()
+            .unwrap()
+            .clone();
+        (layer.x, layer.y)
+    };
+    let from = screen(&harness, pos2(500.0, 500.0));
+    let to = screen(&harness, pos2(560.0, 540.0));
+    drag(&mut harness, from, to);
+    assert_eq!(selection(&harness), [scene.to_string()]);
+    let moved = at(&harness);
+    assert!(moved.0 > 40.0 && moved.1 > 20.0, "it moved: {moved:?}");
+    assert!(whole(moved), "on whole pixels: {moved:?}");
+}
+
+#[test]
+fn a_scene_moves_by_its_name() {
+    let mut harness = harness();
+    // The name above the scene, like a frame's title, even while a layer
+    // in it is selected.
+    let card = screen(&harness, pos2(400.0, 650.0));
+    click(&mut harness, card);
+    assert_eq!(selection(&harness), ["card"]);
+    let name = scene_name(&harness, "scene");
     drag(&mut harness, name, name + vec2(36.0, 20.0));
     assert_eq!(selection(&harness), ["scene"]);
     let by_name = position(&harness, "scene");
@@ -323,9 +425,148 @@ fn a_scene_moves_by_its_body_and_by_its_name() {
         by_name.0 > 10.0 || by_name.1 > 10.0,
         "dragging the name moved it: {by_name:?}"
     );
+    assert!(whole(by_name), "on whole pixels: {by_name:?}");
     harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
     harness.run();
     assert_eq!(position(&harness, "scene"), (0.0, 0.0));
+}
+
+#[test]
+fn a_press_held_still_moves_nothing() {
+    let mut harness = harness();
+    let name = scene_name(&harness, "scene");
+    click(&mut harness, name);
+    // Pressed on the selected scene and held for a second while the hand
+    // trembles a little: the press turns into a drag, but nothing moves.
+    let at = screen(&harness, pos2(40.0, 40.0));
+    harness.hover_at(at);
+    harness.drag_at(at);
+    for frame in 0..60 {
+        let tremor = if frame % 2 == 0 { 2.0 } else { -1.5 };
+        harness.hover_at(at + vec2(tremor, -tremor));
+        harness.step();
+    }
+    harness.drop_at(at + vec2(2.0, 1.0));
+    harness.run();
+    assert_eq!(position(&harness, "scene"), (0.0, 0.0));
+    assert_eq!(harness.state().editor().undo_label(), None);
+    // The same on its name.
+    let name = scene_name(&harness, "scene");
+    harness.hover_at(name);
+    harness.drag_at(name);
+    for _ in 0..60 {
+        harness.hover_at(name + vec2(1.0, 2.0));
+        harness.step();
+    }
+    harness.drop_at(name + vec2(1.0, 2.0));
+    harness.run();
+    assert_eq!(position(&harness, "scene"), (0.0, 0.0));
+    assert_eq!(harness.state().editor().undo_label(), None);
+}
+
+#[test]
+fn a_plain_click_after_command_clicks_selects_only_that_row() {
+    let mut harness = harness();
+    // Open the card's row, then let go of the selection.
+    harness
+        .state_mut()
+        .editor_mut()
+        .selection
+        .select(NodeId::from("dot"));
+    harness.run();
+    harness.key_press(Key::Escape);
+    harness.run();
+    assert!(selection(&harness).is_empty());
+    // The rows of the layer list come before the timeline's.
+    let row = |harness: &Harness<'_, Shell>, name: &str| {
+        harness
+            .get_all_by_label(name)
+            .next()
+            .unwrap_or_else(|| panic!("no row named {name}"))
+            .rect()
+            .center()
+    };
+    let accent = row(&harness, "Accent");
+    command_click(&mut harness, accent);
+    let title = row(&harness, "Title");
+    command_click(&mut harness, title);
+    assert_eq!(selection(&harness), ["accent", "title"]);
+    // ⌘ is up again: a plain click selects that row alone, and the next
+    // one too.
+    let raised = row(&harness, "Raised");
+    click(&mut harness, raised);
+    assert_eq!(selection(&harness), ["raised"]);
+    let dot = row(&harness, "Dot");
+    click(&mut harness, dot);
+    assert_eq!(selection(&harness), ["dot"]);
+}
+
+/// Puts `text` in the layer search, in place of what was there.
+fn search(harness: &mut Harness<'_, Shell>, text: &str) {
+    harness.get_by_label("Search").click();
+    harness.run();
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    harness.key_press(Key::Backspace);
+    harness.run();
+    if !text.is_empty() {
+        harness.get_by_label("Search").type_text(text);
+        harness.run();
+    }
+}
+
+#[test]
+fn searching_the_layers_after_a_cut_works() {
+    let mut harness = harness();
+    let rows = |harness: &Harness<'_, Shell>, name: &str| harness.query_all_by_label(name).count();
+    let contains = |harness: &Harness<'_, Shell>, id: &str| {
+        harness
+            .state()
+            .editor()
+            .document()
+            .contains(&NodeId::from(id))
+    };
+    // Into the card, and the dot cut with ⌘X.
+    let dot = screen(&harness, pos2(240.0 + 526.0, 340.0 + 326.0));
+    command_click(&mut harness, dot);
+    assert_eq!(selection(&harness), ["dot"]);
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::X);
+    harness.run();
+    assert!(!contains(&harness, "dot"), "the dot was cut");
+    assert_eq!(
+        harness.state().editor().undo_label().as_deref(),
+        Some("Undo Delete layer")
+    );
+    // Then into the layer search: what was cut is not found, the rest is.
+    let accents = rows(&harness, "Accent");
+    assert!(accents > 0, "the card's row is open");
+    search(&mut harness, "dot");
+    assert_eq!(rows(&harness, "Dot"), 0);
+    assert_eq!(rows(&harness, "Accent"), accents - 1, "only matches show");
+    search(&mut harness, "acc");
+    assert_eq!(rows(&harness, "Accent"), accents);
+    // Undo brings the dot back while the search is open, and it is found.
+    harness.key_press(Key::Escape);
+    harness.run();
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    harness.run();
+    assert!(contains(&harness, "dot"));
+    search(&mut harness, "dot");
+    assert!(rows(&harness, "Dot") > 0);
+
+    // The whole card, with its layers and the actions that animate them,
+    // and a search that finds what is left.
+    search(&mut harness, "");
+    harness.key_press(Key::Escape);
+    harness.run();
+    let card = screen(&harness, pos2(400.0, 650.0));
+    click(&mut harness, card);
+    assert_eq!(selection(&harness), ["card"]);
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::X);
+    harness.run();
+    assert!(!contains(&harness, "card"));
+    search(&mut harness, "a");
+    assert_eq!(rows(&harness, "Accent"), 0);
+    assert!(rows(&harness, "Launch day") > 0);
 }
 
 #[test]

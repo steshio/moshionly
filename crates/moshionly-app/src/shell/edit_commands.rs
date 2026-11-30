@@ -86,11 +86,15 @@ impl Shell {
             self.toasts.push(Toast::warning(problem));
         }
         let (parent, place) = paste_target(&document, &self.editor, &nodes);
+        let beside_own_main = shows_its_target_main(&document, &self.editor, &nodes);
         let result = clipboard::paste(&document, &nodes, parent.as_ref(), &place);
         match result {
             Ok((edits, roots)) => {
                 if self.apply_or_toast("Paste", &edits) {
                     self.editor.selection.set(roots);
+                    if beside_own_main {
+                        self.toasts.push(Toast::info(BESIDE_OWN_MAIN));
+                    }
                 }
             }
             Err(error) => self.toasts.push(Toast::warning(error.to_string())),
@@ -235,6 +239,11 @@ fn is_group(document: &Document, id: &NodeId) -> bool {
         .is_some_and(|node| matches!(node.node_type(), NodeType::Group | NodeType::MaskGroup))
 }
 
+/// What is said when a pasted instance of a main component, which cannot
+/// show inside that main, is put next to it instead.
+const BESIDE_OWN_MAIN: &str =
+    "An instance can't go inside a main component it shows, so it was pasted next to it.";
+
 /// Where pasted `nodes` go: into a selected artboard or group, just in
 /// front of a selected layer, or on top of the current artboard. Nodes
 /// that cannot go inside the main component they would land in go just in
@@ -242,20 +251,69 @@ fn is_group(document: &Document, id: &NodeId) -> bool {
 /// beside the main it was copied from.
 fn paste_target(document: &Document, editor: &Editor, nodes: &[Node]) -> (Option<NodeId>, Place) {
     let (parent, place) = selected_paste_target(document, editor);
-    // Components are never nested, so this is the only main around.
-    let main = parent.as_ref().and_then(|target| {
-        document
-            .get(target)
-            .filter(|node| node.node_type() == NodeType::Component)
-            .or_else(|| document.enclosing_component(target))
-    });
-    if let Some(main) = main
+    if let Some(main) = main_around(document, parent.as_ref())
         && let Some(holder) = &main.parent
         && !fit_inside(document, nodes, &main.id)
     {
         return (Some(holder.clone()), Place::After(main.id.clone()));
     }
     (parent, place)
+}
+
+/// The main component `target` is or is inside, if any.
+fn main_around<'d>(document: &'d Document, target: Option<&NodeId>) -> Option<&'d Node> {
+    // Components are never nested, so this is the only main around.
+    target.and_then(|target| {
+        document
+            .get(target)
+            .filter(|node| node.node_type() == NodeType::Component)
+            .or_else(|| document.enclosing_component(target))
+    })
+}
+
+/// Whether an instance among `nodes` shows the main component the
+/// selection would paste them into, directly or through other components:
+/// [`paste_target`] then puts them beside it, which is worth saying. Not
+/// when a main is pasted: a main always goes beside the one it lands in,
+/// which is where a paste puts a copy anyway.
+fn shows_its_target_main(document: &Document, editor: &Editor, nodes: &[Node]) -> bool {
+    let (parent, _) = selected_paste_target(document, editor);
+    let Some(main) = main_around(document, parent.as_ref()) else {
+        return false;
+    };
+    // Pasted scenes go in a row of their own, wherever the selection is:
+    // only the layers outside them land at the target.
+    let nodes = outside_pasted_scenes(nodes);
+    if nodes
+        .iter()
+        .any(|node| node.node_type() == NodeType::Component)
+    {
+        return false;
+    }
+    nodes.iter().any(|node| {
+        node.component()
+            .is_some_and(|shown| *shown == main.id || document.component_shows(shown, &main.id))
+    })
+}
+
+/// The nodes among `nodes` that are not a pasted scene or inside one.
+fn outside_pasted_scenes(nodes: &[Node]) -> Vec<&Node> {
+    let by_id: std::collections::HashMap<&NodeId, &Node> =
+        nodes.iter().map(|node| (&node.id, node)).collect();
+    let in_scene = |node: &Node| {
+        let mut at = Some(node);
+        while let Some(node) = at {
+            if node.node_type() == NodeType::Artboard {
+                return true;
+            }
+            at = node
+                .parent
+                .as_ref()
+                .and_then(|parent| by_id.get(parent).copied());
+        }
+        false
+    };
+    nodes.iter().filter(|node| !in_scene(node)).collect()
 }
 
 /// Whether `nodes` may go inside the main component `main`: none of them
@@ -410,7 +468,9 @@ mod tests {
             {"id":"r","parent":"card","index":"a0","type":"rect"},
             {"id":"badge","parent":"ab","index":"a1","type":"component"},
             {"id":"inner","parent":"badge","index":"a0","type":"instance","component":"card"},
-            {"id":"chip","parent":"ab","index":"a2","type":"instance","component":"badge"}
+            {"id":"chip","parent":"ab","index":"a2","type":"instance","component":"badge"},
+            {"id":"ab2","parent":null,"index":"a1","type":"artboard"},
+            {"id":"far","parent":"ab2","index":"a0","type":"instance","component":"card"}
             ]}"##,
         )
         .unwrap();
@@ -471,5 +531,51 @@ mod tests {
             paste_target(&document, &editor, &copied(&["chip"])),
             beside_badge
         );
+        // Only instances that show the main are worth a word.
+        assert!(shows_its_target_main(
+            &document,
+            &editor,
+            &copied(&["chip"])
+        ));
+        assert!(!shows_its_target_main(
+            &document,
+            &editor,
+            &copied(&["inner"])
+        ));
+        assert!(!shows_its_target_main(
+            &document,
+            &editor,
+            &copied(&["badge"])
+        ));
+        editor.selection.select(NodeId::from("r"));
+        assert!(shows_its_target_main(
+            &document,
+            &editor,
+            &copied(&["inner"])
+        ));
+        assert!(shows_its_target_main(
+            &document,
+            &editor,
+            &copied(&["r", "chip"])
+        ));
+        assert!(!shows_its_target_main(&document, &editor, &copied(&["r"])));
+        // A whole scene holding an instance of the card goes in the row of
+        // scenes, not next to the card: nothing to say.
+        assert!(!shows_its_target_main(
+            &document,
+            &editor,
+            &copied(&["ab2"])
+        ));
+        assert!(shows_its_target_main(&document, &editor, &copied(&["far"])));
+        assert!(!shows_its_target_main(
+            &document,
+            &editor,
+            &copied(&["card"])
+        ));
+        assert!(!shows_its_target_main(
+            &document,
+            &editor,
+            &copied(&["badge"])
+        ));
     }
 }

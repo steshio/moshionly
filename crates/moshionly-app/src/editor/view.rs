@@ -62,18 +62,21 @@ impl Editor {
     }
 
     /// The scene a drag should move when it hits no layer: the unlocked
-    /// scene under `world`. `None` off every scene, and on a locked one,
-    /// which stays put so the drag can draw a marquee instead.
+    /// scene under `world`, when it is selected or has no layers yet.
     ///
-    /// A scene is moved by its body the way a frame is. Layers on top of it
-    /// are still what [`layer_at`](Self::layer_at) returns; the caller asks
-    /// this only when that finds nothing.
+    /// `None` off every scene, on a locked one, and on a scene with layers
+    /// that is not selected: there the drag draws a marquee, to select the
+    /// layers it touches. Such a scene moves by its name above it, or once
+    /// it is selected. Layers on top of it are still what
+    /// [`layer_at`](Self::layer_at) returns; the caller asks this only when
+    /// that finds nothing.
     pub fn scene_to_move(&self, world: Pos2) -> Option<NodeId> {
         let id = self.artboard_at(world)?;
         if selection::is_held(&self.document, &id) {
             return None;
         }
-        Some(id)
+        let empty = self.document.children(&id, Family::Layer).is_empty();
+        (empty || self.selection.contains(&id)).then_some(id)
     }
 
     /// The rectangle around every artboard, or `None` for a document
@@ -329,9 +332,14 @@ pub(crate) mod tests {
         assert_eq!(second.bounds().min, pos2(1100.0, 0.0));
         assert_eq!(editor.artboard_at(pos2(1200.0, 10.0)), Some(id("ab2")));
         assert_eq!(editor.artboard_at(pos2(1050.0, 10.0)), None);
-        // Dragging a scene's body, empty or not, targets the scene. A
-        // locked scene and the gap between scenes do not.
+        // Dragging the body of an empty scene targets it. One with layers
+        // only once it is selected; until then the drag draws a marquee.
+        // The gap between scenes targets nothing.
         assert_eq!(editor.scene_to_move(pos2(1300.0, 200.0)), Some(id("ab2")));
+        assert_eq!(editor.scene_to_move(pos2(50.0, 50.0)), None);
+        editor.selection.select(id("loose"));
+        assert_eq!(editor.scene_to_move(pos2(50.0, 50.0)), None);
+        editor.selection.select(id("ab"));
         assert_eq!(editor.scene_to_move(pos2(50.0, 50.0)), Some(id("ab")));
         assert_eq!(editor.scene_to_move(pos2(1050.0, 10.0)), None);
         assert_eq!(
