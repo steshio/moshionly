@@ -1821,3 +1821,36 @@ fn a_typed_export_path_is_whole_and_has_its_extension() {
     assert!(folder.join("still.png").exists());
     let _ = std::fs::remove_dir_all(&folder);
 }
+
+#[test]
+fn the_chat_attaches_a_typed_picture_when_no_chooser_opens() {
+    use moshionly_app::chat::testing::{ScriptedSource, statuses};
+    let folder = scratch("typed-attach");
+    std::fs::write(folder.join("dot.png"), png()).unwrap();
+    let project = demo_in(&folder, "teaser.moshi");
+    let mut harness = harness_on(&project);
+    let registry = moshionly_ai::ProviderRegistry::new(
+        moshionly_ai::AiSettings::default(),
+        std::sync::Arc::new(moshionly_ai::MemoryKeyStore::new()),
+    );
+    let source = ScriptedSource::new(statuses(&["anthropic"]));
+    let mut chat =
+        moshionly_app::chat::Chat::with_source(registry, std::sync::Arc::new(source), None);
+    chat.controller_mut().ensure_checked();
+    assert!(
+        chat.controller_mut()
+            .settle(std::time::Duration::from_secs(10))
+    );
+    harness.state_mut().set_chat(chat);
+    harness.state_mut().set_dialogs(Box::new(NoChooser));
+    harness.state_mut().panels_mut().chat_open = true;
+    harness.run();
+
+    harness.get_by_label("Attach a picture").click();
+    harness.run();
+    // The picker could not open: the path is asked for, from the project's
+    // folder.
+    type_path(&mut harness, "dot.png", "Open");
+    assert_eq!(harness.query_all_by_label("Remove picture").count(), 1);
+    let _ = std::fs::remove_dir_all(&folder);
+}

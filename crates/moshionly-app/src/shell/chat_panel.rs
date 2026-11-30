@@ -78,18 +78,23 @@ impl Shell {
                     if output.document_changed {
                         repaint(&ctx);
                     }
-                    output.close
+                    (output.close, output.attach_by_path)
                 }
-                None => not_set_up(&mut column),
+                None => (not_set_up(&mut column), false),
             }
         };
-        let close = if floating {
+        let (close, attach_by_path) = if floating {
             parts::floating_panel(ui, "chat", rect, body)
         } else {
             parts::panel(ui, "chat", rect, surface, body)
         };
         if !floating {
             parts::edge_line(ui, rect, parts::Edge::Left);
+        }
+        // No file chooser could open: the picture's path is typed instead,
+        // as for the editor's own images.
+        if attach_by_path {
+            self.ask_for_path(super::files::PathJob::AttachToChat, String::new());
         }
         close
     }

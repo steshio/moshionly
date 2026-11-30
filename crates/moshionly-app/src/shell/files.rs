@@ -46,6 +46,8 @@ pub(super) enum PathJob {
     ReplaceMedia(Vec<NodeId>),
     /// Write the export that is already set up.
     Export,
+    /// Attach pictures to the next chat message.
+    AttachToChat,
 }
 
 /// Something that replaces the document or ends the session.
@@ -512,6 +514,11 @@ impl Shell {
                 }
             }
             PathJob::Export => self.start_export(path, Some(ctx)),
+            PathJob::AttachToChat => {
+                if let Some(chat) = self.chat.as_deref_mut() {
+                    chat.attach_files(&[path]);
+                }
+            }
         }
     }
 
