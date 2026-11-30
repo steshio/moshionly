@@ -176,6 +176,7 @@ fn stagger_row(ui: &mut Ui, stagger: &mut f64, label: &str) -> bool {
         NumericField::new(stagger, "Stagger")
             .icon(icons::TIMER)
             .unit("ms")
+            .conversions(crate::widgets::numeric::MILLISECONDS)
             .range(0.0..=10_000.0)
             .step(10.0)
             .decimals(0)

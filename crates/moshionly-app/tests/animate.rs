@@ -720,3 +720,79 @@ fn a_short_animation_is_made_from_scratch_and_saved() {
     );
     println!("saved {}", file.display());
 }
+
+#[test]
+fn action_times_take_seconds_and_milliseconds() {
+    let mut harness = demo();
+    harness
+        .state_mut()
+        .editor_mut()
+        .selection
+        .select(NodeId::from("accent"));
+    harness.run();
+    harness.key_press(Key::M);
+    harness.run();
+    add_action(&mut harness, "Fade in");
+    let fade = actions_of(&harness, "accent")[0].0.clone();
+    let span = |harness: &Harness<'_, Shell>| {
+        actions_of(harness, "accent")
+            .into_iter()
+            .find(|(id, _, _)| *id == fade)
+            .unwrap()
+            .2
+    };
+    type_into(&mut harness, "Start", "250ms");
+    assert_eq!(span(&harness), (250.0, 750.0), "the length is kept");
+    type_into(&mut harness, "Length", "1.5s");
+    assert_eq!(span(&harness), (250.0, 1750.0));
+    type_into(&mut harness, "End", "2000ms");
+    assert_eq!(span(&harness), (250.0, 2000.0));
+    type_into(&mut harness, "Start", "0.5+0.2");
+    assert_eq!(span(&harness), (700.0, 2450.0));
+}
+
+#[test]
+fn delays_and_the_scene_length_take_seconds_and_milliseconds() {
+    let mut harness = demo();
+    let number = |harness: &Harness<'_, Shell>, id: &str, field: &str| {
+        harness
+            .state()
+            .editor()
+            .document()
+            .get(&NodeId::from(id))
+            .unwrap()
+            .to_full_value()[field]
+            .as_f64()
+    };
+    // The delay between letters of the title's action, shown in ms.
+    select_action(&mut harness, &NodeId::from("titlein"));
+    type_into(&mut harness, "Delay", "0.05s");
+    assert_eq!(number(&harness, "titlein", "stagger"), Some(50.0));
+    type_into(&mut harness, "Delay", "120ms");
+    assert_eq!(number(&harness, "titlein", "stagger"), Some(120.0));
+
+    // The delay between actions added to several layers at once.
+    harness
+        .state_mut()
+        .editor_mut()
+        .selection
+        .set([NodeId::from("accent"), NodeId::from("dot")]);
+    harness.state_mut().editor_mut().set_actions([]);
+    harness.run();
+    type_into(&mut harness, "Stagger", "0.25s");
+    assert_eq!(harness.state_mut().inspector_mut().stagger(), 250.0);
+
+    // The scene's length, in seconds in the Design tab.
+    harness.state_mut().editor_mut().set_actions([]);
+    harness
+        .state_mut()
+        .editor_mut()
+        .selection
+        .select(NodeId::from("scene"));
+    harness.run();
+    switch_to(&mut harness, InspectorTab::Design);
+    type_into(&mut harness, "Duration", "1500ms");
+    assert_eq!(number(&harness, "scene", "duration"), Some(1500.0));
+    type_into(&mut harness, "Duration", "2.5s");
+    assert_eq!(number(&harness, "scene", "duration"), Some(2500.0));
+}

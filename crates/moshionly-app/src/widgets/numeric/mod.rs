@@ -4,5 +4,7 @@
 mod expr;
 mod field;
 
-pub use expr::{ExprContext, ExprError, evaluate, format_value};
+pub use expr::{
+    ExprContext, ExprError, MILLISECONDS, SECONDS, conversions_for, evaluate, format_value,
+};
 pub use field::{NumericField, NumericResponse, scrub_value, step_value};

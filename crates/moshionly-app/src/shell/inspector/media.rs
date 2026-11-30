@@ -22,7 +22,8 @@ use crate::{
     timeline::Edge,
     widgets::{
         ButtonKind, Dropdown, IconButton, NumericField, NumericResponse, TextButton, control_row,
-        divider, padded, property_row, section, section_header, slider_with_value_mixed,
+        divider, numeric::SECONDS, padded, property_row, section, section_header,
+        slider_with_value_mixed,
     },
 };
 
@@ -32,9 +33,6 @@ const FITS: [(ImageFit, &str); 3] = [
     (ImageFit::Contain, "Fit"),
     (ImageFit::Stretch, "Stretch"),
 ];
-
-/// Typed units for time fields: seconds, or milliseconds.
-const SECONDS: &[(&str, f64)] = &[("ms", 0.001)];
 
 /// A clip's field that a time field sets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

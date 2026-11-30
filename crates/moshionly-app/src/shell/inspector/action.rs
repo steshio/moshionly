@@ -16,8 +16,9 @@ use crate::{
     editor::actions::retime,
     theme::icons,
     widgets::{
-        Dropdown, IconButton, NumericField, NumericResponse, divider, padded, property_row,
-        section_header, segmented,
+        Dropdown, IconButton, NumericField, NumericResponse, divider,
+        numeric::{SECONDS, conversions_for},
+        padded, property_row, section_header, segmented,
     },
 };
 
@@ -25,9 +26,6 @@ use crate::{
 const COMMON: [&str; 11] = [
     "id", "parent", "index", "type", "name", "target", "start", "end", "easing", "from", "to",
 ];
-
-/// Typed units for time fields: seconds, or milliseconds.
-const SECONDS: &[(&str, f64)] = &[("ms", 0.001)];
 
 /// The settings of the selected action `node`.
 pub(super) fn action_settings(ui: &mut Ui, bind: &mut Bind<'_>, node: &Node) {
@@ -293,6 +291,7 @@ fn setting_row(
             let response = property_row(ui, label, |ui| {
                 NumericField::new(&mut shown, label)
                     .unit(unit)
+                    .conversions(conversions_for(unit))
                     .range(*min..=*max)
                     .decimals(if *scale > 1.0 { 0 } else { 1 })
                     .id_salt(("setting", id.as_str(), name))

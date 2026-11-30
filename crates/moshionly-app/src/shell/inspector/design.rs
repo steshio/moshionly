@@ -186,12 +186,11 @@ fn artboard_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspected<'_>)
             });
             if let Some(duration) = &duration {
                 let mut seconds = duration.value() / 1000.0;
-                let units: &[(&str, f64)] = &[("ms", 0.001)];
                 let response = property_row(ui, "Duration", |ui| {
                     crate::widgets::NumericField::new(&mut seconds, "Duration")
                         .icon(icons::TIMER)
                         .unit("s")
-                        .conversions(units)
+                        .conversions(crate::widgets::numeric::SECONDS)
                         .range(0.001..=3600.0)
                         .step(0.1)
                         .decimals(2)

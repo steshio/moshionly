@@ -68,6 +68,22 @@ pub struct ExprContext<'a> {
     pub conversions: &'a [(&'a str, f64)],
 }
 
+/// The other unit a time field in seconds accepts: `250ms` is `0.25`.
+pub const SECONDS: &[(&str, f64)] = &[("ms", 0.001)];
+
+/// The other unit a time field in milliseconds accepts: `1.5s` is `1500`.
+pub const MILLISECONDS: &[(&str, f64)] = &[("s", 1000.0)];
+
+/// The other units a field shown in `unit` accepts: a time in seconds also
+/// takes milliseconds and the other way round; any other field none.
+pub fn conversions_for(unit: &str) -> &'static [(&'static str, f64)] {
+    match unit {
+        "s" => SECONDS,
+        "ms" => MILLISECONDS,
+        _ => &[],
+    }
+}
+
 /// Evaluates what the user typed into a numeric field.
 pub fn evaluate(input: &str, context: &ExprContext<'_>) -> Result<f64, ExprError> {
     let chars: Vec<char> = input.chars().collect();
@@ -343,6 +359,31 @@ mod tests {
             conversions: &[],
         };
         assert_eq!(evaluate("90°", &degrees), Ok(90.0));
+    }
+
+    #[test]
+    fn time_fields_take_seconds_and_milliseconds() {
+        let seconds = ExprContext {
+            current: 0.5,
+            unit: "s",
+            conversions: conversions_for("s"),
+        };
+        assert_eq!(evaluate("250ms", &seconds), Ok(0.25));
+        assert_eq!(evaluate("1.5s", &seconds), Ok(1.5));
+        assert_eq!(evaluate("2", &seconds), Ok(2.0));
+        assert!(close(evaluate("0.5+0.2", &seconds).unwrap(), 0.7));
+        assert!(close(evaluate("1s - 250ms", &seconds).unwrap(), 0.75));
+        let milliseconds = ExprContext {
+            current: 100.0,
+            unit: "ms",
+            conversions: conversions_for("ms"),
+        };
+        assert_eq!(evaluate("250ms", &milliseconds), Ok(250.0));
+        assert_eq!(evaluate("0.2s", &milliseconds), Ok(200.0));
+        assert_eq!(evaluate("40", &milliseconds), Ok(40.0));
+        // Other fields take no time units.
+        assert!(conversions_for("px").is_empty());
+        assert!(conversions_for("%").is_empty());
     }
 
     #[test]

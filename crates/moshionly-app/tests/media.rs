@@ -447,6 +447,16 @@ fn the_inspector_sets_when_a_video_and_a_sound_play() {
     );
     assert_eq!(film.trim_start, 250.0);
     assert_eq!(film.volume, 0.4);
+    // Seconds or milliseconds, in every time field.
+    type_into(&mut harness, "Start", "1500ms");
+    type_into(&mut harness, "Trim start", "100ms");
+    let film = clip(&harness, "film");
+    assert_eq!(
+        (film.start, film.end, film.trim_start),
+        (1500.0, 3500.0, 100.0)
+    );
+    type_into(&mut harness, "End", "4000ms");
+    assert_eq!(clip(&harness, "film").end, 4000.0);
 
     // A sound, which belongs to no layer, in the Animate tab.
     harness.state_mut().editor_mut().selection.clear();
@@ -460,6 +470,10 @@ fn the_inspector_sets_when_a_video_and_a_sound_play() {
     assert!(harness.query_by_label("Replace sound…").is_some());
     type_into(&mut harness, "End", "3.5");
     assert_eq!(clip(&harness, "song").end, 3500.0);
+    type_into(&mut harness, "Start", "250ms");
+    assert_eq!(clip(&harness, "song").start, 250.0);
+    type_into(&mut harness, "End", "3000ms");
+    assert_eq!(clip(&harness, "song").end, 3000.0);
     assert_eq!(
         harness.state().editor().undo_label().as_deref(),
         Some("Undo Change end")
