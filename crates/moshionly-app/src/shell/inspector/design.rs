@@ -689,10 +689,19 @@ fn fill_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspected<'_>) {
             }
             FillChange::StopPosition(response, at, offset) => {
                 if let Some(Paint::Gradient(gradient)) = &current {
+                    // The field shows a tenth of a percent: opening it and
+                    // leaving it again moves nothing.
+                    let moved = gradient
+                        .stops()
+                        .get(at)
+                        .is_none_or(|stop| tenths(stop.offset) != tenths(offset));
                     let changed = with_stop_offset(gradient, at, offset);
-                    bind.field(&response, "Change fill", || {
-                        set_all(&ids, "fill", value_of(&Paint::Gradient(changed)))
-                    });
+                    bind.continuous(
+                        response.response.changed() && moved,
+                        response.finished,
+                        "Change fill",
+                        || set_all(&ids, "fill", value_of(&Paint::Gradient(changed))),
+                    );
                 }
             }
         }
@@ -845,10 +854,16 @@ fn with_stop_offset(gradient: &Gradient, at: usize, offset: f64) -> Gradient {
     };
     let (low, high) = stop_room(stops, at);
     if let Some(stop) = stops.get_mut(at) {
-        // A tenth of a percent, as the field shows it.
-        stop.offset = (offset.clamp(low, high) * 1000.0).round() / 1000.0;
+        // A tenth of a percent, as the field shows it, and then between the
+        // neighbours, so that rounding never puts a stop past one.
+        stop.offset = (tenths(offset) as f64 / 1000.0).clamp(low, high);
     }
     changed
+}
+
+/// A stop's offset in tenths of a percent, as its field shows it.
+fn tenths(offset: f64) -> i64 {
+    (offset * 1000.0).round() as i64
 }
 
 /// A change to a stroke.
@@ -1435,6 +1450,17 @@ mod tests {
             with_stop_offset(&gradient, 1, 0.33333).stops()[1].offset,
             0.333
         );
+        // Rounding never takes a stop past a neighbour that is closer.
+        let close = Gradient::LinearGradient(LinearGradient {
+            start: [0.0, 0.5],
+            end: [1.0, 0.5],
+            stops: vec![
+                GradientStop::new(0.1234, black),
+                GradientStop::new(0.1236, black),
+            ],
+        });
+        assert_eq!(with_stop_offset(&close, 0, 1.0).stops()[0].offset, 0.1236);
+        assert_eq!(with_stop_offset(&close, 1, 0.0).stops()[1].offset, 0.1234);
         // Stops out of order in a file do not trip the limits.
         let odd = [GradientStop::new(0.8, black), GradientStop::new(0.2, black)];
         assert_eq!(stop_room(&odd, 1), (0.8, 1.0));
