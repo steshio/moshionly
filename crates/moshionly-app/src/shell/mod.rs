@@ -46,7 +46,7 @@ use crate::host::HostWork;
 use crate::{
     audio::{AudioOut, Soundtrack},
     canvas::{CanvasRenderer, Quality},
-    commands::{CommandId, CommandRegistry, Palette},
+    commands::{CommandId, CommandRegistry, Keyboard, Palette},
     connect::AgentServer,
     dialogs::{Dialogs, NoDialogs, is_image, is_media, is_project},
     editor::{
@@ -664,21 +664,14 @@ impl Shell {
         self.export_dialog(&ctx);
         self.unsaved_prompt(&ctx);
         self.path_prompt(&ctx);
-        if !self.palette.is_open() {
-            self.nudge(&ctx);
-        }
-        let palette_open = self.palette.is_open();
-        requested.extend(self.commands.triggered(&ctx).into_iter().filter(|id| {
-            if overlay_open && *id == CommandId::Deselect {
-                return false;
-            }
-            // Letters typed into the palette must not also switch tools on
-            // the frame focus is still moving to the search field.
-            if palette_open && id.category() == crate::commands::Category::Tools {
-                return false;
-            }
-            true
-        }));
+        self.nudge(&ctx);
+        let keyboard = self.keyboard(&ctx);
+        requested.extend(
+            self.commands
+                .triggered(&ctx, keyboard)
+                .into_iter()
+                .filter(|id| !(overlay_open && *id == CommandId::Deselect)),
+        );
         let mut output = ShellOutput::default();
         for id in requested {
             if !self.run(&ctx, id) {
@@ -688,6 +681,13 @@ impl Shell {
         self.update_commands();
         output.close_window = self.closing;
         output
+    }
+
+    /// Who has the keyboard right now: the editor, or a field or the
+    /// command palette being typed into. Everything that reacts to keys
+    /// asks this first.
+    fn keyboard(&self, ctx: &Context) -> Keyboard {
+        Keyboard::of(ctx, self.palette.is_open())
     }
 
     /// Whether the canvas holds an undo step open: a drag of the selection,
@@ -873,7 +873,7 @@ impl Shell {
 
     /// Enter and Escape finish a path drawn with the pen.
     fn pen_keys(&mut self, ctx: &Context) {
-        if self.pen.is_none() || ctx.text_edit_focused() {
+        if self.pen.is_none() || !self.keyboard(ctx).is_editor() {
             return;
         }
         let finish = ctx.input_mut(|i| {
@@ -886,9 +886,12 @@ impl Shell {
     }
 
     /// The arrow keys move the selection by a pixel, or ten with Shift,
-    /// unless a text field has the keyboard.
+    /// unless a field or the palette has the keyboard.
     fn nudge(&mut self, ctx: &Context) {
-        if ctx.text_edit_focused() || self.editor.selection.is_empty() || self.drag.is_some() {
+        if !self.keyboard(ctx).is_editor()
+            || self.editor.selection.is_empty()
+            || self.drag.is_some()
+        {
             return;
         }
         let mut delta = egui::Vec2::ZERO;

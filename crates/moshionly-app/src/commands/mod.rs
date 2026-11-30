@@ -213,6 +213,50 @@ impl CommandId {
     }
 }
 
+/// Who the keyboard belongs to: the editor, or something being typed into.
+///
+/// This is the one rule for every place that reacts to keys (shortcuts,
+/// the arrow keys that nudge, Space that pans the canvas, the pen's Enter):
+/// ask [`Keyboard::of`] at the moment the keys are read, and leave them
+/// alone unless it says [`Editor`](Self::Editor).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Keyboard {
+    /// The editor: every shortcut works.
+    Editor,
+    /// A text or number field being typed into, or the command palette:
+    /// keys type there. Of the shortcuts only the app's own commands work,
+    /// those with ⌘ (Ctrl elsewhere) outside the Edit menu, such as Save
+    /// and the palette. ⌘Z, ⌘C and the like belong to the text.
+    Typing,
+}
+
+impl Keyboard {
+    /// Who has the keyboard right now: a field that has the keyboard
+    /// focus, or the command palette while it is open (`palette_open`),
+    /// from the frame it opens on.
+    pub fn of(ctx: &Context, palette_open: bool) -> Self {
+        if palette_open || ctx.text_edit_focused() {
+            Self::Typing
+        } else {
+            Self::Editor
+        }
+    }
+
+    /// Whether the editor has the keyboard.
+    pub fn is_editor(self) -> bool {
+        self == Self::Editor
+    }
+
+    /// Whether `shortcut`, which runs `id`, may run.
+    pub fn allows(self, id: CommandId, shortcut: &KeyboardShortcut) -> bool {
+        match self {
+            Self::Editor => true,
+            // Shift alone types: "<" is Shift and the comma key.
+            Self::Typing => shortcut.modifiers.command && id.category() != Category::Edit,
+        }
+    }
+}
+
 /// Which commands are enabled, and the translation of key presses into
 /// commands.
 #[derive(Clone, Debug, Default)]
@@ -301,19 +345,22 @@ impl CommandRegistry {
     /// they should run. Each key press is consumed, so nothing else reacts to
     /// it.
     ///
-    /// Three rules keep shortcuts out of the way:
+    /// Four rules keep shortcuts out of the way:
     ///
-    /// - While a text field has focus, only shortcuts that cannot be meant as
-    ///   typing or text editing are honoured. `V` types a letter, and the
-    ///   Edit commands (undo, copy, select all) belong to the text; ⌘S
-    ///   still saves.
+    /// - While something is being typed into (`keyboard`), only the app's
+    ///   own commands are honoured (see [`Keyboard::allows`]). `V` and `<`
+    ///   type characters, and the Edit commands (undo, copy, select all)
+    ///   belong to the text; ⌘S still saves.
     /// - A shortcut with more modifiers wins over one with fewer, so ⇧⌘Z is
-    ///   redo and never undo.
+    ///   redo and never undo, and ⌥⌘K is never ⌘K.
+    /// - The keys pressed with the shortcut that opens the command palette,
+    ///   in the same frame, are the palette's too: the ⌘ shortcuts are
+    ///   looked at first, and the rest only if the palette did not open.
     /// - Space runs its command when it is released, and only if no pointer
     ///   button went down while it was held: holding Space is how the canvas
     ///   is panned.
-    pub fn triggered(&mut self, ctx: &Context) -> Vec<CommandId> {
-        let typing = ctx.text_edit_focused();
+    pub fn triggered(&mut self, ctx: &Context, keyboard: Keyboard) -> Vec<CommandId> {
+        let mut keyboard = keyboard;
         let mut out = Vec::new();
 
         // Most specific shortcuts first.
@@ -327,19 +374,29 @@ impl CommandRegistry {
             })
             .filter(|(shortcut, _)| shortcut.logical_key != Key::Space)
             .collect();
-        bindings.sort_by_key(|(shortcut, _)| std::cmp::Reverse(modifier_count(shortcut.modifiers)));
+        // The ⌘ shortcuts before the rest, so that the keys after the one
+        // that opens the palette are left to it.
+        bindings.sort_by_key(|(shortcut, _)| {
+            (
+                !shortcut.modifiers.command,
+                std::cmp::Reverse(modifier_count(shortcut.modifiers)),
+            )
+        });
 
         ctx.input_mut(|input| {
             for (shortcut, id) in bindings {
-                if typing
-                    && (shortcut.conflicts_with_text_editing() || id.category() == Category::Edit)
-                {
+                if !keyboard.allows(id, &shortcut) {
                     continue;
                 }
                 if input.consume_shortcut(&shortcut) && self.is_enabled(id) {
                     out.push(id);
+                    // What is typed after opening the palette is its own.
+                    if id == CommandId::CommandPalette {
+                        keyboard = Keyboard::Typing;
+                    }
                 }
             }
+            let typing = !keyboard.is_editor();
 
             // The platform turns ⌘X, ⌘C and ⌘V into clipboard events.
             if !typing {
@@ -544,7 +601,10 @@ mod tests {
             events,
             ..Default::default()
         };
-        let mut output = ctx.run_ui(input, |ui| triggered = registry.triggered(ui.ctx()));
+        let mut output = ctx.run_ui(input, |ui| {
+            let keyboard = Keyboard::of(ui.ctx(), false);
+            triggered = registry.triggered(ui.ctx(), keyboard);
+        });
         // Nothing is drawn in these tests, so the font texture is not needed.
         output.textures_delta.clear();
         triggered
@@ -701,6 +761,112 @@ mod tests {
             frame(&ctx, &mut registry, space(false)),
             [CommandId::PlayPause]
         );
+    }
+
+    #[test]
+    fn while_typing_only_the_apps_own_commands_run() {
+        let ctx = Context::default();
+        let mut registry = CommandRegistry::new();
+        let typing = |ctx: &Context, registry: &mut CommandRegistry, events: Vec<Event>| {
+            let mut triggered = Vec::new();
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                triggered = registry.triggered(ui.ctx(), Keyboard::Typing);
+            });
+            output.textures_delta.clear();
+            triggered
+        };
+        // Letters, digits, "<" and "!" are typed, not tools, playback or
+        // zoom; Backspace and ⌘Z edit the text, not the document.
+        for (modifiers, key) in [
+            (Modifiers::NONE, Key::R),
+            (Modifiers::NONE, Key::Period),
+            (Modifiers::SHIFT, Key::Comma),
+            (Modifiers::SHIFT, Key::Exclamationmark),
+            (Modifiers::NONE, Key::Backspace),
+            (Modifiers::COMMAND, Key::Z),
+            (Modifiers::COMMAND, Key::A),
+        ] {
+            assert!(
+                typing(&ctx, &mut registry, press(modifiers, key)).is_empty(),
+                "{modifiers:?} {key:?}"
+            );
+        }
+        let space = vec![
+            key_event(Modifiers::NONE, Key::Space, true),
+            key_event(Modifiers::NONE, Key::Space, false),
+        ];
+        assert!(typing(&ctx, &mut registry, space).is_empty());
+        assert!(typing(&ctx, &mut registry, vec![Event::Copy]).is_empty());
+        // Saving and the palette still work.
+        assert_eq!(
+            typing(&ctx, &mut registry, press(Modifiers::COMMAND, Key::S)),
+            [CommandId::Save]
+        );
+        assert_eq!(
+            typing(&ctx, &mut registry, press(Modifiers::COMMAND, Key::K)),
+            [CommandId::CommandPalette]
+        );
+    }
+
+    #[test]
+    fn the_palette_shortcut_leaves_its_longer_cousin_alone() {
+        let ctx = Context::default();
+        let mut registry = CommandRegistry::new();
+        assert_eq!(
+            frame(
+                &ctx,
+                &mut registry,
+                press(Modifiers::COMMAND.plus(Modifiers::ALT), Key::K)
+            ),
+            [CommandId::CreateComponent]
+        );
+    }
+
+    #[test]
+    fn keys_pressed_with_the_palette_shortcut_are_the_palettes() {
+        let ctx = Context::default();
+        let mut registry = CommandRegistry::new();
+        let mut events = press(Modifiers::COMMAND, Key::K);
+        events.extend(press(Modifiers::NONE, Key::R));
+        events.extend(press(Modifiers::SHIFT, Key::Exclamationmark));
+        assert_eq!(
+            frame(&ctx, &mut registry, events),
+            [CommandId::CommandPalette]
+        );
+    }
+
+    #[test]
+    fn a_field_with_the_keyboard_makes_it_typing() {
+        let ctx = Context::default();
+        let mut seen = Vec::new();
+        let mut text = String::new();
+        for _ in 0..2 {
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                seen.push(Keyboard::of(ui.ctx(), false));
+                let field = ui.text_edit_singleline(&mut text);
+                field.request_focus();
+                seen.push(Keyboard::of(ui.ctx(), false));
+                seen.push(Keyboard::of(ui.ctx(), true));
+            });
+            output.textures_delta.clear();
+        }
+        assert_eq!(
+            seen,
+            [
+                Keyboard::Editor,
+                Keyboard::Typing,
+                Keyboard::Typing,
+                Keyboard::Typing,
+                Keyboard::Typing,
+                Keyboard::Typing
+            ]
+        );
+        assert!(Keyboard::Editor.is_editor());
+        assert!(!Keyboard::Typing.is_editor());
     }
 
     #[test]

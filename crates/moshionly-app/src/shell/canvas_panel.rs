@@ -103,11 +103,13 @@ impl Shell {
             .collect();
         let overlays = self.overlays();
         let tool = self.editor.tool;
+        let keys = self.keyboard(ui.ctx()).is_editor();
         let (viewport, picked) = parts::panel(ui, "canvas", canvas, c.canvas, |ui| {
             let viewport = Viewport::new(&mut self.camera)
                 .artboards(&artboards)
                 .overlays(&overlays)
                 .cursor(tool_cursor(tool))
+                .keys(keys)
                 .show(ui, canvas);
             (
                 viewport,

@@ -169,6 +169,7 @@ pub struct Viewport<'a> {
     artboards: &'a [Artboard<'a>],
     overlays: Option<&'a Overlays>,
     cursor: Option<CursorIcon>,
+    keys: bool,
 }
 
 /// The gesture a drag on the canvas belongs to, remembered while it lasts.
@@ -192,6 +193,7 @@ impl<'a> Viewport<'a> {
             artboards: &[],
             overlays: None,
             cursor: None,
+            keys: true,
         }
     }
 
@@ -213,6 +215,14 @@ impl<'a> Viewport<'a> {
         self
     }
 
+    /// Whether the canvas may use the keyboard: holding Space to pan. Not
+    /// while a field or the command palette has it, where Space types.
+    /// On unless said otherwise.
+    pub fn keys(mut self, keys: bool) -> Self {
+        self.keys = keys;
+        self
+    }
+
     /// Draws the canvas in `rect` and handles its gestures.
     pub fn show(self, ui: &mut Ui, rect: Rect) -> ViewportOutput {
         let theme = Theme::of(ui);
@@ -222,8 +232,8 @@ impl<'a> Viewport<'a> {
         let mut events = Vec::new();
 
         let (space_down, modifiers) = ui.input(|i| (i.key_down(KeyboardKey::Space), i.modifiers));
-        // Space types a space while a text field has focus.
-        let space_down = space_down && !ui.ctx().text_edit_focused();
+        // Space types a space while a field has the keyboard.
+        let space_down = space_down && self.keys;
 
         // Scrolling pans, pinching and ⌘-scrolling zoom.
         if response.hovered() {
