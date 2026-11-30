@@ -1549,3 +1549,60 @@ fn a_group_resized_from_a_handle_stretches_its_contents() {
     type_into(&mut harness, "Width", "900");
     assert_eq!(drawn(&mut harness, "accent"), accent);
 }
+
+/// The edge between the layers panel and the canvas, on screen.
+fn left_splitter(harness: &Harness<'_, Shell>) -> Pos2 {
+    let theme = theme::Theme::of_ctx(&harness.ctx);
+    let shell = harness.state();
+    let layout = moshionly_app::shell::ShellLayout::arrange(
+        harness.ctx.content_rect(),
+        &shell.settings().panels,
+        &theme.size,
+        shell.settings().layout,
+    );
+    // Just outside the panel, on the splitter's grab area.
+    pos2(layout.left.right() + 2.0, layout.left.center().y)
+}
+
+/// Runs one frame and says whether it asked for the settings to be saved.
+fn step_and_count_save(harness: &mut Harness<'_, Shell>) -> usize {
+    harness.step();
+    usize::from(harness.state_mut().take_settings_changed())
+}
+
+#[test]
+fn a_panel_resize_is_saved_once_when_it_ends() {
+    let mut harness = harness();
+    let _ = harness.state_mut().take_settings_changed();
+    let before = harness.state().settings().panels.left;
+    let from = left_splitter(&harness);
+    let mut saves = 0;
+    harness.hover_at(from);
+    saves += step_and_count_save(&mut harness);
+    harness.drag_at(from);
+    saves += step_and_count_save(&mut harness);
+    // Many frames of dragging, as a hand would.
+    for frame in 1..=30 {
+        harness.hover_at(from + vec2(frame as f32 * 3.0, 0.0));
+        saves += step_and_count_save(&mut harness);
+    }
+    assert_eq!(saves, 0, "nothing is written while the edge moves");
+    let to = from + vec2(90.0, 0.0);
+    harness.drop_at(to);
+    saves += step_and_count_save(&mut harness);
+    for _ in 0..5 {
+        saves += step_and_count_save(&mut harness);
+    }
+    assert_eq!(saves, 1, "the new size is written once, when the drag ends");
+    let after = harness.state().settings().panels.left;
+    assert!(after > before + 60.0, "the panel grew: {before} → {after}");
+
+    // A double click puts the default size back, and that is written too.
+    let edge = left_splitter(&harness);
+    double_click(&mut harness, edge);
+    assert!(harness.state_mut().take_settings_changed());
+    assert_eq!(
+        harness.state().settings().panels.left,
+        moshionly_app::shell::PanelSizes::default().left
+    );
+}

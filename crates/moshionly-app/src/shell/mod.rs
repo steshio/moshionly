@@ -96,7 +96,8 @@ pub struct Shell {
     canvas: Option<Rect>,
     /// The part of the canvas not covered by panels, for zoom to fit.
     clear: Option<Rect>,
-    /// Panel sizes or the layout changed and should be written out.
+    /// Panel sizes or the layout changed and should be written out. A
+    /// resize sets it once, when it ends.
     settings_changed: bool,
     /// A path to type because the file dialog could not open.
     path_prompt: Option<PathPrompt>,
@@ -1304,11 +1305,13 @@ impl Shell {
             ShellLayout::limits_for(window, &self.settings.panels, size, self.settings.layout);
         let defaults = PanelSizes::default();
         let panels = &mut self.settings.panels;
-        let mut resized = false;
+        let mut finished = false;
 
         // Each splitter works on the size the panel has on screen, which can
         // be smaller than the remembered one in a small window. The
-        // remembered size only changes when the user drags.
+        // remembered size only changes when the user drags. It is written
+        // to disk once, when the drag ends or a double click resets it, not
+        // on every frame of the drag.
         let mut drag = |ui: &mut Ui,
                         salt: &str,
                         edge: Rect,
@@ -1318,9 +1321,12 @@ impl Shell {
                         range: std::ops::RangeInclusive<f32>,
                         default: f32| {
             let mut value = shown;
-            if splitter(ui, salt, edge, grow, &mut value, range, default).changed() {
+            let response = splitter(ui, salt, edge, grow, &mut value, range, default);
+            if response.changed() {
                 *stored = value;
-                resized = true;
+            }
+            if response.drag_stopped() || response.double_clicked() {
+                finished = true;
             }
         };
 
@@ -1369,7 +1375,7 @@ impl Shell {
                 defaults.chat,
             );
         }
-        if resized {
+        if finished {
             self.settings_changed = true;
         }
     }
