@@ -94,6 +94,8 @@ pub struct MoshionlyApp {
     shell: Shell,
     /// The title the window was last given.
     title: String,
+    /// The Mac's Quit menu item has been pointed at closing the window.
+    quit_routed: bool,
 }
 
 impl MoshionlyApp {
@@ -126,6 +128,7 @@ impl MoshionlyApp {
         Self {
             shell,
             title: APP_NAME.to_owned(),
+            quit_routed: false,
         }
     }
 
@@ -144,6 +147,50 @@ impl MoshionlyApp {
     }
 }
 
+/// Points the Quit item of the Mac's app menu (⌘Q) at closing the window.
+/// The system's own Quit ends the app at once, without the question about
+/// unsaved changes; closing the window asks first and then quits, as the
+/// window is the app. Returns whether the menu was there to change.
+#[cfg(target_os = "macos")]
+fn quit_through_close() -> bool {
+    use objc2::{MainThreadMarker, sel};
+    use objc2_app_kit::{NSApplication, NSMenu};
+
+    fn route(menu: &NSMenu) {
+        for index in 0..menu.numberOfItems() {
+            let Some(item) = menu.itemAtIndex(index) else {
+                continue;
+            };
+            if item.action() == Some(sel!(terminate:)) {
+                // SAFETY: both actions take one argument, the sender, and
+                // `performClose:` goes to the key window like any menu
+                // action without a target.
+                unsafe { item.setAction(Some(sel!(performClose:))) };
+            }
+            if let Some(submenu) = item.submenu() {
+                route(&submenu);
+            }
+        }
+    }
+
+    let Some(main_thread) = MainThreadMarker::new() else {
+        return false;
+    };
+    match NSApplication::sharedApplication(main_thread).mainMenu() {
+        Some(menu) => {
+            route(&menu);
+            true
+        }
+        None => false,
+    }
+}
+
+/// Elsewhere Ctrl+Q reaches the window as a key, and nothing needs pointing.
+#[cfg(not(target_os = "macos"))]
+fn quit_through_close() -> bool {
+    true
+}
+
 impl eframe::App for MoshionlyApp {
     /// Runs before every frame and also while the window is covered or
     /// minimized, when `ui` does not: a design sent from Figma is then still
@@ -157,6 +204,14 @@ impl eframe::App for MoshionlyApp {
         // Closing with unsaved changes asks first; the shell closes the
         // window itself once the person has answered.
         let ctx = ui.ctx().clone();
+        // Quitting is closing the window, so it asks too: ⌘Q through the
+        // Mac's menu, once it is there, and Ctrl+Q elsewhere.
+        if !self.quit_routed {
+            self.quit_routed = quit_through_close();
+        }
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Q)) {
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+        }
         if ctx.input(|i| i.viewport().close_requested()) && !self.shell.may_close() {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
         }
