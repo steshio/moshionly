@@ -91,7 +91,7 @@ pub use images::{AttachError, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS};
 pub use moshionly_agent::guide::Focus;
 pub use source::{ProviderSource, RegistrySource};
 
-use crate::dialogs::Dialogs;
+use crate::dialogs::{DialogAnswer, Dialogs};
 use panel::{PanelAction, PanelView};
 use settings_view::SettingsView;
 
@@ -123,6 +123,10 @@ pub struct ChatOutput {
     pub document_changed: bool,
     /// An answer is arriving or being stopped.
     pub busy: bool,
+    /// The person asked to attach pictures but no file chooser could
+    /// open: the editor should ask for the file's path instead and hand
+    /// it to [`Chat::attach_files`].
+    pub attach_by_path: bool,
 }
 
 /// The chat panel and everything behind it. The shell owns one.
@@ -257,6 +261,7 @@ impl Chat {
             close: false,
             document_changed: polled.document_changed,
             busy: self.controller.is_busy(),
+            attach_by_path: false,
         }
     }
 
@@ -340,7 +345,7 @@ impl Chat {
             }
             PanelAction::SelectProvider(id) => self.controller.select_provider(&id),
             PanelAction::SelectModel(model) => self.controller.select_model(model),
-            PanelAction::Attach => self.pick_attachments(inputs),
+            PanelAction::Attach => self.pick_attachments(inputs, output),
             PanelAction::RemoveAttachment(index) => {
                 if index < self.attachments.len() {
                     self.attachments.remove(index);
@@ -349,17 +354,31 @@ impl Chat {
         }
     }
 
-    fn pick_attachments(&mut self, inputs: &ChatInputs<'_>) {
-        let Some(paths) = inputs.dialogs.and_then(|dialogs| dialogs.import_images()) else {
+    /// Asks which pictures to attach, the way the editor asks for images.
+    /// When no file chooser can open, `output` says so, and the editor asks
+    /// for a path instead.
+    fn pick_attachments(&mut self, inputs: &ChatInputs<'_>, output: &mut ChatOutput) {
+        let Some(dialogs) = inputs.dialogs else {
             return;
         };
+        match dialogs.import_images_answer() {
+            DialogAnswer::Chosen(paths) => self.attach_files(&paths),
+            DialogAnswer::Cancelled => {}
+            DialogAnswer::Unavailable => output.attach_by_path = true,
+        }
+    }
+
+    /// Attaches the pictures in `paths` to the next message. A note above
+    /// the composer says which could not be read, or that there are too
+    /// many.
+    pub fn attach_files(&mut self, paths: &[PathBuf]) {
         self.notice = None;
         for path in paths {
             if self.attachments.len() >= MAX_ATTACHMENTS {
                 self.notice = Some(too_many_pictures());
                 break;
             }
-            match images::read_attachment(&path) {
+            match images::read_attachment(path) {
                 Ok(image) => self.attachments.push(image),
                 Err(error) => self.notice = Some(controller::sentence(&error.to_string())),
             }

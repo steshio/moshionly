@@ -24,9 +24,9 @@ use crate::{
     },
     theme::icons,
     widgets::{
-        ColorField, ColorResponse, Dropdown, IconButton, MenuItem, NumericResponse, Rgba,
-        control_row, pair, popup_frame, property_row, section, segmented_mixed,
-        slider_with_value_mixed,
+        ColorField, ColorResponse, Dropdown, IconButton, LABEL_WIDTH, MenuItem, NumericField,
+        NumericResponse, Rgba, control_row, pair, popup_frame, property_row, section,
+        segmented_mixed, slider_with_value_mixed,
     },
 };
 
@@ -582,6 +582,8 @@ enum FillChange {
     Kind(PaintKind),
     Solid(ColorResponse, Rgba),
     Stop(ColorResponse, usize, Rgba),
+    /// A stop moved to a new position, 0 to 1.
+    StopPosition(NumericResponse, usize, f64),
 }
 
 /// The paint inside shapes, text and groups.
@@ -684,6 +686,23 @@ fn fill_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspected<'_>) {
                     });
                 }
             }
+            FillChange::StopPosition(response, at, offset) => {
+                if let Some(Paint::Gradient(gradient)) = &current {
+                    // The field shows a tenth of a percent: opening it and
+                    // leaving it again moves nothing.
+                    let moved = gradient
+                        .stops()
+                        .get(at)
+                        .is_none_or(|stop| tenths(stop.offset) != tenths(offset));
+                    let changed = with_stop_offset(gradient, at, offset);
+                    bind.continuous(
+                        response.response.changed() && moved,
+                        response.finished,
+                        "Change fill",
+                        || set_all(&ids, "fill", value_of(&Paint::Gradient(changed))),
+                    );
+                }
+            }
         }
     }
 }
@@ -738,18 +757,33 @@ fn paint_rows(ui: &mut Ui, name: &str, paint: &Paint, mixed: bool, changes: &mut
             changes.push(FillChange::Solid(response, picked));
         }
         Paint::Gradient(gradient) => {
-            for (at, stop) in gradient.stops().iter().enumerate() {
+            let stops = gradient.stops();
+            let gap = crate::theme::Theme::of(ui).space.md;
+            for (at, stop) in stops.iter().enumerate() {
                 let mut picked = rgba(stop.color);
-                let label = format!("Stop {}", at + 1);
+                let mut percent = stop.offset * 100.0;
+                let (low, high) = stop_room(stops, at);
                 // Each stop has widgets of its own: one name for all of them
                 // would make them share a picker and a hex field.
                 let stop_name = format!("Gradient stop {}", at + 1);
-                let response = property_row(ui, &label, |ui| {
-                    ColorField::new(&mut picked, &stop_name)
+                let position_name = format!("Gradient stop {} position", at + 1);
+                // The position sits where other rows have their label, so
+                // the colours line up with the other fields at any width.
+                let (position, color) = control_row(ui, |ui| {
+                    let position = NumericField::new(&mut percent, &position_name)
+                        .unit("%")
+                        .range(low * 100.0..=high * 100.0)
+                        .decimals(1)
+                        .width(LABEL_WIDTH - gap)
+                        .id_salt((name, "gradient-stop-position", at))
+                        .show(ui);
+                    let color = ColorField::new(&mut picked, &stop_name)
                         .id_salt((name, "gradient-stop", at))
-                        .show(ui)
+                        .show(ui);
+                    (position, color)
                 });
-                changes.push(FillChange::Stop(response, at, picked));
+                changes.push(FillChange::StopPosition(position, at, percent / 100.0));
+                changes.push(FillChange::Stop(color, at, picked));
             }
         }
     }
@@ -792,6 +826,43 @@ fn with_stop(gradient: &Gradient, at: usize, color: Rgba) -> Gradient {
         stop.color = Color::rgba(color.r, color.g, color.b, color.a);
     }
     changed
+}
+
+/// How far stop `at` may move, from 0 to 1: between the stops either side
+/// of it, so the stops keep their order while one is dragged.
+fn stop_room(stops: &[GradientStop], at: usize) -> (f64, f64) {
+    let low = at
+        .checked_sub(1)
+        .and_then(|before| stops.get(before))
+        .map_or(0.0, |stop| stop.offset)
+        .clamp(0.0, 1.0);
+    let high = stops
+        .get(at + 1)
+        .map_or(1.0, |stop| stop.offset)
+        .clamp(low, 1.0);
+    (low, high)
+}
+
+/// `gradient` with stop `at` moved to `offset`, kept between its
+/// neighbours.
+fn with_stop_offset(gradient: &Gradient, at: usize, offset: f64) -> Gradient {
+    let mut changed = gradient.clone();
+    let stops = match &mut changed {
+        Gradient::LinearGradient(g) => &mut g.stops,
+        Gradient::RadialGradient(g) => &mut g.stops,
+    };
+    let (low, high) = stop_room(stops, at);
+    if let Some(stop) = stops.get_mut(at) {
+        // A tenth of a percent, as the field shows it, and then between the
+        // neighbours, so that rounding never puts a stop past one.
+        stop.offset = (tenths(offset) as f64 / 1000.0).clamp(low, high);
+    }
+    changed
+}
+
+/// A stop's offset in tenths of a percent, as its field shows it.
+fn tenths(offset: f64) -> i64 {
+    (offset * 1000.0).round() as i64
 }
 
 /// A change to a stroke.
@@ -1350,6 +1421,49 @@ mod tests {
         assert_eq!(radial.stops.len(), 2);
         let changed = with_stop(&gradient, 1, Rgba::rgb(0, 0, 255));
         assert_eq!(changed.stops()[1].color, Color::rgb(0, 0, 255));
+    }
+
+    #[test]
+    fn a_stop_moves_only_between_its_neighbours() {
+        let black = Color::rgb(0, 0, 0);
+        let gradient = Gradient::LinearGradient(LinearGradient {
+            start: [0.0, 0.5],
+            end: [1.0, 0.5],
+            stops: vec![
+                GradientStop::new(0.0, black),
+                GradientStop::new(0.4, black),
+                GradientStop::new(1.0, black),
+            ],
+        });
+        let stops = gradient.stops();
+        assert_eq!(stop_room(stops, 0), (0.0, 0.4));
+        assert_eq!(stop_room(stops, 1), (0.0, 1.0));
+        assert_eq!(stop_room(stops, 2), (0.4, 1.0));
+        let moved = with_stop_offset(&gradient, 1, 0.25);
+        assert_eq!(moved.stops()[1].offset, 0.25);
+        // Past a neighbour it stops at the neighbour.
+        assert_eq!(with_stop_offset(&gradient, 2, 0.1).stops()[2].offset, 0.4);
+        assert_eq!(with_stop_offset(&gradient, 0, 0.9).stops()[0].offset, 0.4);
+        // A tenth of a percent is kept, nothing finer.
+        assert_eq!(
+            with_stop_offset(&gradient, 1, 0.33333).stops()[1].offset,
+            0.333
+        );
+        // Rounding never takes a stop past a neighbour that is closer.
+        let close = Gradient::LinearGradient(LinearGradient {
+            start: [0.0, 0.5],
+            end: [1.0, 0.5],
+            stops: vec![
+                GradientStop::new(0.1234, black),
+                GradientStop::new(0.1236, black),
+            ],
+        });
+        assert_eq!(with_stop_offset(&close, 0, 1.0).stops()[0].offset, 0.1236);
+        assert_eq!(with_stop_offset(&close, 1, 0.0).stops()[1].offset, 0.1234);
+        // Stops out of order in a file do not trip the limits.
+        let odd = [GradientStop::new(0.8, black), GradientStop::new(0.2, black)];
+        assert_eq!(stop_room(&odd, 1), (0.8, 1.0));
+        assert_eq!(stop_room(&odd, 0), (0.0, 0.2));
     }
 
     #[test]

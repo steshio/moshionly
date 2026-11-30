@@ -164,12 +164,14 @@ fn ask<T>(run: impl FnOnce() -> Option<T>) -> DialogAnswer<T> {
 
 /// Whether the operating system can show a file dialog.
 ///
-/// On Linux, `rfd` uses the desktop portal. If that service is not running
-/// the dialog returns nothing, which looks exactly like a cancel.
+/// On Linux, `rfd` uses the desktop portal. If that service is not there
+/// the dialog returns nothing, which looks exactly like a cancel. The
+/// answer is worked out once and kept for the session.
 fn chooser_available() -> bool {
     #[cfg(target_os = "linux")]
     {
-        portal_owns("org.freedesktop.portal.Desktop")
+        static AVAILABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *AVAILABLE.get_or_init(|| reachable_on_bus("org.freedesktop.portal.Desktop", ask_bus))
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -177,25 +179,52 @@ fn chooser_available() -> bool {
     }
 }
 
-/// Whether `name` is owned on the session bus. A missing `dbus-send` counts
-/// as available, so a machine we cannot ask does not grow a fake error.
-#[cfg(target_os = "linux")]
-fn portal_owns(name: &str) -> bool {
-    let output = std::process::Command::new("dbus-send")
-        .args([
-            "--session",
-            "--dest=org.freedesktop.DBus",
-            "--type=method_call",
-            "--print-reply",
-            "/org/freedesktop/DBus",
-            "org.freedesktop.DBus.NameHasOwner",
-            &format!("string:{name}"),
-        ])
-        .output();
-    match output {
-        Ok(output) => String::from_utf8_lossy(&output.stdout).contains("boolean true"),
-        Err(_) => true,
+/// Whether `name` can answer on the session bus: D-Bus can start it when it
+/// is first used (most desktops start the portal that way), or it is
+/// running already. Usually one quick call. `ask` calls a method of the
+/// bus, as [`ask_bus`] does. A missing `dbus-send` counts as available, so
+/// a machine we cannot ask does not grow a fake error.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn reachable_on_bus(name: &str, ask: impl Fn(&str, Option<&str>) -> Option<String>) -> bool {
+    match ask("ListActivatableNames", None) {
+        None => true,
+        Some(reply) if lists_name(&reply, name) => true,
+        Some(_) => ask("NameHasOwner", Some(name)).is_none_or(|reply| says_true(&reply)),
     }
+}
+
+/// Calls `method` of the session bus itself with `dbus-send`, passing
+/// `name` when it is given, and returns what it printed. `None` when
+/// `dbus-send` could not be run.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn ask_bus(method: &str, name: Option<&str>) -> Option<String> {
+    let mut command = std::process::Command::new("dbus-send");
+    command.args([
+        "--session",
+        "--dest=org.freedesktop.DBus",
+        "--type=method_call",
+        "--print-reply",
+        "--reply-timeout=2000",
+        "/org/freedesktop/DBus",
+        &format!("org.freedesktop.DBus.{method}"),
+    ]);
+    if let Some(name) = name {
+        command.arg(format!("string:{name}"));
+    }
+    let output = command.output().ok()?;
+    Some(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// Whether a reply printed by `dbus-send --print-reply` has `name` among
+/// its strings, as `ListActivatableNames` lists them.
+fn lists_name(reply: &str, name: &str) -> bool {
+    let wanted = format!("string \"{name}\"");
+    reply.lines().any(|line| line.trim() == wanted)
+}
+
+/// Whether a reply printed by `dbus-send --print-reply` is `true`.
+fn says_true(reply: &str) -> bool {
+    reply.lines().any(|line| line.trim() == "boolean true")
 }
 
 /// Dialogs that are cancelled straight away: for tests and for running
@@ -369,6 +398,58 @@ mod tests {
         assert!(!is_project(Path::new("teaser.moshi.bak")));
         assert!(!is_project(Path::new("moshi")));
         assert_eq!(NoDialogs.open_project(), None);
+    }
+
+    #[test]
+    fn bus_replies_are_read_line_by_line() {
+        let listed = "method return time=1.2 sender=org.freedesktop.DBus -> destination=:1.9 \
+                      serial=3 reply_serial=2
+   array [
+      string \"org.freedesktop.DBus\"
+      string \"org.freedesktop.portal.Desktop\"
+      string \"org.freedesktop.portal.Documents\"
+   ]
+";
+        assert!(lists_name(listed, "org.freedesktop.portal.Desktop"));
+        assert!(lists_name(listed, "org.freedesktop.DBus"));
+        // Only whole names count.
+        assert!(!lists_name(listed, "org.freedesktop.portal"));
+        assert!(!lists_name("", "org.freedesktop.portal.Desktop"));
+        assert!(says_true("method return time=1.2\n   boolean true\n"));
+        assert!(!says_true("method return time=1.2\n   boolean false\n"));
+        assert!(!says_true(""));
+    }
+
+    #[test]
+    fn a_portal_that_starts_on_demand_counts_as_there() {
+        const PORTAL: &str = "org.freedesktop.portal.Desktop";
+        let calls = std::cell::RefCell::new(Vec::new());
+        // A bus that answers with `activatable` and `running`, noting each
+        // call.
+        let bus = |activatable: &'static str, running: &'static str| {
+            let calls = &calls;
+            move |method: &str, _: Option<&str>| {
+                calls.borrow_mut().push(method.to_owned());
+                Some(match method {
+                    "ListActivatableNames" => activatable.to_owned(),
+                    _ => running.to_owned(),
+                })
+            }
+        };
+        let listed = "   array [\n      string \"org.freedesktop.portal.Desktop\"\n   ]\n";
+        let empty = "   array [\n   ]\n";
+        // Started on demand: one call is enough.
+        assert!(reachable_on_bus(PORTAL, bus(listed, "   boolean false\n")));
+        assert_eq!(calls.take(), ["ListActivatableNames"]);
+        // Not started on demand, but running.
+        assert!(reachable_on_bus(PORTAL, bus(empty, "   boolean true\n")));
+        assert_eq!(calls.take(), ["ListActivatableNames", "NameHasOwner"]);
+        // Neither: there is no file chooser.
+        assert!(!reachable_on_bus(PORTAL, bus(empty, "   boolean false\n")));
+        // No session bus to ask: `dbus-send` prints nothing.
+        assert!(!reachable_on_bus(PORTAL, bus("", "")));
+        // No `dbus-send` at all: assume the chooser works.
+        assert!(reachable_on_bus(PORTAL, |_: &str, _: Option<&str>| None));
     }
 
     #[test]

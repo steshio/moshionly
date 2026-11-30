@@ -469,6 +469,29 @@ fn shell() {
     }
 }
 
+/// The editor with the inspector at its narrowest and a gradient-filled
+/// layer selected: each stop's position and colour fit side by side.
+#[test]
+fn narrow_inspector_with_a_gradient() {
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1440.0, 900.0);
+    for variant in Variant::ALL {
+        let mut shell = demo_shell();
+        shell
+            .editor_mut()
+            .selection
+            .select(moshionly_core::NodeId::from("accent"));
+        let (path, image) = snapshot("narrow-inspector-gradient", size, variant, move |ui| {
+            shell.panels_mut().right = moshionly_app::theme::Theme::of(ui).size.panel_min;
+            shell.show(ui);
+        });
+        assert_rendered(&image, size, variant);
+        println!("wrote {}", path.display());
+    }
+}
+
 /// The window with the chat panel open and the Animate tab showing the
 /// card in the middle of its animation.
 #[test]
