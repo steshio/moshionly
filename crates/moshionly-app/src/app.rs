@@ -20,6 +20,17 @@ pub const APP_ID: &str = "org.moshionly.app";
 /// Room the macOS window buttons take at the left of the top bar, in points.
 const MAC_WINDOW_BUTTONS: f32 = 76.0;
 
+/// Room to leave at the left of the top bar for the window's own buttons:
+/// on macOS they sit inside it. Elsewhere the system's title bar holds
+/// them, and the top bar keeps its usual margin.
+pub fn title_bar_inset() -> f32 {
+    if cfg!(target_os = "macos") {
+        MAC_WINDOW_BUTTONS
+    } else {
+        0.0
+    }
+}
+
 /// Side of the window icon, in pixels.
 const ICON_SIZE: u32 = 256;
 
@@ -36,7 +47,9 @@ pub fn window_icon() -> IconData {
 ///
 /// On macOS the content fills the whole window and the system title bar is
 /// transparent, so the editor's own top bar sits where the title would be,
-/// beside the window buttons.
+/// beside the window buttons. On Linux and Windows the window keeps the
+/// system's frame, which works with every window manager; the top bar
+/// still moves and maximises the window, as a title bar does.
 pub fn native_options() -> eframe::NativeOptions {
     let mut viewport = ViewportBuilder::default()
         .with_title(APP_NAME)
@@ -98,9 +111,9 @@ impl MoshionlyApp {
         shell.set_dialogs(Box::new(dialogs::NativeDialogs));
         // Sound plays through the computer's speakers.
         shell.set_audio(Box::new(crate::audio::DeviceAudio::new()));
-        if cfg!(target_os = "macos") {
-            shell.use_top_bar_as_title_bar(MAC_WINDOW_BUTTONS);
-        }
+        // Dragging the top bar's empty space moves the window, and a
+        // double-click there maximises it, on every system.
+        shell.use_top_bar_as_title_bar(title_bar_inset());
         if let Some(project) = project {
             shell.open_path(&project);
         }
@@ -221,6 +234,16 @@ mod tests {
         assert_eq!((icon.width, icon.height), (ICON_SIZE, ICON_SIZE));
         assert_eq!(icon.rgba.len(), (ICON_SIZE * ICON_SIZE * 4) as usize);
         assert_eq!(icon.width % 4, 0);
+    }
+
+    #[test]
+    fn only_the_mac_top_bar_leaves_room_for_window_buttons() {
+        let inset = title_bar_inset();
+        if cfg!(target_os = "macos") {
+            assert_eq!(inset, MAC_WINDOW_BUTTONS);
+        } else {
+            assert_eq!(inset, 0.0);
+        }
     }
 
     #[test]

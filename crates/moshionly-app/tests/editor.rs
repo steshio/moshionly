@@ -1678,3 +1678,90 @@ fn a_group_resized_from_a_handle_stretches_its_contents() {
     type_into(&mut harness, "Width", "900");
     assert_eq!(drawn(&mut harness, "accent"), accent);
 }
+
+/// What the window was asked to do in the last frame.
+fn window_commands(harness: &Harness<'_, Shell>) -> Vec<egui::ViewportCommand> {
+    harness
+        .output()
+        .viewport_output
+        .values()
+        .flat_map(|output| output.commands.clone())
+        .collect()
+}
+
+/// Runs `frames` frames and gathers what the window was asked to do.
+fn steps_asking(harness: &mut Harness<'_, Shell>, frames: usize) -> Vec<egui::ViewportCommand> {
+    let mut asked = Vec::new();
+    for _ in 0..frames {
+        harness.step();
+        asked.extend(window_commands(harness));
+    }
+    asked
+}
+
+/// Drags from `from` to `to` frame by frame, gathering what the window was
+/// asked to do.
+fn drag_asking(
+    harness: &mut Harness<'_, Shell>,
+    from: Pos2,
+    to: Pos2,
+) -> Vec<egui::ViewportCommand> {
+    harness.hover_at(from);
+    let mut asked = steps_asking(harness, 1);
+    harness.drag_at(from);
+    asked.extend(steps_asking(harness, 1));
+    for step in 1..=4 {
+        harness.hover_at(from + (to - from) * (step as f32 / 4.0));
+        asked.extend(steps_asking(harness, 1));
+    }
+    harness.drop_at(to);
+    asked.extend(steps_asking(harness, 2));
+    asked
+}
+
+#[test]
+fn the_top_bar_moves_and_maximises_the_window() {
+    let mut harness = harness();
+    // The empty middle of the top bar.
+    let empty = pos2(720.0, 22.0);
+    let moves = |asked: &[egui::ViewportCommand]| {
+        asked
+            .iter()
+            .any(|command| matches!(command, egui::ViewportCommand::StartDrag))
+    };
+    let maximises = |asked: &[egui::ViewportCommand]| {
+        asked
+            .iter()
+            .any(|command| matches!(command, egui::ViewportCommand::Maximized(true)))
+    };
+    // Until the app says the bar is the window's title bar, it is not.
+    let asked = drag_asking(&mut harness, empty, empty + vec2(40.0, 10.0));
+    assert!(!moves(&asked), "{asked:?}");
+
+    // As the app sets it up on every system: no room for window buttons
+    // off the Mac, and the bar works as a title bar there too.
+    harness
+        .state_mut()
+        .use_top_bar_as_title_bar(moshionly_app::app::title_bar_inset());
+    harness.run();
+    let asked = drag_asking(&mut harness, empty, empty + vec2(40.0, 10.0));
+    assert!(moves(&asked), "{asked:?}");
+    steps_asking(&mut harness, 30);
+    harness.hover_at(empty);
+    steps_asking(&mut harness, 1);
+    // Each press and release in a frame of its own, so that no frame's
+    // request is missed.
+    let mut asked = Vec::new();
+    for _ in 0..2 {
+        for pressed in [true, false] {
+            harness.input_mut().events.push(egui::Event::PointerButton {
+                pos: empty,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            });
+            asked.extend(steps_asking(&mut harness, 1));
+        }
+    }
+    assert!(maximises(&asked), "{asked:?}");
+}

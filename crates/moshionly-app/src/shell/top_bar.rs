@@ -3,7 +3,7 @@
 //! Left to right: the app mark, the project name (which opens the main menu),
 //! undo and redo; then, from the right edge inwards, the chat toggle, Export,
 //! play, and the zoom menu. When the bar doubles as the window's title area,
-//! its empty space drags the window.
+//! its empty space drags the window and a double-click there maximises it.
 
 use egui::{
     Align, Align2, Color32, FontId, Layout, Popup, PopupCloseBehavior, Rect, Response, Sense, Ui,

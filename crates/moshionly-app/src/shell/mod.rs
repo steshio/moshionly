@@ -102,8 +102,9 @@ pub struct Shell {
     path_prompt: Option<PathPrompt>,
     /// The camera has been fitted to the document since it was opened.
     fitted: bool,
-    /// Set when the top bar is also the window's title area: the room to
-    /// leave at its left edge for the window's buttons.
+    /// Set when the top bar also works as the window's title bar: the
+    /// room to leave at its left edge for the window's buttons (none when
+    /// the system's title bar holds them).
     title_inset: Option<f32>,
     /// The open document and the editor's state around it.
     editor: Editor,
@@ -333,10 +334,11 @@ impl Shell {
         self.own_work.wait(QUIT_PATIENCE);
     }
 
-    /// Tells the shell that its top bar doubles as the window's title bar,
-    /// as on macOS with a full-size content view. The bar then leaves `inset`
-    /// points free at its left edge for the window's own buttons, and its
-    /// empty space drags the window.
+    /// Tells the shell that its top bar works as the window's title bar:
+    /// dragging its empty space moves the window and a double-click there
+    /// maximises or restores it. The bar leaves `inset` points free at its
+    /// left edge for the window's own buttons, as on macOS with a
+    /// full-size content view; elsewhere the inset is 0.
     pub fn use_top_bar_as_title_bar(&mut self, inset: f32) {
         self.title_inset = Some(inset);
     }
