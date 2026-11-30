@@ -105,6 +105,10 @@ pub struct Shell {
     /// Set when the top bar is also the window's title area: the room to
     /// leave at its left edge for the window's buttons.
     title_inset: Option<f32>,
+    /// A field or the palette had the keyboard at the end of the last
+    /// frame. egui drops a field's focus as soon as Escape arrives, so on
+    /// that frame this is what says the Escape cancelled typing.
+    typed_last_frame: bool,
     /// The open document and the editor's state around it.
     editor: Editor,
     /// The primitive shape last chosen, shown on the shape button while
@@ -283,6 +287,7 @@ impl Shell {
             path_prompt: None,
             fitted: false,
             title_inset: None,
+            typed_last_frame: false,
             editor: Editor::new(session, renderer),
             shape: Tool::Rectangle,
             pictures,
@@ -449,6 +454,11 @@ impl Shell {
     /// The sizes of the panels. Changing them moves the panels.
     pub fn panels_mut(&mut self) -> &mut PanelSizes {
         &mut self.settings.panels
+    }
+
+    /// Whether playback starts over at the end.
+    pub fn is_looping(&self) -> bool {
+        self.looping
     }
 
     /// The tab the inspector shows.
@@ -666,12 +676,15 @@ impl Shell {
         self.path_prompt(&ctx);
         self.nudge(&ctx);
         let keyboard = self.keyboard(&ctx);
+        // An Escape that ended typing in a field is spent on the field.
+        let escape_spent = overlay_open || self.typed_last_frame;
         requested.extend(
             self.commands
                 .triggered(&ctx, keyboard)
                 .into_iter()
-                .filter(|id| !(overlay_open && *id == CommandId::Deselect)),
+                .filter(|id| !(escape_spent && *id == CommandId::Deselect)),
         );
+        self.typed_last_frame = !self.keyboard(&ctx).is_editor();
         let mut output = ShellOutput::default();
         for id in requested {
             if !self.run(&ctx, id) {

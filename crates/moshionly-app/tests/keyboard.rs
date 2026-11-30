@@ -150,8 +150,10 @@ fn position(harness: &Harness<'_, Shell>, id: &str) -> (f64, f64) {
 #[derive(Debug, PartialEq)]
 struct Shown {
     tool: Tool,
+    tab: InspectorTab,
     playhead: f64,
     playing: bool,
+    looping: bool,
     zoom: f32,
     layers: usize,
     undo: Option<String>,
@@ -161,8 +163,10 @@ fn shown(harness: &Harness<'_, Shell>) -> Shown {
     let shell = harness.state();
     Shown {
         tool: shell.tool(),
+        tab: shell.inspector_tab(),
         playhead: shell.editor().playhead(),
         playing: shell.is_playing(),
+        looping: shell.is_looping(),
         zoom: shell.camera().zoom,
         layers: shell.editor().document().len(),
         undo: shell.editor().undo_label(),
@@ -170,8 +174,9 @@ fn shown(harness: &Harness<'_, Shell>) -> Shown {
 }
 
 /// Every key that means something to the editor when nothing else has the
-/// keyboard, as typed text: tools, playback, zoom to fit, delete.
-const STRAY_KEYS: &str = "vroptm.,l< !";
+/// keyboard, as typed text: tools, the Design and Animate tabs, playback,
+/// looping, zoom to fit.
+const STRAY_KEYS: &str = "vroptasim.,l< !";
 
 #[test]
 fn keys_typed_right_after_opening_the_palette_go_into_it() {
@@ -190,14 +195,22 @@ fn keys_typed_right_after_opening_the_palette_go_into_it() {
 #[test]
 fn keys_typed_into_the_open_palette_run_no_shortcuts() {
     let mut harness = harness();
+    // A selected layer, so Delete and the arrow keys would have something
+    // to act on.
+    let card = screen(&harness, pos2(400.0, 650.0));
+    click(&mut harness, card);
     let before = shown(&harness);
     shortcut(&mut harness, Modifiers::COMMAND, Key::K);
     harness.run();
     type_keys(&mut harness, STRAY_KEYS);
     harness.key_press(Key::Backspace);
+    harness.key_press(Key::Delete);
+    harness.key_press(Key::ArrowLeft);
+    harness.key_press(Key::ArrowRight);
     harness.run();
     assert!(harness.state_mut().palette_mut().is_open());
     assert_eq!(shown(&harness), before, "no shortcut ran");
+    assert_eq!(position(&harness, "card"), (240.0, 340.0));
 }
 
 #[test]
@@ -277,6 +290,53 @@ fn a_double_click_on_a_number_field_types_into_it() {
     let after = shown(&harness);
     assert_eq!(after.tool, before.tool);
     assert_eq!(after.playhead, before.playhead);
+}
+
+#[test]
+fn escape_in_a_number_field_cancels_the_typing_and_keeps_the_selection() {
+    let mut harness = harness();
+    let card = screen(&harness, pos2(400.0, 650.0));
+    click(&mut harness, card);
+    let selected = harness.state().editor().selection.ids().to_vec();
+    assert!(!selected.is_empty());
+    let rect = harness.get_by_label("X").rect();
+    double_click(&mut harness, pos2(rect.center().x, rect.center().y + 5.0));
+    type_keys(&mut harness, "500");
+    harness.run();
+    harness.key_press(Key::Escape);
+    harness.run();
+    assert_eq!(
+        position(&harness, "card"),
+        (240.0, 340.0),
+        "the typing was dropped"
+    );
+    assert_eq!(
+        harness.state().editor().selection.ids(),
+        selected.as_slice(),
+        "the layer is still selected"
+    );
+    // Another Escape, now that nothing is typed into, clears the selection.
+    harness.key_press(Key::Escape);
+    harness.run();
+    assert!(harness.state().editor().selection.ids().is_empty());
+}
+
+#[test]
+fn escape_in_the_layer_search_keeps_the_selection() {
+    let mut harness = harness();
+    let card = screen(&harness, pos2(400.0, 650.0));
+    click(&mut harness, card);
+    let selected = harness.state().editor().selection.ids().to_vec();
+    harness.get_by_label("Search").click();
+    harness.run();
+    type_keys(&mut harness, "dot");
+    harness.run();
+    harness.key_press(Key::Escape);
+    harness.run();
+    assert_eq!(
+        harness.state().editor().selection.ids(),
+        selected.as_slice()
+    );
 }
 
 /// Selects the action `id` and shows the Animate tab.
