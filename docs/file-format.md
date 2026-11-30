@@ -1250,7 +1250,7 @@ Every layer but an artboard can have these, each at most once:
 
 They are drawn in this order, from the inside out: the layer's content; its grain; its shadow and then its glow behind it; the blur; the directional blur; then its clip or mask, blend mode and opacity. On a group they apply to everything in it, drawn together; on a text layer, to the whole text. Lengths are in the layer's own pixels, so effects turn and scale with it.
 
-Lottie exports keep the shadow, the glow (without its spread), the blur and the directional blur (across or down only); grain is left out. Each is named in the export's warnings.
+Lottie exports keep the shadow, the glow (without its spread), the blur and the directional blur (across or down only); grain is left out. Each is named in the export's warnings. Grain changes every pixel, which GIF compression can't pack small, so a GIF with grain is much larger than an MP4 or WebM of the same scene.
 
 ## Images
 

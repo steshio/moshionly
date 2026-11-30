@@ -377,6 +377,14 @@ fn choosing(
                 setup.choices.gif_loop = gif_loop;
             }
         });
+        // Grain changes every pixel, which a GIF cannot pack small.
+        if has_film_grain(document, &setup.artboard) {
+            ui.label(
+                RichText::new(GRAIN_IN_GIF)
+                    .font(theme.small())
+                    .color(c.text_secondary),
+            );
+        }
     }
 
     let mut transparent = setup.choices.transparent && format.supports_transparency();
@@ -516,6 +524,39 @@ fn choosing(
         }
     });
     action
+}
+
+/// Said when a GIF is chosen for a scene with film grain.
+const GRAIN_IN_GIF: &str = "Film grain makes GIFs large. MP4 or WebM stay much smaller.";
+
+/// Whether anything in `artboard` is drawn with film grain: a layer with
+/// noise, a noise action, or an instance of a component that has either.
+fn has_film_grain(document: &moshionly_core::Document, artboard: &NodeId) -> bool {
+    use moshionly_core::{Family, NodeType};
+    let mut looked = std::collections::HashSet::new();
+    let mut boxes = vec![artboard.clone()];
+    while let Some(id) = boxes.pop() {
+        if !looked.insert(id.clone()) {
+            continue;
+        }
+        for (_, node) in document.walk(&id, Family::Layer) {
+            let grain = node
+                .layer()
+                .and_then(|layer| layer.noise.as_ref())
+                .is_some_and(|noise| noise.amount > 0.0);
+            let animated = document
+                .animations_targeting(&node.id)
+                .iter()
+                .any(|action| action.node_type() == NodeType::Noise);
+            if grain || animated {
+                return true;
+            }
+            if let Some(component) = node.component() {
+                boxes.push(component.clone());
+            }
+        }
+    }
+    false
 }
 
 /// Whether sound plays anywhere on the timeline of `artboard`.
@@ -672,4 +713,70 @@ fn sentence(message: &str) -> String {
         text.push('.');
     }
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use moshionly_core::io;
+
+    use super::*;
+
+    /// Two scenes: `plain` with a rectangle, and `copied` with an instance
+    /// of a component in `plain`, plus the nodes in `more`.
+    fn scenes(more: &str) -> moshionly_core::Document {
+        io::parse(&format!(
+            r##"{{"format":"moshionly","version":4,"name":"Grain","nodes":[
+            {{"id":"plain","parent":null,"index":"a0","type":"artboard"}},
+            {{"id":"box","parent":"plain","index":"a0","type":"rect","width":10,"height":10}},
+            {{"id":"main","parent":"plain","index":"a1","type":"component","width":10,"height":10}},
+            {{"id":"dot","parent":"main","index":"a0","type":"ellipse","width":4,"height":4}},
+            {{"id":"copied","parent":null,"index":"a1","type":"artboard"}},
+            {{"id":"copy","parent":"copied","index":"a0","type":"instance","component":"main",
+             "width":10,"height":10}}
+            {more}
+            ]}}"##
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn film_grain_is_found_on_layers_actions_and_inside_copies() {
+        let (plain, copied) = (NodeId::from("plain"), NodeId::from("copied"));
+        let none = scenes("");
+        assert!(!has_film_grain(&none, &plain));
+        assert!(!has_film_grain(&none, &copied));
+
+        let mut grain = none.clone();
+        grain
+            .apply(&[moshionly_core::Edit::set(
+                NodeId::from("box"),
+                "noise",
+                serde_json::json!({ "amount": 0.3 }),
+            )])
+            .unwrap();
+        assert!(has_film_grain(&grain, &plain));
+        assert!(
+            !has_film_grain(&grain, &copied),
+            "the box is not in the copy"
+        );
+
+        // Grain inside the component shows in its copies too.
+        let mut inside = none.clone();
+        inside
+            .apply(&[moshionly_core::Edit::set(
+                NodeId::from("dot"),
+                "noise",
+                serde_json::json!({ "amount": 0.3 }),
+            )])
+            .unwrap();
+        assert!(has_film_grain(&inside, &copied));
+
+        // An action that brings grain in.
+        let animated = scenes(
+            r#",{"id":"fizz","parent":"plain","index":"a2","type":"noise","target":"box",
+              "start":0,"end":500,"to":{"amount":0.5}}"#,
+        );
+        assert!(has_film_grain(&animated, &plain));
+        assert!(!has_film_grain(&animated, &copied));
+    }
 }

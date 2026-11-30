@@ -469,3 +469,32 @@ fn effects_draw_on_the_canvas_without_moving_the_selection_box() {
         "the glow is part of what the dot draws: {drawn:?}"
     );
 }
+
+#[test]
+fn a_gif_of_a_scene_with_film_grain_says_it_will_be_large() {
+    let hint = "Film grain makes GIFs large. MP4 or WebM stay much smaller.";
+    let mut harness = demo();
+    let choose = |harness: &mut Harness<'_, Shell>, format| {
+        let setup = harness.state_mut().export_setup_mut().unwrap();
+        setup.choices.set_format(format);
+        harness.run();
+    };
+    // Without grain, a GIF is chosen quietly.
+    harness.state_mut().open_export_dialog();
+    harness.run();
+    choose(&mut harness, moshionly_export::Format::Gif);
+    assert!(harness.query_by_label(hint).is_none());
+    harness.key_press(Key::Escape);
+    harness.run();
+
+    // With grain on the accent strip, it says so for a GIF only.
+    select(&mut harness, &["accent"]);
+    add_effect(&mut harness, "Add noise");
+    assert!(layer(&harness, "accent").noise.is_some());
+    harness.state_mut().open_export_dialog();
+    harness.run();
+    choose(&mut harness, moshionly_export::Format::Gif);
+    assert!(harness.query_by_label(hint).is_some());
+    choose(&mut harness, moshionly_export::Format::Mp4);
+    assert!(harness.query_by_label(hint).is_none());
+}
