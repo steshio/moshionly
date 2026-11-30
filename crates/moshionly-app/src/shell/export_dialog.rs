@@ -401,7 +401,7 @@ fn choosing(
             setup.choices.transparent = transparent;
         }
     } else {
-        let note = transparency_note(format);
+        let note = transparency_note(format, availability);
         checkbox.on_disabled_hover_text(&note);
         ui.label(
             RichText::new(&note)
@@ -647,13 +647,13 @@ fn failed(ui: &mut Ui, message: &str) -> Option<Action> {
     action
 }
 
-/// Why `format` cannot be transparent, and which formats can, as the
-/// exporter knows them: "MP4 can't be transparent. PNG, GIF, … can."
-fn transparency_note(format: Format) -> String {
-    let can: Vec<&str> = Format::ALL
-        .into_iter()
-        .filter(|other| other.supports_transparency())
-        .map(Format::label)
+/// Why `format` cannot be transparent, and which of the formats that can
+/// be written now can be: "MP4 can't be transparent. PNG, GIF, … can."
+fn transparency_note(format: Format, availability: &[Availability]) -> String {
+    let can: Vec<&str> = availability
+        .iter()
+        .filter(|a| a.is_available() && a.format.supports_transparency())
+        .map(|a| a.format.label())
         .collect();
     format!(
         "{} can't be transparent. {} can.",
@@ -701,9 +701,24 @@ mod tests {
 
     #[test]
     fn the_mp4_note_names_the_formats_that_can_be_transparent() {
+        let everything: Vec<Availability> = Format::ALL
+            .into_iter()
+            .map(|format| Availability {
+                format,
+                missing: None,
+            })
+            .collect();
         assert_eq!(
-            transparency_note(Format::Mp4),
+            transparency_note(Format::Mp4, &everything),
             "MP4 can't be transparent. PNG, PNG sequence, GIF, WebM, ProRes 4444 and Lottie can."
+        );
+        // Without ffmpeg, only what can be written is offered.
+        assert_eq!(
+            transparency_note(
+                Format::Mp4,
+                &moshionly_export::available::availability_with(None)
+            ),
+            "MP4 can't be transparent. PNG, PNG sequence, GIF and Lottie can."
         );
         assert_eq!(listed(&[]), "");
         assert_eq!(listed(&["WebM"]), "WebM");
