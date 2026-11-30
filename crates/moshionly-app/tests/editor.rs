@@ -211,6 +211,36 @@ fn the_layer_list_and_the_canvas_agree_on_the_selection() {
 }
 
 #[test]
+fn layers_inside_a_group_are_picked_and_added_from_the_canvas() {
+    let mut harness = harness();
+    let dot = screen(&harness, pos2(240.0 + 526.0, 340.0 + 326.0));
+    let title = screen(&harness, pos2(240.0 + 60.0, 340.0 + 90.0));
+    // A plain click picks the outer group.
+    click(&mut harness, dot);
+    assert_eq!(selection(&harness), ["card"]);
+    harness.key_press(Key::Escape);
+    harness.run();
+    // ⌘-click (Ctrl-click on Linux and Windows) picks the deepest layer...
+    command_click(&mut harness, title);
+    assert_eq!(selection(&harness), ["title"]);
+    // ...and with Shift as well it adds to what is selected.
+    harness.hover_at(dot);
+    harness.step();
+    press(&mut harness, dot, Modifiers::COMMAND | Modifiers::SHIFT);
+    harness.step();
+    harness.run();
+    assert_eq!(selection(&harness), ["title", "dot"]);
+    // Again, not so soon that it is a double click, takes it away.
+    for _ in 0..30 {
+        harness.step();
+    }
+    press(&mut harness, dot, Modifiers::COMMAND | Modifiers::SHIFT);
+    harness.step();
+    harness.run();
+    assert_eq!(selection(&harness), ["title"]);
+}
+
+#[test]
 fn arrow_keys_nudge_and_delete_removes() {
     let mut harness = harness();
     let card = screen(&harness, pos2(400.0, 650.0));

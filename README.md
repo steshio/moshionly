@@ -78,7 +78,9 @@ cargo run --release -- crates/moshionly-core/examples/demo.moshi
 In the editor:
 
 - **Design** in the Design tab: draw shapes and text, style them in the inspector, arrange layers.
-- **Animate** in the Animate tab (press M): pick a layer, choose "Add action", then drag its bar on the timeline. Space plays.
+- **Select** on the canvas: a click on a layer inside a group selects the whole group. ⌘-click (Ctrl-click on Linux and Windows) picks the layer inside instead, and Shift-click adds a layer to the selection or takes it away, so ⌘⇧-click (Ctrl+Shift-click) adds a layer from inside a group. The Layers panel reaches every layer too.
+- **Animate** in the Animate tab (press M): pick a layer, choose "Add action", then drag its bar on the timeline. Space plays. The Add action menu groups actions under In, Out, Change, Show and hide, and Text; Change has Move, Rotate, Scale, Opacity, Resize, Fill, Stroke, Corner radius, Blur, Shadow, Glow, Noise and Directional blur.
+- **Times** are typed in seconds or milliseconds: `1.5s`, `250ms` or a sum like `0.5+0.2` all work in Start, End, Length and the other time fields.
 - **Export** with the Export button or ⌘E: PNG, PNG sequence, GIF, MP4, WebM, ProRes or Lottie.
 - **Chat** with the chat button in the top bar. Its settings let you pick a subscription you already have (Claude Code and other command-line agents) or an API key.
 - **Connect an agent** with the agents button in the top bar. It shows the exact setup for Claude Code, Cursor, VS Code and other MCP clients, which then work in the open file while you watch, and every change they make can be undone.
