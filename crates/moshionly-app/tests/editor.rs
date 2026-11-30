@@ -2249,6 +2249,9 @@ fn a_dropped_image_lands_under_the_pointer_when_it_is_known() {
     let id = drop_image(&mut harness, &file, Some(panel));
     let center = image_center(&harness, &id);
     assert!((center - middle).length() < 1.0, "{center:?}");
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
 /// The edge between the layers panel and the canvas, on screen.
 fn left_splitter(harness: &Harness<'_, Shell>) -> Pos2 {
     let theme = theme::Theme::of_ctx(&harness.ctx);
@@ -2441,6 +2444,9 @@ fn following_a_system_that_does_not_say_light_or_dark_uses_dark() {
     assert_eq!(harness.ctx.theme(), egui::Theme::Dark);
     // And choosing it says so too.
     assert!(harness.query_by_label(hint).is_some(), "the message");
+}
+
+#[test]
 fn a_typed_save_path_asks_before_it_replaces_a_file_and_refuses_a_folder() {
     let folder = scratch("typed-replace");
     let project = demo_in(&folder, "teaser.moshi");

@@ -799,7 +799,7 @@ mod tests {
         );
         assert!(has_film_grain(&animated, &plain));
         assert!(!has_film_grain(&animated, &copied));
-    use super::*;
+    }
 
     #[test]
     fn the_mp4_note_names_the_formats_that_can_be_transparent() {
