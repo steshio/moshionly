@@ -523,9 +523,11 @@ impl Shell {
     }
 
     /// Starts a drag at `world`: on the selection it moves the selection, on
-    /// another layer it selects and moves that layer, on a scene's body it
-    /// selects and moves the scene, and elsewhere it draws a marquee. Alt
-    /// moves a copy.
+    /// another layer it selects and moves that layer, on the body of a
+    /// scene that is selected or empty it moves the scene, and elsewhere
+    /// (the empty part of a scene with layers included) it draws a marquee.
+    /// Alt moves a copy. A scene's name always moves it: see
+    /// [`start_scene_drag`](Self::start_scene_drag).
     fn start_drag(&mut self, world: Pos2, modifiers: Modifiers, zoom: f32) {
         let pick = if modifiers.command {
             Pick::Deep
@@ -551,7 +553,8 @@ impl Shell {
             {
                 true
             }
-            // No layer under the pointer: the scene itself, like a frame.
+            // No layer under the pointer: a selected or empty scene moves
+            // like a frame; on any other scene the drag selects its layers.
             None => match self.editor.scene_to_move(world) {
                 Some(scene) => {
                     self.select_for_drag(scene.clone(), modifiers);
