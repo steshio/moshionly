@@ -631,6 +631,89 @@ fn a_drag_inside_a_scene_selects_its_layers_while_animating() {
     );
 }
 
+#[test]
+fn the_points_of_a_custom_curve_are_dragged_in_the_drawing() {
+    let mut harness = demo();
+    let count = NodeId::from("count");
+    let start = moshionly_core::Easing::Bezier {
+        x1: 0.25,
+        y1: 0.1,
+        x2: 0.25,
+        y2: 1.0,
+    };
+    harness
+        .state_mut()
+        .editor_mut()
+        .apply(
+            "Custom curve",
+            &[moshionly_core::Edit::set(
+                "count",
+                "easing",
+                serde_json::to_value(start).unwrap(),
+            )],
+        )
+        .unwrap();
+    {
+        let shell = harness.state_mut();
+        shell.editor_mut().selection.select(NodeId::from("raised"));
+        shell.editor_mut().set_actions([count.clone()]);
+        shell.inspector_mut().tab = InspectorTab::Animate;
+    }
+    harness.run();
+    let points = |harness: &Harness<'_, Shell>| {
+        harness
+            .state()
+            .editor()
+            .document()
+            .get(&NodeId::from("count"))
+            .and_then(|node| node.data.easing().copied())
+            .and_then(|easing| easing.control_points())
+            .unwrap()
+    };
+    let field = |harness: &Harness<'_, Shell>| {
+        harness
+            .get_all_by_label("X")
+            .next()
+            .unwrap()
+            .accesskit_node()
+            .numeric_value()
+    };
+
+    // The first point, a little right and up, in steps; the field follows
+    // as it goes.
+    let handle = harness.get_by_label("Curve point 1").rect().center();
+    harness.hover_at(handle);
+    harness.drag_at(handle);
+    harness.step();
+    for step in 1..=4 {
+        harness.hover_at(handle + vec2(10.0, -4.0) * step as f32);
+        harness.step();
+    }
+    let moving = points(&harness);
+    assert!(moving[0] > 0.3 && moving[1] > 0.1, "{moving:?}");
+    harness.step();
+    assert_eq!(field(&harness), Some(moving[0]), "the field shows it");
+    harness.drop_at(handle + vec2(40.0, -16.0));
+    harness.run();
+    let [x1, y1, x2, y2] = points(&harness);
+    assert!(x1 > 0.3 && y1 > 0.1, "{x1} {y1}");
+    assert_eq!((x2, y2), (0.25, 1.0), "the other point stayed");
+    assert_eq!(x1, (x1 * 100.0).round() / 100.0, "in hundredths");
+    // The whole drag is one step.
+    assert_eq!(
+        harness.state().editor().undo_label().as_deref(),
+        Some("Undo Change easing")
+    );
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    harness.run();
+    assert_eq!(points(&harness), [0.25, 0.1, 0.25, 1.0]);
+
+    // Far off to the left, the second point stops at the start.
+    let handle = harness.get_by_label("Curve point 2").rect().center();
+    drag(&mut harness, handle, handle - vec2(800.0, 0.0));
+    assert_eq!(points(&harness)[2], 0.0);
+}
+
 /// Where the animation made from scratch is saved, for rendering frames of
 /// it afterwards.
 fn scratch_file() -> std::path::PathBuf {
