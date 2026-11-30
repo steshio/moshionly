@@ -705,7 +705,9 @@ impl Shell {
     }
 
     /// Images, videos and sound dropped on the window are placed where
-    /// they were dropped.
+    /// they were dropped, when that is known (see
+    /// [`drop_point`](Self::drop_point)), and in the middle of the scene
+    /// otherwise.
     fn dropped_files(&mut self, ctx: &Context) {
         let dropped: Vec<std::path::PathBuf> = ctx.input(|i| {
             i.raw
@@ -719,8 +721,8 @@ impl Shell {
             .map(std::path::PathBuf::as_path)
             .filter(|path| is_image(path))
             .collect();
+        let at = self.drop_point(ctx);
         if !images.is_empty() {
-            let at = self.pointer;
             self.import_images(&images, at);
         }
         let media: Vec<&std::path::Path> = dropped
@@ -729,13 +731,30 @@ impl Shell {
             .filter(|path| is_media(path))
             .collect();
         if !media.is_empty() {
-            let at = self.pointer;
             self.import_media(&media, at);
         }
         // A project dropped on the window is opened.
         if let Some(project) = dropped.iter().find(|path| is_project(path)) {
             self.request(FileAction::Open(Some(project.clone())));
         }
+    }
+
+    /// Where files dropped this frame land on the canvas: under the
+    /// pointer, when the window knows where it is and that is on the open
+    /// canvas (not on a panel). `None` otherwise, and they go in the middle
+    /// of the scene.
+    ///
+    /// Systems tell the window little during a drag from the file manager:
+    /// the drop event carries no position on any of them, and the pointer
+    /// is often not followed while the drag lasts. So the position is the
+    /// pointer's as the window last saw it, this frame included, which may
+    /// be none at all.
+    fn drop_point(&self, ctx: &Context) -> Option<Pos2> {
+        let canvas = self.canvas?;
+        let open = self.clear.unwrap_or(canvas);
+        ctx.input(|i| i.pointer.hover_pos())
+            .filter(|at| open.contains(*at))
+            .map(|at| self.camera.screen_to_world(canvas, at))
     }
 
     /// Asks for images and places them on the current artboard.

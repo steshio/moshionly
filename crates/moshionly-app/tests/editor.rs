@@ -1765,3 +1765,90 @@ fn the_top_bar_moves_and_maximises_the_window() {
     }
     assert!(maximises(&asked), "{asked:?}");
 }
+
+/// A file dropped on the window.
+#[derive(Debug)]
+struct Dropped(std::path::PathBuf);
+
+impl egui::DroppedFile for Dropped {
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        std::fs::read(&self.0).map_err(|error| error.to_string())
+    }
+}
+
+/// The middle of the image layer `id`, in the scene's coordinates.
+fn image_center(harness: &Harness<'_, Shell>, id: &NodeId) -> Pos2 {
+    let document = harness.state().editor().document().clone();
+    let layer = document.get(id).unwrap().layer().unwrap().clone();
+    pos2(
+        (layer.x + layer.width / 2.0) as f32,
+        (layer.y + layer.height / 2.0) as f32,
+    )
+}
+
+/// Drops `file` on the window with the pointer last seen at `pointer`,
+/// or gone when `None`, in one frame. Returns the new image layer.
+fn drop_image(
+    harness: &mut Harness<'_, Shell>,
+    file: &std::path::Path,
+    pointer: Option<Pos2>,
+) -> NodeId {
+    let before = layers_of(harness, moshionly_core::NodeType::Image);
+    match pointer {
+        Some(at) => harness.hover_at(at),
+        None => harness.event(egui::Event::PointerGone),
+    }
+    harness
+        .input_mut()
+        .dropped_files
+        .push(std::sync::Arc::new(Dropped(file.to_path_buf())));
+    harness.run();
+    let after = layers_of(harness, moshionly_core::NodeType::Image);
+    let added: Vec<NodeId> = after
+        .into_iter()
+        .filter(|id| !before.contains(id))
+        .collect();
+    assert_eq!(added.len(), 1, "one image was added");
+    added[0].clone()
+}
+
+#[test]
+fn a_dropped_image_lands_under_the_pointer_when_it_is_known() {
+    let folder = scratch("drop-image");
+    let file = folder.join("dot.png");
+    std::fs::write(&file, png()).unwrap();
+    let mut harness = harness();
+    // A new project, so that nothing is copied next to the demo.
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::N);
+    harness.run();
+    let artboard = harness.state().editor().artboard().cloned().unwrap();
+    let scene = harness.state().editor().artboard_rect(&artboard).unwrap();
+
+    // Over the canvas: centred where it was dropped.
+    let target = scene.min + vec2(200.0, 300.0);
+    let at = screen(&harness, target);
+    let id = drop_image(&mut harness, &file, Some(at));
+    let center = image_center(&harness, &id);
+    assert!(
+        (center - (target - scene.min.to_vec2())).length() < 1.0,
+        "{center:?}"
+    );
+
+    // The window does not know where the pointer is: the middle of the
+    // scene.
+    let id = drop_image(&mut harness, &file, None);
+    let center = image_center(&harness, &id);
+    let middle = pos2(scene.width() / 2.0, scene.height() / 2.0);
+    assert!((center - middle).length() < 1.0, "{center:?}");
+
+    // Over a panel, not the canvas: the middle too.
+    let panel = harness.get_by_label("Layers").rect().center();
+    let id = drop_image(&mut harness, &file, Some(panel));
+    let center = image_center(&harness, &id);
+    assert!((center - middle).length() < 1.0, "{center:?}");
+    let _ = std::fs::remove_dir_all(&folder);
+}
