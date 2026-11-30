@@ -407,6 +407,43 @@ fn a_press_held_still_moves_nothing() {
 }
 
 #[test]
+fn a_plain_click_after_command_clicks_selects_only_that_row() {
+    let mut harness = harness();
+    // Open the card's row, then let go of the selection.
+    harness
+        .state_mut()
+        .editor_mut()
+        .selection
+        .select(NodeId::from("dot"));
+    harness.run();
+    harness.key_press(Key::Escape);
+    harness.run();
+    assert!(selection(&harness).is_empty());
+    // The rows of the layer list come before the timeline's.
+    let row = |harness: &Harness<'_, Shell>, name: &str| {
+        harness
+            .get_all_by_label(name)
+            .next()
+            .unwrap_or_else(|| panic!("no row named {name}"))
+            .rect()
+            .center()
+    };
+    let accent = row(&harness, "Accent");
+    command_click(&mut harness, accent);
+    let title = row(&harness, "Title");
+    command_click(&mut harness, title);
+    assert_eq!(selection(&harness), ["accent", "title"]);
+    // ⌘ is up again: a plain click selects that row alone, and the next
+    // one too.
+    let raised = row(&harness, "Raised");
+    click(&mut harness, raised);
+    assert_eq!(selection(&harness), ["raised"]);
+    let dot = row(&harness, "Dot");
+    click(&mut harness, dot);
+    assert_eq!(selection(&harness), ["dot"]);
+}
+
+#[test]
 fn shape_shortcuts_update_the_toolbar_shape() {
     let mut harness = harness();
     assert_eq!(harness.state().tool(), moshionly_app::shell::Tool::Select);
