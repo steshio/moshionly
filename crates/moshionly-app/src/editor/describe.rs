@@ -143,7 +143,17 @@ fn named_label_at<'a>(text: &'a str, ty: &str) -> Option<(&'a str, usize)> {
         return None;
     }
     let after_id = after_type[id_length + 1..].strip_prefix(" (")?;
-    let name_length = after_id.find(')')?;
+    // The name may hold brackets of its own, as in "Icon (24px)": the
+    // label ends at the bracket that closes the one before the name.
+    let mut depth = 1;
+    let name_length = after_id.char_indices().find_map(|(at, c)| {
+        match c {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            _ => {}
+        }
+        (depth == 0).then_some(at)
+    })?;
     let name = after_id[..name_length].trim();
     if name.is_empty() {
         return None;
@@ -283,6 +293,11 @@ mod tests {
         assert_eq!(
             readable(&document, "subtext \"a\" (b)"),
             "subtext \"a\" (b)"
+        );
+        // A name with brackets of its own is kept whole.
+        assert_eq!(
+            readable(&document, "rect \"abc\" (Icon (24px)) is not a layer"),
+            "“Icon (24px)” is not a layer"
         );
     }
 
