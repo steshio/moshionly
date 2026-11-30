@@ -487,8 +487,28 @@ impl Session {
 
     /// Writes the document to `path`, which becomes the project file.
     pub fn save_as(&mut self, path: impl Into<PathBuf>) -> Result<(), SaveError> {
+        self.save_as_named(path, None)
+    }
+
+    /// [`save_as`](Self::save_as), giving the project the name `name` in
+    /// the same go when there is one. When the file cannot be written,
+    /// nothing changes: not the name, not the file, not whether there are
+    /// unsaved changes.
+    pub fn save_as_named(
+        &mut self,
+        path: impl Into<PathBuf>,
+        name: Option<String>,
+    ) -> Result<(), SaveError> {
         let path = absolute(path.into());
-        io::save(&self.document, &path)?;
+        match name.filter(|name| *name != self.document.name) {
+            Some(name) => {
+                let mut named = (*self.document).clone();
+                named.name.clone_from(&name);
+                io::save(&named, &path)?;
+                self.rename(name);
+            }
+            None => io::save(&self.document, &path)?,
+        }
         self.path = Some(path);
         self.saved_revision = Some(self.revision);
         Ok(())
@@ -1039,6 +1059,39 @@ mod tests {
         assert_eq!(*reopened.document(), *session.document());
         assert_eq!(reopened.document().name, "Renamed");
         assert!(!reopened.has_unsaved_changes());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_save_as_that_fails_changes_nothing() {
+        let dir = std::env::temp_dir().join(format!(
+            "moshionly-agent-session-{}-{}",
+            std::process::id(),
+            NodeId::generate()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.moshi");
+        let mut session = session();
+        session.save_as(&file).unwrap();
+        let name = session.document().name.clone();
+        // A file where a folder should be: the write fails.
+        let blocked = dir.join("a.moshi").join("b.moshi");
+        assert!(
+            session
+                .save_as_named(&blocked, Some("b".to_owned()))
+                .is_err()
+        );
+        assert_eq!(session.document().name, name);
+        assert_eq!(session.path(), Some(file.as_path()));
+        assert!(!session.has_unsaved_changes());
+
+        // One that works renames and saves at once, and stays clean.
+        let other = dir.join("b.moshi");
+        session.save_as_named(&other, Some("b".to_owned())).unwrap();
+        assert_eq!(session.document().name, "b");
+        assert_eq!(session.path(), Some(other.as_path()));
+        assert!(!session.has_unsaved_changes());
+        assert_eq!(Session::open(&other).unwrap().document().name, "b");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
