@@ -712,6 +712,40 @@ fn the_points_of_a_custom_curve_are_dragged_in_the_drawing() {
     let handle = harness.get_by_label("Curve point 2").rect().center();
     drag(&mut harness, handle, handle - vec2(800.0, 0.0));
     assert_eq!(points(&harness)[2], 0.0);
+
+    // A click on a point, without a move, changes nothing, even where the
+    // point is not on hundredths.
+    let odd = moshionly_core::Easing::Bezier {
+        x1: 0.333,
+        y1: 0.1,
+        x2: 0.25,
+        y2: 1.0,
+    };
+    harness
+        .state_mut()
+        .editor_mut()
+        .apply(
+            "Odd curve",
+            &[moshionly_core::Edit::set(
+                "count",
+                "easing",
+                serde_json::to_value(odd).unwrap(),
+            )],
+        )
+        .unwrap();
+    harness.run();
+    let handle = harness.get_by_label("Curve point 1").rect().center();
+    harness.hover_at(handle);
+    harness.drag_at(handle);
+    harness.step();
+    harness.drop_at(handle);
+    harness.run();
+    assert_eq!(points(&harness), [0.333, 0.1, 0.25, 1.0]);
+    assert_eq!(
+        harness.state().editor().undo_label().as_deref(),
+        Some("Undo Odd curve"),
+        "no undo step for a click"
+    );
 }
 
 /// Where the animation made from scratch is saved, for rendering frames of

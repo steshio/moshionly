@@ -199,6 +199,9 @@ struct Held {
     range: (f64, f64),
     /// Where the point was from the pointer when it was grabbed.
     grab: Vec2,
+    /// Where the pointer went down. Until it leaves this spot the curve
+    /// stays as it is, so a click on a point changes nothing.
+    press: Pos2,
 }
 
 /// What was done in the drawing of a custom curve.
@@ -234,6 +237,8 @@ pub(super) fn curve_preview(ui: &mut Ui, easing: &Easing) -> CurveDrag {
     let mut out = CurveDrag::default();
     let mut shown = *easing;
     let mut active = [false; 2];
+    // A point is being dragged, or its drag ends, on this frame.
+    let mut holding = false;
     if let Easing::Bezier { x1, y1, x2, y2 } = *easing {
         let mut controls = [(x1, y1), (x2, y2)];
         for (which, control) in [(x1, y1), (x2, y2)].into_iter().enumerate() {
@@ -253,13 +258,21 @@ pub(super) fn curve_preview(ui: &mut Ui, easing: &Easing) -> CurveDrag {
                 && let Some(pointer) = response.interact_pointer_pos()
             {
                 let grab = at - pointer;
-                ui.data_mut(|d| d.insert_temp(id, Held { range, grab }));
+                let held = Held {
+                    range,
+                    grab,
+                    press: pointer,
+                };
+                ui.data_mut(|d| d.insert_temp(id, held));
             }
             let grabbed: Option<Held> = ui.data(|d| d.get_temp(id));
+            if response.dragged() {
+                ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+            }
             if response.dragged()
                 && let (Some(pointer), Some(grabbed)) = (response.interact_pointer_pos(), grabbed)
+                && pointer != grabbed.press
             {
-                ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
                 let to = control_point(from_screen(rect, grabbed.range, pointer + grabbed.grab));
                 if to != control {
                     controls[which] = to;
@@ -272,8 +285,14 @@ pub(super) fn curve_preview(ui: &mut Ui, easing: &Easing) -> CurveDrag {
                 ui.data_mut(|d| d.remove::<Held>(id));
                 out.finished = true;
             }
+            holding |= response.dragged() || response.drag_stopped();
             active[which] = response.hovered() || response.dragged();
         }
+    }
+    // A drag that ended unseen (the action was deleted or deselected while
+    // the button was down) leaves nothing behind to freeze the next curve.
+    if !holding {
+        ui.data_mut(|d| d.remove::<Held>(id));
     }
 
     let painter = ui.painter_at(outer);
