@@ -1142,6 +1142,55 @@ fn saving_in_another_folder_takes_the_images_along() {
 }
 
 #[test]
+fn an_image_beside_the_old_project_goes_into_assets_too() {
+    let folder = scratch("save-as-beside");
+    let _ = std::fs::remove_dir_all(&folder);
+    // The image sits right next to the old project file, not in assets.
+    let original = folder.join("a/project.moshi");
+    std::fs::create_dir_all(original.parent().unwrap()).unwrap();
+    std::fs::write(folder.join("a/photo.png"), png()).unwrap();
+    std::fs::write(
+        &original,
+        r#"{"format":"moshionly","version":1,"name":"Photo","nodes":[
+        {"id":"scene","parent":null,"index":"a0","type":"artboard","width":1080,"height":1080},
+        {"id":"photo","parent":"scene","index":"a0","type":"image","x":100,"y":100,"width":200,"height":100,"source":"photo.png"}
+        ]}"#,
+    )
+    .unwrap();
+    let mut harness = harness_on(&original);
+    let copy = folder.join("b/copy.moshi");
+    save_as(&mut harness, &copy);
+    assert_eq!(
+        std::fs::read(folder.join("b/assets/photo.png")).unwrap(),
+        png()
+    );
+    assert!(!folder.join("b/photo.png").exists(), "not beside the file");
+    let reread = moshionly_core::io::load(&copy).unwrap();
+    assert_eq!(source_in(&reread, "photo"), "assets/photo.png");
+
+    // A plain save to the same file moves nothing.
+    let before: Vec<_> = std::fs::read_dir(folder.join("b/assets"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    let card = screen(&harness, pos2(200.0, 150.0));
+    click(&mut harness, card);
+    harness.key_press(Key::ArrowRight);
+    harness.run();
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::S);
+    harness.run();
+    assert!(!harness.state().editor().has_unsaved_changes());
+    let after: Vec<_> = std::fs::read_dir(folder.join("b/assets"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(before, after);
+    let reread = moshionly_core::io::load(&copy).unwrap();
+    assert_eq!(source_in(&reread, "photo"), "assets/photo.png");
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+#[test]
 fn undo_after_saving_elsewhere_does_not_point_images_back() {
     let folder = scratch("save-as-undo");
     let _ = std::fs::remove_dir_all(&folder);

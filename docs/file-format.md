@@ -1262,6 +1262,8 @@ The `source` of an `image` layer is one of:
 
 Keeping images in or below the project's folder and using relative paths makes the project portable. Web addresses are not loaded.
 
+The app keeps a saved project's files with it, always the same way. An image, video or sound you add to a saved project is copied into the `assets` folder next to its file. When a project is saved as a new file (Save As, or the first save of a new project), every image, video and sound file it uses that is not already in the new file's folder, or a folder inside it, is copied into the `assets` folder there, and the project points at the copy as `assets/<name>`. A copy keeps its file's name, or becomes `photo 2.png`, `photo 3.png` and so on when a different file already has that name there. Files already in the new file's folder keep their place. A plain Save to the same file moves nothing.
+
 ## Video and sound
 
 A `video` layer plays the frames of a video file, and an `audio` item plays sound on an artboard's timeline:

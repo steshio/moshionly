@@ -4,10 +4,12 @@
 //! A saved project is meant to be self-contained: the files its image and
 //! video layers and its audio items play sit in its folder (imports put
 //! them in `assets/`), and they are named relative to the project file, so
-//! the folder can be moved or shared as a whole. Saving the project in
-//! another folder, and pasting layers or sound into another project, keep
-//! that true: the files are copied along and the nodes point at the
-//! copies.
+//! the folder can be moved or shared as a whole. Saving the project as
+//! another file, and pasting layers or sound into another project, keep
+//! that true, always the same way: a file already in the new project's
+//! folder (or a folder in it) keeps its place, and any other file is
+//! copied into the `assets/` folder next to the project file, and the
+//! nodes point at the copies.
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -54,9 +56,10 @@ fn canonical(path: &Path) -> PathBuf {
     path.canonicalize().unwrap_or_else(|_| path.to_owned())
 }
 
-/// Whether two project files are in the same folder.
-pub fn same_folder(a: &Path, b: &Path) -> bool {
-    canonical(folder_of(a)) == canonical(folder_of(b))
+/// Whether two paths name the same project file, which need not exist
+/// yet.
+pub fn same_file(a: &Path, b: &Path) -> bool {
+    a.file_name() == b.file_name() && canonical(folder_of(a)) == canonical(folder_of(b))
 }
 
 /// `file` relative to `folder`, written with `/` as a source is, when it is
@@ -173,10 +176,12 @@ fn same_content(file: &Path, other: &Path, length: u64) -> std::io::Result<bool>
     Ok(true)
 }
 
-/// The source that plays the same file from a project saved as `to`,
-/// copying the file into its folder when it is not there already. `from`
-/// is the project file `source` is relative to now, if any. `Ok(None)` when
-/// the source needs no change: a `data:` URI or a link.
+/// The source that plays the same file from a project saved as `to`. A
+/// file in that project's folder, or a folder in it, keeps its place; any
+/// other file is copied into the `assets` folder there, under its own name
+/// or the first free one beside it (`photo 2.png`). `from` is the project
+/// file `source` is relative to now, if any. `Ok(None)` when the source
+/// needs no change: a `data:` URI or a link.
 fn follow(source: &str, from: Option<&Path>, to: &Path) -> Result<Option<String>, String> {
     let Some(file) = asset_file(source, from) else {
         return Ok(None);
@@ -185,17 +190,9 @@ fn follow(source: &str, from: Option<&Path>, to: &Path) -> Result<Option<String>
     if let Some(inside) = relative_source(&file, target) {
         return Ok(Some(inside));
     }
-    // A relative source keeps its place in the folder, so that sources do
-    // not change unless a name is taken; anything else goes in `assets`.
-    let kept = from
-        .filter(|_| Path::new(source.trim()).is_relative())
-        .and_then(|from| relative_source(&file, folder_of(from)));
-    let preferred = match kept {
-        Some(relative) => target.join(relative),
-        None => target
-            .join(ASSETS_FOLDER)
-            .join(file.file_name().unwrap_or(std::ffi::OsStr::new("file"))),
-    };
+    let preferred = target
+        .join(ASSETS_FOLDER)
+        .join(file.file_name().unwrap_or(std::ffi::OsStr::new("file")));
     let copy = copy_to(&file, &preferred).map_err(|error| {
         format!(
             "Could not copy {} into the project's folder: {}.",
@@ -225,8 +222,9 @@ pub struct Gathered {
 /// the document was saved as until now, or `None` for a project never
 /// saved.
 ///
-/// Files already in that folder are only named relative to it. Embedded
-/// images (`data:` URIs) stay as they are.
+/// Files already in that folder, or a folder in it, are only named
+/// relative to it; every other file goes into its `assets` folder, wherever
+/// it was before. Embedded images (`data:` URIs) stay as they are.
 pub fn gather_files(document: &Document, from: Option<&Path>, to: &Path) -> Gathered {
     let mut gathered = Gathered::default();
     let mut followed: HashMap<&str, Option<String>> = HashMap::new();
@@ -401,6 +399,57 @@ mod tests {
     }
 
     #[test]
+    fn files_from_outside_the_new_folder_always_go_into_assets() {
+        let root = scratch("always-assets");
+        let (a, b) = (root.join("a"), root.join("b"));
+        // Next to the old project, in a folder of its own there, and one
+        // from elsewhere with the same name as the first.
+        write(&a.join("photo.png"), b"beside");
+        write(&a.join("images/deep/logo.png"), b"logo");
+        write(&root.join("downloads/photo.png"), b"elsewhere");
+        // Already in the new project's folder: it stays where it is.
+        write(&b.join("shared/badge.png"), b"badge");
+        let elsewhere = root.join("downloads/photo.png");
+        let doc = document(&[
+            "photo.png",
+            "images/deep/logo.png",
+            elsewhere.to_str().unwrap(),
+            "../b/shared/badge.png",
+        ]);
+        let gathered = gather_files(&doc, Some(&a.join("p.moshi")), &b.join("q.moshi"));
+        assert!(gathered.problems.is_empty(), "{:?}", gathered.problems);
+        assert_eq!(
+            sources(&doc, &gathered.edits),
+            [
+                "assets/photo.png",
+                "assets/logo.png",
+                "assets/photo 2.png",
+                "shared/badge.png",
+            ]
+        );
+        assert_eq!(
+            std::fs::read(b.join("assets/photo.png")).unwrap(),
+            b"beside"
+        );
+        assert_eq!(
+            std::fs::read(b.join("assets/photo 2.png")).unwrap(),
+            b"elsewhere"
+        );
+        assert!(!b.join("photo.png").exists(), "nothing lands beside it");
+        assert!(!b.join("images").exists());
+        // Saving again in the same place finds the copies and changes
+        // nothing more.
+        let saved = {
+            let mut saved = doc.clone();
+            saved.apply(&gathered.edits).unwrap();
+            saved
+        };
+        let again = gather_files(&saved, Some(&b.join("q.moshi")), &b.join("r.moshi"));
+        assert_eq!(again, Gathered::default());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn a_first_save_takes_images_in_by_their_full_path() {
         let root = scratch("first");
         let photo = root.join("downloads/photo.png");
@@ -553,11 +602,15 @@ mod tests {
         assert!(!is_data_uri("assets/data.png"));
         assert!(!is_data_uri("dat"));
         assert_eq!(asset_file("data:image/png;base64,AAAA", None), None);
-        assert!(same_folder(
+        assert!(same_file(
+            Path::new("/x/y/a.moshi"),
+            Path::new("/x/y/a.moshi")
+        ));
+        assert!(!same_file(
             Path::new("/x/y/a.moshi"),
             Path::new("/x/y/b.moshi")
         ));
-        assert!(!same_folder(
+        assert!(!same_file(
             Path::new("/x/y/a.moshi"),
             Path::new("/x/z/a.moshi")
         ));

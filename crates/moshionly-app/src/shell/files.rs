@@ -280,17 +280,17 @@ impl Shell {
         }
     }
 
-    /// Before the project is saved as `path`: when that is in another
-    /// folder, or the project was never saved, copies the images, videos
-    /// and sound it uses into that folder and points the nodes at the
-    /// copies, as one undo step, so that the saved project is complete on
-    /// its own. Says which files could not be copied. Returns whether the
-    /// step was made.
+    /// Before the project is saved as `path`, a file other than its own
+    /// (or the project was never saved): copies the images, videos and
+    /// sound it uses that are not in that file's folder yet into the
+    /// `assets` folder there, and points the nodes at the copies, as one
+    /// undo step, so that the saved project is complete on its own. Says
+    /// which files could not be copied. Returns whether the step was made.
     fn gather_files(&mut self, path: &Path) -> bool {
         let from = self.editor.session().path();
         if from
             .as_deref()
-            .is_some_and(|from| assets::same_folder(from, path))
+            .is_some_and(|from| assets::same_file(from, path))
         {
             return false;
         }
