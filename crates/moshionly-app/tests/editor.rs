@@ -849,6 +849,80 @@ fn a_gradient_filled_layer_can_be_selected() {
     assert!(harness.query_by_label("Gradient stop 2 colour").is_some());
 }
 
+/// The fill of a layer, as the document has it.
+fn fill_of(harness: &Harness<'_, Shell>, id: &str) -> moshionly_core::model::Paint {
+    let document = harness.state().editor().document().clone();
+    document
+        .get(&NodeId::from(id))
+        .unwrap()
+        .data
+        .fill()
+        .cloned()
+        .unwrap()
+}
+
+#[test]
+fn each_gradient_stop_shows_its_position_at_the_narrowest_inspector() {
+    let mut harness = harness();
+    let narrowest = theme::Theme::of_ctx(&harness.ctx).size.panel_min;
+    harness.state_mut().panels_mut().right = narrowest;
+    harness
+        .state_mut()
+        .editor_mut()
+        .selection
+        .select(NodeId::from("accent"));
+    harness.run();
+    harness.run();
+
+    let theme = theme::Theme::of_ctx(&harness.ctx);
+    let shell = harness.state();
+    let inspector = moshionly_app::shell::ShellLayout::arrange(
+        harness.ctx.content_rect(),
+        &shell.settings().panels,
+        &theme.size,
+        shell.settings().layout,
+    )
+    .right;
+    assert_eq!(inspector.width(), narrowest);
+    // The widest position there is, as the field writes it.
+    let widest = harness.ctx.fonts_mut(|fonts| {
+        fonts
+            .layout_no_wrap("100%".to_owned(), theme.body(), egui::Color32::WHITE)
+            .size()
+            .x
+    });
+    for (stop, value) in [(1, 0.0), (2, 100.0)] {
+        let name = format!("Gradient stop {stop} position");
+        let position = field(&harness, &name);
+        assert_eq!(position.accesskit_node().numeric_value(), Some(value));
+        let rect = position.rect();
+        let colour = harness
+            .get_by_label(&format!("Gradient stop {stop} colour"))
+            .rect();
+        assert!(
+            inspector.contains_rect(rect) && inspector.contains_rect(colour),
+            "stop {stop} fits in the inspector: {rect:?} {colour:?} in {inspector:?}"
+        );
+        assert!(
+            rect.width() - 2.0 * theme.space.sm >= widest,
+            "\"100%\" fits in the position field: {rect:?}"
+        );
+        assert!(rect.right() < colour.left(), "the position comes first");
+    }
+
+    // Typing a position moves the stop; it cannot pass its neighbour.
+    type_into(&mut harness, "Gradient stop 1 position", "30");
+    let moshionly_core::model::Paint::Gradient(gradient) = fill_of(&harness, "accent") else {
+        panic!("still a gradient");
+    };
+    assert_eq!(gradient.stops()[0].offset, 0.3);
+    type_into(&mut harness, "Gradient stop 2 position", "10");
+    let moshionly_core::model::Paint::Gradient(gradient) = fill_of(&harness, "accent") else {
+        panic!("still a gradient");
+    };
+    assert_eq!(gradient.stops()[1].offset, 0.3);
+}
+
 /// The opacity of a layer, as the document has it.
 fn opacity(harness: &Harness<'_, Shell>, id: &str) -> f64 {
     let document = harness.state().editor().document().clone();
