@@ -239,14 +239,15 @@ impl Shell {
     fn save_to(&mut self, path: PathBuf) -> bool {
         let path = std::path::absolute(&path).unwrap_or(path);
         let gathered = self.gather_files(&path);
-        // An untitled project takes the name of its file.
+        // A project without a name of its own takes the new file's.
         let stem = path
             .file_stem()
             .map(|stem| stem.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let untitled = matches!(self.editor.document().name.trim(), "" | "Untitled");
+        let old_file = self.editor.session().path();
+        let rename = takes_file_name(&self.editor.document().name, old_file.as_deref());
         let result = self.editor.session().write(|session| {
-            if untitled && !stem.is_empty() {
+            if rename && !stem.is_empty() {
                 session.rename(stem);
             }
             session.save_as(&path)
@@ -493,6 +494,20 @@ impl Shell {
 /// copies next to a newly saved project file.
 const GATHERED: &str = "Copy files into the project";
 
+/// Whether a project named `name`, saved as `old_file` until now (or never
+/// saved), takes the name of the file it is saved as next: when it is
+/// still untitled, or its name is its old file's. A name the person gave
+/// it, other than the file's, stays.
+fn takes_file_name(name: &str, old_file: Option<&Path>) -> bool {
+    let name = name.trim();
+    if matches!(name, "" | "Untitled") {
+        return true;
+    }
+    old_file
+        .and_then(Path::file_stem)
+        .is_some_and(|stem| stem.to_string_lossy().trim() == name)
+}
+
 /// A message as a sentence: a capital at the start.
 pub(super) fn sentence(message: &str) -> String {
     let mut chars = message.trim().chars();
@@ -532,6 +547,19 @@ mod tests {
         assert!(carry_on(Answer::Save, || true));
         // A save that fails or is cancelled stops the action.
         assert!(!carry_on(Answer::Save, || false));
+    }
+
+    #[test]
+    fn only_a_project_without_a_name_of_its_own_takes_the_file_name() {
+        let old = Some(Path::new("/work/q04b_a.moshi"));
+        assert!(takes_file_name("Untitled", None));
+        assert!(takes_file_name("  ", old));
+        assert!(takes_file_name("Untitled", old));
+        // Named after its old file: it follows the file.
+        assert!(takes_file_name("q04b_a", old));
+        // A name of its own stays.
+        assert!(!takes_file_name("Launch teaser", old));
+        assert!(!takes_file_name("Launch teaser", None));
     }
 
     #[test]

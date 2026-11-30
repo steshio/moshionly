@@ -568,6 +568,86 @@ fn projects_open_and_save_through_the_dialogs() {
     let _ = std::fs::remove_dir_all(&folder);
 }
 
+/// A project file `file` with one empty artboard, named `name`.
+fn named_project(file: &std::path::Path, name: &str) {
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(
+        file,
+        format!(
+            r#"{{"format":"moshionly","version":1,"name":"{name}","nodes":[
+            {{"id":"scene","parent":null,"index":"a0","type":"artboard","width":1080,"height":1080}}
+            ]}}"#
+        ),
+    )
+    .unwrap();
+}
+
+/// Saves the project in `harness` as `file` with Save As, in a folder
+/// that is there, as a dialog's is.
+fn save_as(harness: &mut Harness<'_, Shell>, file: &std::path::Path) {
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    harness.state_mut().set_dialogs(Box::new(FakeDialogs {
+        open: None,
+        save: Some(file.to_path_buf()),
+    }));
+    harness.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::S);
+    harness.run();
+    assert!(file.exists());
+}
+
+#[test]
+fn save_as_names_the_project_after_its_new_file_unless_it_has_its_own_name() {
+    let folder = scratch("save-as-names");
+    let _ = std::fs::remove_dir_all(&folder);
+    let title = |harness: &Harness<'_, Shell>| {
+        moshionly_app::app::window_title(
+            &harness.state().project_name(),
+            harness.state().editor().has_unsaved_changes(),
+        )
+    };
+    let saved_name = |file: &std::path::Path| moshionly_core::io::load(file).unwrap().name;
+
+    // Named after its old file, as a project saved once is: it follows
+    // the file, in the title, the top bar and the file itself.
+    let old = folder.join("q04b_a.moshi");
+    named_project(&old, "q04b_a");
+    let mut harness = harness_on(&old);
+    let new = folder.join("other/b04.moshi");
+    save_as(&mut harness, &new);
+    assert_eq!(harness.state().project_name(), "b04");
+    assert_eq!(title(&harness), "b04 – Moshionly");
+    assert!(
+        harness.query_by_label("Main menu: b04").is_some(),
+        "the top bar"
+    );
+    assert_eq!(saved_name(&new), "b04");
+    assert_eq!(
+        harness.state().settings().recent.first(),
+        Some(&std::path::absolute(&new).unwrap())
+    );
+    assert!(!harness.state().editor().has_unsaved_changes());
+
+    // A name of its own stays.
+    let draft = folder.join("draft.moshi");
+    named_project(&draft, "Launch teaser");
+    let mut harness = harness_on(&draft);
+    let last = folder.join("final.moshi");
+    save_as(&mut harness, &last);
+    assert_eq!(harness.state().project_name(), "Launch teaser");
+    assert_eq!(saved_name(&last), "Launch teaser");
+
+    // A new project takes its first file's name.
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::N);
+    harness.run();
+    assert_eq!(harness.state().project_name(), "Untitled");
+    let first = folder.join("teaser.moshi");
+    save_as(&mut harness, &first);
+    assert_eq!(harness.state().project_name(), "teaser");
+    assert_eq!(title(&harness), "teaser – Moshionly");
+    assert_eq!(saved_name(&first), "teaser");
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
 #[test]
 fn a_broken_file_is_refused_in_plain_words() {
     let folder = scratch("broken");
