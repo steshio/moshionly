@@ -443,6 +443,74 @@ fn a_plain_click_after_command_clicks_selects_only_that_row() {
     assert_eq!(selection(&harness), ["dot"]);
 }
 
+/// Puts `text` in the layer search, in place of what was there.
+fn search(harness: &mut Harness<'_, Shell>, text: &str) {
+    harness.get_by_label("Search").click();
+    harness.run();
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    harness.key_press(Key::Backspace);
+    harness.run();
+    if !text.is_empty() {
+        harness.get_by_label("Search").type_text(text);
+        harness.run();
+    }
+}
+
+#[test]
+fn searching_the_layers_after_a_cut_works() {
+    let mut harness = harness();
+    let rows = |harness: &Harness<'_, Shell>, name: &str| harness.query_all_by_label(name).count();
+    let contains = |harness: &Harness<'_, Shell>, id: &str| {
+        harness
+            .state()
+            .editor()
+            .document()
+            .contains(&NodeId::from(id))
+    };
+    // Into the card, and the dot cut with ⌘X.
+    let dot = screen(&harness, pos2(240.0 + 526.0, 340.0 + 326.0));
+    command_click(&mut harness, dot);
+    assert_eq!(selection(&harness), ["dot"]);
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::X);
+    harness.run();
+    assert!(!contains(&harness, "dot"), "the dot was cut");
+    assert_eq!(
+        harness.state().editor().undo_label().as_deref(),
+        Some("Undo Delete layer")
+    );
+    // Then into the layer search: what was cut is not found, the rest is.
+    let accents = rows(&harness, "Accent");
+    assert!(accents > 0, "the card's row is open");
+    search(&mut harness, "dot");
+    assert_eq!(rows(&harness, "Dot"), 0);
+    assert_eq!(rows(&harness, "Accent"), accents - 1, "only matches show");
+    search(&mut harness, "acc");
+    assert_eq!(rows(&harness, "Accent"), accents);
+    // Undo brings the dot back while the search is open, and it is found.
+    harness.key_press(Key::Escape);
+    harness.run();
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    harness.run();
+    assert!(contains(&harness, "dot"));
+    search(&mut harness, "dot");
+    assert!(rows(&harness, "Dot") > 0);
+
+    // The whole card, with its layers and the actions that animate them,
+    // and a search that finds what is left.
+    search(&mut harness, "");
+    harness.key_press(Key::Escape);
+    harness.run();
+    let card = screen(&harness, pos2(400.0, 650.0));
+    click(&mut harness, card);
+    assert_eq!(selection(&harness), ["card"]);
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::X);
+    harness.run();
+    assert!(!contains(&harness, "card"));
+    search(&mut harness, "a");
+    assert_eq!(rows(&harness, "Accent"), 0);
+    assert!(rows(&harness, "Launch day") > 0);
+}
+
 #[test]
 fn shape_shortcuts_update_the_toolbar_shape() {
     let mut harness = harness();
