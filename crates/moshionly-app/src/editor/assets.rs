@@ -57,9 +57,33 @@ fn canonical(path: &Path) -> PathBuf {
 }
 
 /// Whether two paths name the same project file, which need not exist
-/// yet.
+/// yet. When both exist they are compared as files, so that on a disk that
+/// ignores case (the Mac's, usually) `Teaser.moshi` is `teaser.moshi`.
 pub fn same_file(a: &Path, b: &Path) -> bool {
-    a.file_name() == b.file_name() && canonical(folder_of(a)) == canonical(folder_of(b))
+    match (a.exists(), b.exists()) {
+        (true, true) => same_existing_file(a, b),
+        // One is there and the other is not: two different files.
+        (true, false) | (false, true) => false,
+        (false, false) => {
+            a.file_name() == b.file_name() && canonical(folder_of(a)) == canonical(folder_of(b))
+        }
+    }
+}
+
+/// Whether two files that both exist are one and the same.
+#[cfg(unix)]
+fn same_existing_file(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    match (std::fs::metadata(a), std::fs::metadata(b)) {
+        (Ok(a), Ok(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
+        _ => canonical(a) == canonical(b),
+    }
+}
+
+/// Whether two files that both exist are one and the same.
+#[cfg(not(unix))]
+fn same_existing_file(a: &Path, b: &Path) -> bool {
+    canonical(a) == canonical(b)
 }
 
 /// `file` relative to `folder`, written with `/` as a source is, when it is
@@ -614,5 +638,19 @@ mod tests {
             Path::new("/x/y/a.moshi"),
             Path::new("/x/z/a.moshi")
         ));
+    }
+
+    #[test]
+    fn a_project_file_that_exists_is_compared_as_a_file() {
+        let root = scratch("same-file");
+        let file = root.join("teaser.moshi");
+        write(&file, b"{}");
+        assert!(same_file(&file, &root.join("./teaser.moshi")));
+        // The same name in other letters is the same file where the disk
+        // ignores case (the Mac's, usually), and another file elsewhere.
+        let other_case = root.join("Teaser.moshi");
+        assert_eq!(same_file(&file, &other_case), other_case.exists());
+        assert!(!same_file(&file, &root.join("trailer.moshi")));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
