@@ -401,9 +401,10 @@ fn choosing(
             setup.choices.transparent = transparent;
         }
     } else {
-        checkbox.on_disabled_hover_text("MP4 can't be transparent. Use PNG, WebM or ProRes.");
+        let note = transparency_note(format);
+        checkbox.on_disabled_hover_text(&note);
         ui.label(
-            RichText::new("MP4 can't be transparent. Use PNG, WebM or ProRes.")
+            RichText::new(&note)
                 .font(theme.small())
                 .color(c.text_secondary),
         );
@@ -646,6 +647,30 @@ fn failed(ui: &mut Ui, message: &str) -> Option<Action> {
     action
 }
 
+/// Why `format` cannot be transparent, and which formats can, as the
+/// exporter knows them: "MP4 can't be transparent. PNG, GIF, … can."
+fn transparency_note(format: Format) -> String {
+    let can: Vec<&str> = Format::ALL
+        .into_iter()
+        .filter(|other| other.supports_transparency())
+        .map(Format::label)
+        .collect();
+    format!(
+        "{} can't be transparent. {} can.",
+        format.label(),
+        listed(&can)
+    )
+}
+
+/// Words in a list people read: "a", "a and b", "a, b and c".
+fn listed(words: &[&str]) -> String {
+    match words {
+        [] => String::new(),
+        [one] => (*one).to_owned(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
 /// The file or folder name of an export, in quotes.
 fn job_name(path: &std::path::Path) -> String {
     let name = path.file_name().map_or_else(
@@ -668,4 +693,20 @@ fn sentence(message: &str) -> String {
         text.push('.');
     }
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_mp4_note_names_the_formats_that_can_be_transparent() {
+        assert_eq!(
+            transparency_note(Format::Mp4),
+            "MP4 can't be transparent. PNG, PNG sequence, GIF, WebM, ProRes 4444 and Lottie can."
+        );
+        assert_eq!(listed(&[]), "");
+        assert_eq!(listed(&["WebM"]), "WebM");
+        assert_eq!(listed(&["GIF", "WebM"]), "GIF and WebM");
+    }
 }

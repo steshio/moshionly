@@ -1881,3 +1881,24 @@ fn toasts_name_layers_instead_of_ids() {
         .to_string();
     assert_eq!(shown, "“Accent” is not a component");
 }
+
+#[test]
+fn mp4_says_which_formats_can_be_transparent() {
+    let mut harness = harness();
+    harness.state_mut().open_export_dialog();
+    harness
+        .state_mut()
+        .export_setup_mut()
+        .unwrap()
+        .choices
+        .set_format(moshionly_export::Format::Mp4);
+    harness.run();
+    let note =
+        "MP4 can't be transparent. PNG, PNG sequence, GIF, WebM, ProRes 4444 and Lottie can.";
+    assert_eq!(harness.query_all_by_label(note).count(), 1);
+    // The way out is kept when WebM can be written here.
+    let webm = moshionly_export::availability()
+        .iter()
+        .any(|a| a.format == moshionly_export::Format::WebM && a.is_available());
+    assert_eq!(harness.query_by_label("Switch to WebM").is_some(), webm);
+}
