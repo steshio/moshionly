@@ -8,10 +8,10 @@ use egui_kittest::{Harness, kittest::Queryable as _};
 use moshionly_agent::SessionHandle;
 use moshionly_app::{
     settings::Settings,
-    shell::{Shell, Tool},
+    shell::{InspectorTab, Shell, Tool},
     theme,
 };
-use moshionly_core::NodeId;
+use moshionly_core::{Easing, Edit, NodeId};
 use moshionly_render::{AssetLoader, FontLibrary, Renderer};
 
 /// The demo project that comes with the engine.
@@ -56,6 +56,28 @@ fn click(harness: &mut Harness<'_, Shell>, at: Pos2) {
     harness.hover_at(at);
     harness.drag_at(at);
     harness.drop_at(at);
+    harness.run();
+}
+
+/// Two clicks at `at`, a few frames apart: a double click.
+fn double_click(harness: &mut Harness<'_, Shell>, at: Pos2) {
+    // Half a second after any earlier click, so this is not a triple click.
+    for _ in 0..30 {
+        harness.step();
+    }
+    harness.hover_at(at);
+    harness.step();
+    for _ in 0..2 {
+        for pressed in [true, false] {
+            harness.event(Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            });
+            harness.step();
+        }
+    }
     harness.run();
 }
 
@@ -233,4 +255,116 @@ fn keys_typed_into_a_number_field_go_into_it() {
     harness.run();
     assert_eq!(shown(&harness), before, "no shortcut ran");
     assert_eq!(position(&harness, "card"), (240.0, 340.0));
+}
+
+#[test]
+fn a_double_click_on_a_number_field_types_into_it() {
+    let mut harness = harness();
+    let card = screen(&harness, pos2(400.0, 650.0));
+    click(&mut harness, card);
+    let before = shown(&harness);
+    // Anywhere on the field: its middle, and its label at the left edge.
+    for (at, typed, x) in [(0.5, "120", 120.0), (0.08, "90", 90.0)] {
+        let rect = harness.get_by_label("X").rect();
+        let point = pos2(rect.left() + rect.width() * at, rect.center().y + 5.0);
+        double_click(&mut harness, point);
+        type_keys(&mut harness, typed);
+        harness.run();
+        harness.key_press(Key::Enter);
+        harness.run();
+        assert_eq!(position(&harness, "card").0, x, "double click at {at}");
+    }
+    let after = shown(&harness);
+    assert_eq!(after.tool, before.tool);
+    assert_eq!(after.playhead, before.playhead);
+}
+
+/// Selects the action `id` and shows the Animate tab.
+fn select_action(harness: &mut Harness<'_, Shell>, id: &str) {
+    let shell = harness.state_mut();
+    let editor = shell.editor_mut();
+    let action = NodeId::from(id);
+    let target = editor
+        .document()
+        .get(&action)
+        .and_then(|node| node.target().cloned())
+        .expect("the action animates a layer");
+    editor.selection.select(target);
+    editor.set_actions([action]);
+    shell.inspector_mut().tab = InspectorTab::Animate;
+    harness.run();
+}
+
+#[test]
+fn a_double_click_on_a_curve_point_types_into_it() {
+    let mut harness = harness();
+    // The count-up action, with a custom curve.
+    let curve = Easing::Bezier {
+        x1: 0.25,
+        y1: 0.1,
+        x2: 0.25,
+        y2: 1.0,
+    };
+    harness
+        .state_mut()
+        .editor_mut()
+        .apply(
+            "Custom curve",
+            &[Edit::set(
+                "count",
+                "easing",
+                serde_json::to_value(curve).unwrap(),
+            )],
+        )
+        .unwrap();
+    select_action(&mut harness, "count");
+    let before = shown(&harness);
+    let rect = harness
+        .get_all_by_label("X")
+        .next()
+        .expect("the first point's X")
+        .rect();
+    double_click(&mut harness, pos2(rect.center().x, rect.center().y + 6.0));
+    type_keys(&mut harness, "0.2");
+    harness.run();
+    harness.key_press(Key::Enter);
+    harness.run();
+    let after = shown(&harness);
+    assert_eq!(after.playhead, before.playhead, "the playhead stayed");
+    assert_eq!(after.tool, before.tool);
+    let node = harness
+        .state()
+        .editor()
+        .document()
+        .get(&NodeId::from("count"))
+        .unwrap()
+        .clone();
+    assert_eq!(
+        node.data.easing().and_then(Easing::control_points),
+        Some([0.2, 0.1, 0.25, 1.0])
+    );
+}
+
+#[test]
+fn a_double_click_on_an_action_time_types_into_it() {
+    let mut harness = harness();
+    select_action(&mut harness, "count");
+    let before = shown(&harness);
+    let rect = harness.get_by_label("Length").rect();
+    double_click(&mut harness, pos2(rect.center().x, rect.bottom() - 3.0));
+    type_keys(&mut harness, "1.5");
+    harness.run();
+    harness.key_press(Key::Enter);
+    harness.run();
+    let after = shown(&harness);
+    assert_eq!(after.playhead, before.playhead, "the playhead stayed");
+    let node = harness
+        .state()
+        .editor()
+        .document()
+        .get(&NodeId::from("count"))
+        .unwrap()
+        .clone();
+    let (start, end) = node.data.span().unwrap();
+    assert_eq!(end - start, 1500.0);
 }

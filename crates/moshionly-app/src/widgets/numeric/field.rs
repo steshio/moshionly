@@ -3,8 +3,8 @@
 use std::ops::RangeInclusive;
 
 use egui::{
-    Align2, Color32, CursorIcon, Frame, Key, Modifiers, Rect, Response, Sense, Stroke, TextEdit,
-    Ui, Vec2, text::CCursorRange, text_edit::TextEditState,
+    Align2, CursorIcon, Frame, Key, Modifiers, Rect, Response, Sense, Stroke, TextEdit, Ui, Vec2,
+    text::CCursorRange, text_edit::TextEditState,
 };
 
 use super::expr::{ExprContext, evaluate, format_value};
@@ -293,25 +293,37 @@ impl<'a> NumericField<'a> {
                 }
             }
 
-            let text_height = ui.text_style_height(&egui::TextStyle::Body);
-            let edit_rect = Rect::from_min_max(
-                egui::pos2(content.left(), rect.center().y - text_height / 2.0),
-                egui::pos2(content.right(), rect.center().y + text_height / 2.0),
-            );
+            // The text field covers the whole field, label included, with
+            // its text where the value was. A click anywhere on the field
+            // while typing, such as the second click of a double click,
+            // lands in it and keeps the keyboard there; one that missed it
+            // would end the typing and send the next keys to the editor.
+            let inset = egui::Margin {
+                left: margin_points(content.left() - rect.left()),
+                right: margin_points(rect.right() - content.right()),
+                top: 0,
+                bottom: 0,
+            };
             let text_response = ui
                 .put(
-                    edit_rect,
+                    rect,
                     TextEdit::singleline(&mut edit.buffer)
                         .id(edit_id)
-                        .frame(Frame::NONE)
-                        .margin(egui::Margin::ZERO)
+                        .frame(Frame::NONE.inner_margin(inset))
                         .font(theme.body())
                         .text_color(c.text)
-                        .background_color(Color32::TRANSPARENT)
-                        .desired_width(edit_rect.width()),
+                        .align(Align2::LEFT_CENTER)
+                        .min_size(rect.size())
+                        .desired_width(rect.width()),
                 )
                 .accessible_name(self.name);
 
+            // A double click takes the whole number, as the click that
+            // opened the field did, not the part of it between the dots:
+            // what is typed next replaces it.
+            if text_response.double_clicked() {
+                edit.select_all = true;
+            }
             if edit.select_all {
                 text_response.request_focus();
                 let mut state = TextEditState::load(ui.ctx(), edit_id).unwrap_or_default();
@@ -433,6 +445,11 @@ fn step_multiplier(modifiers: Modifiers) -> f64 {
     } else {
         1.0
     }
+}
+
+/// A distance in points as a margin, which egui keeps in whole points.
+fn margin_points(points: f32) -> i8 {
+    points.round().clamp(0.0, f32::from(i8::MAX)) as i8
 }
 
 fn clamp(value: f64, range: &RangeInclusive<f64>) -> f64 {
