@@ -14,7 +14,7 @@ use egui::{Align, Context, Layout, Ui, UiBuilder};
 
 use super::Shell;
 use crate::{
-    chat::{Chat, ChatInputs, Focus},
+    chat::{AgentStatus, Chat, ChatInputs, Focus},
     theme::{Theme, icons},
     widgets::{IconButton, divider, empty_state, section_header},
 };
@@ -68,6 +68,7 @@ impl Shell {
         };
         let mcp_url = self.server.url();
         let dialogs = Some(self.dialogs.as_ref());
+        let (light, headline) = self.agent_status();
         let tools = &self.tools;
         let chat = self.chat.as_deref_mut();
         let rect = ui.available_rect_before_wrap();
@@ -87,10 +88,17 @@ impl Shell {
                         mcp_url,
                         focus,
                         dialogs,
+                        agents: Some(AgentStatus {
+                            light,
+                            headline: &headline,
+                        }),
                     },
                 );
                 if output.document_changed {
                     repaint(&ctx);
+                }
+                if output.connect_agent {
+                    self.open_connect_dialog();
                 }
                 ChatFrame {
                     close: output.close,

@@ -14,7 +14,7 @@ use egui_kittest::{Harness, kittest::Queryable as _};
 use moshionly_agent::{Host, SessionHandle, Tools};
 use moshionly_ai::{AiSettings, MemoryKeyStore, ProviderRegistry};
 use moshionly_app::chat::testing::{ScriptedSource, statuses};
-use moshionly_app::chat::{Chat, ChatInputs, Focus};
+use moshionly_app::chat::{AgentLight, AgentStatus, Chat, ChatInputs, Focus};
 use moshionly_app::theme;
 use moshionly_core::{Document, NodeId, build};
 
@@ -31,6 +31,11 @@ pub struct State {
     pub changed: bool,
     /// The layers the person has selected, as the editor would say.
     pub selection: Vec<NodeId>,
+    /// Whether agents can connect, and the words about it. `None` leaves
+    /// the chat without anything about agents.
+    pub agents: Option<(AgentLight, String)>,
+    /// How many frames the chat asked to connect an agent.
+    pub connect_requests: u32,
 }
 
 /// The chat over `source`, with keys in `keys`, filling a window wide
@@ -63,6 +68,8 @@ pub fn harness_with(chat: Chat, size: egui::Vec2) -> Harness<'static, State> {
         closed: false,
         changed: false,
         selection: Vec::new(),
+        agents: None,
+        connect_requests: 0,
     };
     let mut harness = Harness::builder()
         .with_size(size)
@@ -80,8 +87,13 @@ pub fn harness_with(chat: Chat, size: egui::Vec2) -> Harness<'static, State> {
                             time_ms: None,
                         },
                         dialogs: None,
+                        agents: state.agents.as_ref().map(|(light, headline)| AgentStatus {
+                            light: *light,
+                            headline,
+                        }),
                     },
                 );
+                state.connect_requests += u32::from(output.connect_agent);
                 state.closed |= output.close;
                 state.changed |= output.document_changed;
             },

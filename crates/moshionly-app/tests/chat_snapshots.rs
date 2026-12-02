@@ -24,7 +24,7 @@ use moshionly_ai::{
     ProviderStatus, ReadyState,
 };
 use moshionly_app::chat::testing::{ScriptedProvider, ScriptedSource, Step, status, statuses};
-use moshionly_app::chat::{Chat, ChatInputs, Focus};
+use moshionly_app::chat::{AgentLight, AgentStatus, Chat, ChatInputs, Focus};
 use moshionly_app::theme::Theme;
 use moshionly_core::{Document, NodeId, NodeType, build};
 use serde_json::json;
@@ -116,6 +116,24 @@ fn render(name: &str, size: Vec2, make: impl Fn() -> (Chat, Tools, NodeId)) {
 
 /// Like [`render`], with a panel `panel_width` wide.
 fn render_at(name: &str, size: Vec2, panel_width: f32, make: impl Fn() -> (Chat, Tools, NodeId)) {
+    render_with(name, size, panel_width, AgentLight::Running, false, make);
+}
+
+/// Like [`render_at`], with the light of the agent connection as given and,
+/// when `selected`, the document's layer selected.
+fn render_with(
+    name: &str,
+    size: Vec2,
+    panel_width: f32,
+    light: AgentLight,
+    selected: bool,
+    make: impl Fn() -> (Chat, Tools, NodeId),
+) {
+    let headline = match light {
+        AgentLight::Running => "Agents can connect",
+        AgentLight::Off => "Agents cannot connect: turned off",
+        AgentLight::Unavailable => "Agents cannot connect: port 47821 is busy",
+    };
     if !can_render() {
         return;
     }
@@ -139,7 +157,19 @@ fn render_at(name: &str, size: Vec2, panel_width: f32, make: impl Fn() -> (Chat,
                     .layout(egui::Layout::top_down(egui::Align::Min)),
             );
             child.spacing_mut().item_spacing.y = 0.0;
-            let selection = [];
+            let selection: Vec<NodeId> = if selected {
+                // The first layer that is not the artboard.
+                tools
+                    .session()
+                    .document()
+                    .nodes()
+                    .filter(|node| node.id != artboard && node.node_type() == NodeType::Rect)
+                    .map(|node| node.id.clone())
+                    .take(1)
+                    .collect()
+            } else {
+                Vec::new()
+            };
             chat.show(
                 &mut child,
                 ChatInputs {
@@ -151,6 +181,7 @@ fn render_at(name: &str, size: Vec2, panel_width: f32, make: impl Fn() -> (Chat,
                         time_ms: Some(0.0),
                     },
                     dialogs: None,
+                    agents: Some(AgentStatus { light, headline }),
                 },
             );
         });
@@ -173,6 +204,7 @@ fn send(chat: &mut Chat, tools: &Tools, artboard: &NodeId, text: &str) {
                 time_ms: None,
             },
             dialogs: None,
+            agents: None,
         },
     )
     .expect("the message is sent");
@@ -309,6 +341,67 @@ fn picker_chat(effort: bool) -> (Chat, Tools, NodeId) {
 }
 
 #[test]
+fn chat_empty_with_a_selection_and_the_agents_light_off() {
+    render_with(
+        "chat-empty-selection",
+        PANEL,
+        PANEL.x,
+        AgentLight::Off,
+        true,
+        || {
+            let provider = ScriptedProvider::new("claude-code", Vec::new())
+                .with_models(vec![ModelInfo::new("sonnet", "Sonnet")]);
+            let chat = chat(ScriptedSource::new(ready_claude()).with_provider(provider));
+            let (tools, artboard, _) = document();
+            (chat, tools, artboard)
+        },
+    );
+}
+
+#[test]
+fn chat_long_prompt_at_its_maximum_height() {
+    render_with(
+        "chat-long-prompt",
+        PANEL,
+        PANEL.x,
+        AgentLight::Running,
+        true,
+        || {
+            let provider = ScriptedProvider::new("anthropic", Vec::new());
+            let mut chat =
+                chat(ScriptedSource::new(statuses(&["anthropic"])).with_provider(provider));
+            chat.draft_mut().push_str(
+                "Make the timer ring draw itself from 12 o'clock all the way around. Add soft \
+             numbers counting down from 25:00, a gentle pulse on the start button, and a \
+             last scene where the app name slides up from the bottom. Keep it calm: slow \
+             easing, no bounce, about 12 seconds in total. Use the same blue as my reference \
+             picture. Then fade everything out together at the end, over half a second, \
+             and hold the last frame for a moment before the loop starts again.",
+            );
+            let (tools, artboard, _) = document();
+            (chat, tools, artboard)
+        },
+    );
+}
+
+#[test]
+fn chat_agents_unavailable_at_280() {
+    render_with(
+        "chat-agents-unavailable-280",
+        vec2(280.0, 520.0),
+        280.0,
+        AgentLight::Unavailable,
+        false,
+        || {
+            let provider = ScriptedProvider::new("claude-code", Vec::new());
+            let chat = chat(ScriptedSource::new(ready_claude()).with_provider(provider));
+            let (tools, artboard, _) = document();
+            (chat, tools, artboard)
+        },
+    );
+}
+
+#[test]
 fn chat_picker_320() {
     render("chat-picker-320", vec2(320.0, 640.0), || picker_chat(false));
 }
@@ -374,6 +467,7 @@ fn chat_no_provider_ready() {
                         time_ms: None,
                     },
                     dialogs: None,
+                    agents: None,
                 },
             );
             if chat.is_settings_open() {

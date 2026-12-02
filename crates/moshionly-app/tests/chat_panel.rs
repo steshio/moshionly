@@ -502,7 +502,7 @@ fn turning_a_provider_off_saves_it_in_the_settings() {
 }
 
 #[test]
-fn the_picker_switches_the_ai_and_its_model() {
+fn the_model_button_switches_the_ai_and_its_model() {
     let source = ready(&["claude-code", "anthropic"])
         .with_provider(ScriptedProvider::new("claude-code", Vec::new()))
         .with_provider(
@@ -512,9 +512,15 @@ fn the_picker_switches_the_ai_and_its_model() {
             ]),
         );
     let mut harness = harness(source, Arc::default());
-    harness.get_by_label_contains("AI: Claude Code").click();
+    harness.get_by_label_contains("Model: Claude Code").click();
     harness.run_steps(2);
-    harness.get_by_label("Anthropic").click();
+    settle(&mut harness, |state| {
+        matches!(
+            state.chat.controller().models("anthropic"),
+            Some(moshionly_app::chat::ModelList::Loaded(_))
+        )
+    });
+    harness.get_by_label_contains("Sonnet, Anthropic").click();
     settle(&mut harness, |state| {
         state
             .chat
@@ -522,46 +528,27 @@ fn the_picker_switches_the_ai_and_its_model() {
             .selected()
             .is_some_and(|s| s.info.id == "anthropic")
     });
+    let settings = harness.state().chat.controller().settings();
+    assert_eq!(settings.default_provider(), Some("anthropic"));
     assert_eq!(
-        harness
-            .state()
-            .chat
-            .controller()
-            .settings()
-            .default_provider(),
-        Some("anthropic")
-    );
-
-    settle(&mut harness, |state| {
-        matches!(
-            state.chat.controller().models("anthropic"),
-            Some(moshionly_app::chat::ModelList::Loaded(_))
-        )
-    });
-    harness.get_by_label_contains("AI: Anthropic").click();
-    harness.run_steps(2);
-    harness.get_by_label("Sonnet").click();
-    harness.run_steps(2);
-    assert_eq!(
-        harness
-            .state()
-            .chat
-            .controller()
-            .settings()
-            .provider("anthropic")
-            .model(),
+        settings.provider("anthropic").model(),
         Some("claude-sonnet-5-5")
     );
-    assert!(harness.query_by_label("AI: Anthropic · Sonnet").is_some());
+    assert!(
+        harness
+            .query_by_label("Model: Anthropic Sonnet. Change")
+            .is_some()
+    );
 }
 
 #[test]
-fn new_chat_starts_over_and_close_is_reported() {
+fn new_chat_starts_over_and_the_panel_has_no_close_button() {
     let provider = ScriptedProvider::new("anthropic", vec![Step::text("Hello.")]);
     let mut harness = harness(
         ready(&["anthropic"]).with_provider(provider),
         Arc::default(),
     );
+    assert!(harness.query_by_label("Close chat").is_none());
     type_message(&mut harness, "Hi");
     harness.key_press(Key::Enter);
     settle(&mut harness, |state| {
@@ -570,9 +557,6 @@ fn new_chat_starts_over_and_close_is_reported() {
     harness.get_by_label("New chat").click();
     harness.run_steps(2);
     assert!(harness.state().chat.controller().conversation().is_empty());
-
-    harness.get_by_label("Close chat").click();
-    harness.run_steps(1);
-    assert!(harness.state().closed);
+    assert!(!harness.state().closed);
     assert!(!harness.state().changed);
 }

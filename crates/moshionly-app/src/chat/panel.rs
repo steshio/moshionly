@@ -6,30 +6,33 @@
 //! frame is drawn.
 
 use egui::{
-    Align, Align2, Color32, Key, Layout, Modifiers, Popup, PopupCloseBehavior, Rect, ScrollArea,
-    Sense, Stroke, Ui, UiBuilder, Vec2, pos2,
+    Align, Align2, Key, Layout, Modifiers, Rect, ScrollArea, Sense, Stroke, Ui, UiBuilder, Vec2,
+    pos2,
 };
-use moshionly_ai::{Effort, ImageData, ProviderStatus, ToolTransport};
+use moshionly_ai::{Effort, ImageData, ToolTransport};
 
-use super::Queued;
-use super::composer::{self, ComposerLayout, ComposerReport};
-use super::controller::{Controller, ModelList};
+use super::composer::{self, ComposerLayout, ComposerReport, SelectionView};
+use super::controller::Controller;
+use super::header::{self, HeaderState};
 use super::images::ImageCache;
 use super::messages::{self, ListAction};
 use super::picker::{self, Origin, PickerState, SheetView};
+use super::{AgentStatus, Queued};
+use crate::shell::AgentLight;
 use crate::theme::{Theme, icons};
-use crate::widgets::{
-    IconButton, MenuItem, divider, empty_state, menu_heading, menu_separator, paint, popup_frame,
-    tooltip,
-};
+use crate::widgets::{divider, empty_state, paint, tooltip};
 
 /// Something the person did in the panel.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PanelAction {
-    /// Close the panel.
-    Close,
     /// Start a new conversation.
     NewChat,
+    /// Open the "Connect an agent" window.
+    ConnectAgent,
+    /// Copy the whole chat as text.
+    CopyChat,
+    /// Leave the selection out of the next message, or put it back.
+    ToggleSelection,
     /// Open the AI settings, at one AI's details when it is named.
     OpenSettings(Option<String>),
     /// Send this text with the attached pictures.
@@ -38,10 +41,6 @@ pub enum PanelAction {
     Stop,
     /// Send the last message again.
     TryAgain,
-    /// Answer with this provider from now on.
-    SelectProvider(String),
-    /// Use this model of the selected provider (`None` for its default).
-    SelectModel(Option<String>),
     /// Use this model of this AI (`None` for the AI's default) from the next
     /// message on, and close the sheet.
     Pick {
@@ -95,6 +94,8 @@ pub struct PanelState {
     pub focus_chip: bool,
     /// The model picker.
     pub picker: PickerState,
+    /// The header and its menu.
+    pub header: HeaderState,
 }
 
 /// The least height the conversation keeps, in points: the line under the
@@ -111,8 +112,13 @@ pub struct PanelView<'a> {
     pub attachments: &'a [ImageData],
     /// Whether pictures can be attached at all (a file dialog is there).
     pub can_attach: bool,
-    /// Whether the app's MCP server is running, for agent CLIs.
-    pub mcp_running: bool,
+    /// Whether agents can connect, and what to say about it. Without it
+    /// the chat shows nothing about agents.
+    pub agents: Option<&'a AgentStatus<'a>>,
+    /// The selected layers, when there are some, as the chip shows them.
+    pub selection: Option<&'a SelectionView>,
+    /// The window's time in seconds, for things that last a moment.
+    pub now: f64,
     /// Whether layers are selected, which changes the suggestions.
     pub has_selection: bool,
     /// A short note to show above the composer, such as a picture that
@@ -136,14 +142,29 @@ pub fn panel(
     let mut actions = Vec::new();
     let panel_height = ui.available_height();
     keys(ui, view.state, view.dialog_open);
-    header(ui, controller, &mut actions);
+    header::header(
+        ui,
+        controller,
+        view.agents,
+        &mut view.state.header,
+        view.now,
+        &mut actions,
+    );
     divider(ui);
 
     let rest = ui.available_rect_before_wrap();
     let box_w = (rest.width() - composer::MARGIN * 2.0).max(40.0);
-    let context = composer::context_height(box_w, view.attachments.len());
+    let context = composer::context_height(box_w, view.attachments.len(), view.selection.is_some());
     let layout = ComposerLayout::compute(ui, box_w, panel_height, view.draft, context);
-    let stack = Stack::new(ui, controller, &view, &layout, rest.height(), panel_height);
+    let stack = Stack::new(
+        ui,
+        controller,
+        &view,
+        &layout,
+        box_w,
+        rest.height(),
+        panel_height,
+    );
     let composer_top = (rest.bottom() - stack.height()).max(rest.top());
     let body = Rect::from_min_max(rest.min, pos2(rest.right(), composer_top));
     let composer = Rect::from_min_max(pos2(rest.left(), composer_top), rest.max);
@@ -171,217 +192,6 @@ pub fn panel(
     );
     ui.allocate_rect(rest, Sense::hover());
     actions
-}
-
-/// The header: the AI picker on the left, new chat, settings and close on
-/// the right.
-fn header(ui: &mut Ui, controller: &Controller, actions: &mut Vec<PanelAction>) {
-    let theme = Theme::of(ui);
-    let pad = theme.space.lg;
-    let (rect, _) = ui.allocate_exact_size(
-        Vec2::new(ui.available_width(), theme.size.section_header),
-        Sense::hover(),
-    );
-    let buttons_rect = Rect::from_min_max(
-        pos2(rect.left() + pad, rect.top()),
-        pos2(rect.right() - pad + theme.space.xs, rect.bottom()),
-    );
-    let mut buttons = ui.new_child(
-        UiBuilder::new()
-            .max_rect(buttons_rect)
-            .layout(Layout::right_to_left(Align::Center)),
-    );
-    buttons.spacing_mut().item_spacing.x = theme.space.xxs;
-    if buttons
-        .add(IconButton::new(icons::X).dimmed(true).tooltip("Close chat"))
-        .clicked()
-    {
-        actions.push(PanelAction::Close);
-    }
-    if buttons
-        .add(
-            IconButton::new(icons::GEAR_SIX)
-                .dimmed(true)
-                .tooltip("AI settings"),
-        )
-        .clicked()
-    {
-        actions.push(PanelAction::OpenSettings(None));
-    }
-    let can_start_over = !controller.conversation().is_empty();
-    let new_chat = buttons.add_enabled(
-        can_start_over,
-        IconButton::new(icons::PLUS)
-            .dimmed(true)
-            .tooltip("New chat"),
-    );
-    if new_chat.clicked() {
-        actions.push(PanelAction::NewChat);
-    }
-    let picker_right = buttons.min_rect().left() - theme.space.sm;
-    let picker_rect = Rect::from_min_max(
-        pos2(
-            rect.left() + pad - theme.space.sm,
-            rect.center().y - theme.size.control / 2.0,
-        ),
-        pos2(picker_right, rect.center().y + theme.size.control / 2.0),
-    );
-    picker(ui, picker_rect, controller, actions);
-}
-
-/// The AI picker: the provider and model in use, opening a menu of the
-/// providers that are ready, the provider's models and the settings.
-fn picker(ui: &mut Ui, rect: Rect, controller: &Controller, actions: &mut Vec<PanelAction>) {
-    let theme = Theme::of(ui);
-    let c = &theme.color;
-    let selected = controller.selected();
-    let label = match selected {
-        Some(status) => match model_label(controller, status) {
-            Some(model) => format!("{} · {model}", status.info.name),
-            None => status.info.name.clone(),
-        },
-        None if controller.statuses().is_none() => "Looking for your AI…".to_owned(),
-        None => "Choose an AI".to_owned(),
-    };
-    let id = ui.make_persistent_id("chat-ai-picker");
-    let response = ui.interact(rect, id, Sense::click());
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::Role::ComboBox, true, format!("AI: {label}"))
-    });
-    let open = Popup::is_id_open(ui.ctx(), Popup::default_response_id(&response));
-    let fill = if open || response.is_pointer_button_down_on() {
-        c.well_pressed
-    } else if response.hovered() {
-        c.well_hover
-    } else {
-        Color32::TRANSPARENT
-    };
-    ui.painter().rect_filled(rect, theme.radius.sm, fill);
-    let caret_x = rect.left() + theme.space.sm;
-    let text = paint::elided(
-        ui,
-        &label,
-        theme.body_strong(),
-        c.text,
-        (rect.width() - theme.space.sm * 2.0 - 16.0).max(10.0),
-    );
-    let text_width = text.size().x;
-    ui.painter().galley(
-        paint::snap(pos2(caret_x, rect.center().y - text.size().y / 2.0)),
-        text,
-        c.text,
-    );
-    icons::paint(
-        ui.painter(),
-        pos2(caret_x + text_width + 10.0, rect.center().y),
-        icons::CARET_DOWN,
-        10.0,
-        c.text_secondary,
-    );
-
-    Popup::menu(&response)
-        .frame(popup_frame(ui))
-        .gap(theme.space.xs)
-        .width(theme.size.menu_width)
-        .close_behavior(PopupCloseBehavior::CloseOnClick)
-        .show(|ui| {
-            ui.spacing_mut().item_spacing = Vec2::new(0.0, 1.0);
-            ui.set_min_width(theme.size.menu_width - theme.space.xs * 2.0);
-            picker_menu(ui, controller, actions);
-        });
-}
-
-fn picker_menu(ui: &mut Ui, controller: &Controller, actions: &mut Vec<PanelAction>) {
-    let selected_id = controller.selected().map(|status| status.info.id.clone());
-    menu_heading(ui, "AI");
-    let usable: Vec<&ProviderStatus> = controller
-        .statuses()
-        .unwrap_or_default()
-        .iter()
-        .filter(|status| status.is_usable())
-        .collect();
-    if usable.is_empty() {
-        let note = if controller.statuses().is_none() {
-            "Checking…"
-        } else {
-            "No AI is ready yet"
-        };
-        ui.add_enabled(false, MenuItem::new(note));
-    }
-    for status in usable {
-        let checked = selected_id.as_deref() == Some(status.info.id.as_str());
-        if ui
-            .add(MenuItem::new(&status.info.name).checked(checked))
-            .clicked()
-            && !checked
-        {
-            actions.push(PanelAction::SelectProvider(status.info.id.clone()));
-        }
-    }
-
-    if let Some(id) = &selected_id {
-        menu_separator(ui);
-        menu_heading(ui, "Model");
-        let chosen = controller
-            .settings()
-            .provider(id)
-            .model()
-            .map(str::to_owned);
-        if ui
-            .add(MenuItem::new("Default").checked(chosen.is_none()))
-            .clicked()
-            && chosen.is_some()
-        {
-            actions.push(PanelAction::SelectModel(None));
-        }
-        match controller.models(id) {
-            Some(ModelList::Loaded(models)) => {
-                for model in models {
-                    let checked = chosen.as_deref() == Some(model.id.as_str());
-                    if ui
-                        .add(MenuItem::new(&model.name).checked(checked))
-                        .clicked()
-                        && !checked
-                    {
-                        actions.push(PanelAction::SelectModel(Some(model.id.clone())));
-                    }
-                }
-            }
-            Some(ModelList::Failed(_)) => {
-                ui.add_enabled(false, MenuItem::new("Models could not be listed"));
-            }
-            Some(ModelList::Loading) | None => {
-                ui.add_enabled(false, MenuItem::new("Loading models…"));
-            }
-        }
-    }
-
-    menu_separator(ui);
-    if ui
-        .add(MenuItem::new("AI settings…").icon(icons::GEAR_SIX))
-        .clicked()
-    {
-        actions.push(PanelAction::OpenSettings(None));
-    }
-}
-
-/// The name of the model the selected provider will use, when one is
-/// known: the one chosen in the settings, else the provider's first.
-fn model_label(controller: &Controller, status: &ProviderStatus) -> Option<String> {
-    let chosen = controller.settings().provider(&status.info.id).model();
-    let models = match controller.models(&status.info.id) {
-        Some(ModelList::Loaded(models)) => models.as_slice(),
-        _ => &[],
-    };
-    match chosen {
-        Some(chosen) => Some(
-            models
-                .iter()
-                .find(|model| model.id == chosen)
-                .map_or_else(|| chosen.to_owned(), |model| model.name.clone()),
-        ),
-        None => models.first().map(|model| model.name.clone()),
-    }
 }
 
 /// The conversation, or what to show before there is one.
@@ -526,6 +336,7 @@ pub fn suggestions(has_selection: bool) -> [&'static str; 3] {
 /// note, the card of the waiting message, the box and the line under it.
 struct Stack {
     notice: f32,
+    banner: f32,
     queue: f32,
     below: f32,
     box_h: f32,
@@ -541,6 +352,7 @@ impl Stack {
         controller: &Controller,
         view: &PanelView<'_>,
         layout: &ComposerLayout,
+        box_w: f32,
         room: f32,
         tab: f32,
     ) -> Self {
@@ -552,6 +364,7 @@ impl Stack {
                 .clamp(composer::TOOLBAR_H + 80.0, picker::BOX_MAX_H);
             return Self {
                 notice: 0.0,
+                banner: 0.0,
                 queue: 0.0,
                 below: 0.0,
                 box_h,
@@ -577,8 +390,12 @@ impl Stack {
         } else {
             0.0
         };
+        let banner = banner_text(controller, view).map_or(0.0, |text| {
+            composer::banner_height(ui, box_w, &text) + theme.space.md
+        });
         let stack = Self {
             notice,
+            banner,
             queue,
             below: 0.0,
             box_h: layout.total_h,
@@ -596,8 +413,25 @@ impl Stack {
     }
 
     fn height(&self) -> f32 {
-        composer::MARGIN * 2.0 + self.notice + self.queue + self.box_h + self.below
+        composer::MARGIN * 2.0 + self.notice + self.banner + self.queue + self.box_h + self.below
     }
+}
+
+/// What the banner above the box says, when it is needed: the AI in use
+/// reaches the tools only through the agent connection, and that is off or
+/// cannot start.
+fn banner_text(controller: &Controller, view: &PanelView<'_>) -> Option<String> {
+    let agents = view.agents?;
+    if agents.light == AgentLight::Running {
+        return None;
+    }
+    let status = controller.selected()?;
+    (status.capabilities.tools == ToolTransport::Mcp).then(|| {
+        format!(
+            "{} can chat, but it cannot edit this file until the agent connection is on.",
+            status.info.name
+        )
+    })
 }
 
 /// The keys that belong to the whole panel, and Escape for the sheet.
@@ -676,20 +510,20 @@ fn composer_area(
     let left = area.left() + composer::MARGIN;
     let box_w = area.width() - composer::MARGIN * 2.0;
 
-    // An agent CLI reaches the tools only through the app's MCP server.
-    let mcp_note = selected.and_then(|status| {
-        (status.capabilities.tools == ToolTransport::Mcp && !view.mcp_running).then(|| {
-            format!(
-                "{} can talk but cannot edit this file until Moshionly's agent server is running.",
-                status.info.name
-            )
-        })
-    });
     // A note above the box, such as a picture that could not be attached.
     if let Some(note) = view.notice.filter(|_| !open) {
         let line = Rect::from_min_size(pos2(left, top), Vec2::new(box_w, theme.size.control));
         notice(ui, line, note);
         top += stack.notice;
+    }
+    // An AI that cannot edit the file yet says so, with a way to fix it.
+    if !open && let Some(text) = banner_text(controller, &view) {
+        let banner_h = stack.banner - theme.space.md;
+        let rect = Rect::from_min_size(pos2(left, top), Vec2::new(box_w, banner_h));
+        if composer::banner(ui, rect, &text) {
+            actions.push(PanelAction::ConnectAgent);
+        }
+        top += stack.banner;
     }
     // The message waiting for its turn.
     if let Some(queued) = view.queued.filter(|_| !open) {
@@ -751,6 +585,7 @@ fn composer_area(
                 attachments: view.attachments,
                 busy,
                 focus: std::mem::take(&mut view.state.focus_box),
+                selection: view.selection,
             },
             images,
             actions,
@@ -780,27 +615,7 @@ fn composer_area(
         chip_left = rect.left() + 4.0 + composer::BUTTON + 4.0;
     }
     let send_rect = button_rect(rect.right() - 6.0 - composer::BUTTON);
-    let mut right_edge = send_rect.left() - 4.0;
-    if let Some(note) = &mcp_note {
-        let warning = Rect::from_center_size(
-            pos2(right_edge - theme.size.control / 2.0, toolbar.center().y),
-            Vec2::splat(theme.size.control),
-        );
-        right_edge = warning.left() - 2.0;
-        let response = ui.interact(
-            warning,
-            ui.make_persistent_id("chat-mcp-note"),
-            Sense::hover(),
-        );
-        icons::paint(
-            ui.painter(),
-            warning.center(),
-            icons::WARNING,
-            14.0,
-            c.warning,
-        );
-        tooltip(response, note, None);
-    }
+    let right_edge = send_rect.left() - 4.0;
     let label = picker::chip_label(controller);
     let chip_id = picker::chip_id(ui);
     if std::mem::take(&mut view.state.focus_chip) {
@@ -852,6 +667,10 @@ fn composer_area(
         } else {
             composer::hint_line(ui, line);
         }
+    }
+
+    if events.toggle_selection {
+        actions.push(PanelAction::ToggleSelection);
     }
 
     // What the keys and buttons did. Escape stops the answer; Enter sends,

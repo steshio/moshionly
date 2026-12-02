@@ -272,12 +272,16 @@ fn ask_ai_on_the_tool_bar_shows_vibe() {
 }
 
 #[test]
-fn the_chats_close_button_goes_back_to_the_last_tab() {
+fn the_chat_has_no_close_button_the_tab_strip_leaves_it() {
     let mut harness = harness();
     harness.state_mut().inspector_mut().tab = InspectorTab::Animate;
     cmd_j(&mut harness);
-    harness.get_by_label("Close chat").click();
-    harness.run();
+    assert!(
+        harness.query_by_label("Close chat").is_none(),
+        "the tab strip shows and hides the chat"
+    );
+    // Command J goes back to the last Design or Animate tab.
+    cmd_j(&mut harness);
     assert!(!harness.state().is_vibe_showing());
     assert_eq!(harness.state().inspector_tab(), InspectorTab::Animate);
 }
@@ -785,4 +789,90 @@ fn an_answer_goes_on_while_another_tab_shows() {
     harness.key_press_modifiers(Modifiers::COMMAND, Key::J);
     harness.run_steps(3);
     assert!(harness.query_by_label("On it.").is_some());
+}
+
+#[test]
+fn the_chats_agent_button_opens_the_connect_window() {
+    let mut harness = harness();
+    cmd_j(&mut harness);
+    assert!(!harness.state().is_connect_dialog_open());
+    // The chat asks for the agents' light in the header, and its press
+    // opens the same window as the "Connect an agent…" command.
+    harness
+        .get_by_label_contains("Connect an agent. Agents")
+        .click();
+    harness.run();
+    assert!(harness.state().is_connect_dialog_open());
+}
+
+#[test]
+fn the_chats_keys_work_only_while_vibe_shows() {
+    let mut harness = harness();
+    let picker_open = |harness: &Harness<'_, Shell>| {
+        harness
+            .state()
+            .chat()
+            .is_some_and(|chat| chat.is_model_picker_open())
+    };
+    // On the Design tab the chat is not drawn and its keys do nothing.
+    harness.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::M);
+    harness.run();
+    assert!(!picker_open(&harness));
+
+    cmd_j(&mut harness);
+    assert!(chat_shown(&harness));
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::L);
+    harness.run();
+    assert!(harness.get_by_label("Message").is_focused());
+    harness.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::M);
+    harness.run();
+    assert!(picker_open(&harness));
+    harness.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::M);
+    harness.run();
+    assert!(!picker_open(&harness));
+}
+
+#[test]
+fn the_chats_keys_leave_another_field_alone() {
+    let mut harness = harness();
+    cmd_j(&mut harness);
+    // The command palette's field has the keyboard.
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::K);
+    harness.run();
+    let picker_open = |harness: &Harness<'_, Shell>| {
+        harness
+            .state()
+            .chat()
+            .is_some_and(|chat| chat.is_model_picker_open())
+    };
+    harness.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::M);
+    harness.run();
+    assert!(
+        !picker_open(&harness),
+        "Command Shift M is not for the chat now"
+    );
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::L);
+    harness.run();
+    assert!(!harness.get_by_label("Message").is_focused());
+}
+
+#[test]
+fn escape_in_the_box_leaves_the_field_and_keeps_the_selection() {
+    let mut harness = harness();
+    select(&mut harness, "accent");
+    cmd_j(&mut harness);
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::L);
+    harness.run();
+    assert!(harness.get_by_label("Message").is_focused());
+    harness.key_press(Key::Escape);
+    harness.run();
+    assert!(!harness.get_by_label("Message").is_focused());
+    assert!(
+        !harness.state().editor().selection.ids().is_empty(),
+        "Escape ended the typing and did not clear the selection"
+    );
+    // A second Escape, outside any field, is the editor's: it clears.
+    harness.key_press(Key::Escape);
+    harness.run();
+    assert!(harness.state().editor().selection.ids().is_empty());
 }

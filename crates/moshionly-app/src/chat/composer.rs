@@ -19,7 +19,7 @@ use moshionly_ai::ImageData;
 use super::Queued;
 use super::images::ImageCache;
 use super::panel::PanelAction;
-use crate::theme::{Theme, icons};
+use crate::theme::{Theme, Tone, icons};
 use crate::widgets::{ButtonKind, IconButton, TextButton, paint, tooltip};
 
 /// The height of one line of text in the box, in points.
@@ -189,6 +189,8 @@ pub struct BoxEvents {
     pub enter: bool,
     /// Escape was pressed in the box while an answer was arriving.
     pub stop: bool,
+    /// The selection chip was pressed.
+    pub toggle_selection: bool,
     /// The box has the keyboard.
     pub focused: bool,
 }
@@ -206,6 +208,8 @@ pub struct BoxInputs<'a> {
     pub busy: bool,
     /// Gives the box the keyboard this frame.
     pub focus: bool,
+    /// The selection chip above the text, when something is selected.
+    pub selection: Option<&'a SelectionView>,
 }
 
 /// Draws the box in `rect` (its exact size, from `layout`) and returns
@@ -253,10 +257,19 @@ pub fn draw_box(
     }
 
     let left = rect.left() + BORDER + PAD_LEFT;
+    let mut toggle_selection = false;
+    if let Some(selection) = inputs.selection {
+        toggle_selection = selection_chip(ui, pos2(left, rect.top() + theme.space.xs), selection);
+    }
     if !inputs.attachments.is_empty() {
         let width = rect.width() - BORDER * 2.0 - PAD_LEFT * 2.0;
+        let above = if inputs.selection.is_some() {
+            CHIP_ROW_H
+        } else {
+            theme.space.xs
+        };
         let strip = Rect::from_min_size(
-            pos2(left, rect.top() + theme.space.xs),
+            pos2(left, rect.top() + above),
             Vec2::new(width, strip_height(inputs.attachments.len(), width)),
         );
         attachment_strip(ui, strip, inputs.attachments, images, actions);
@@ -375,6 +388,7 @@ pub fn draw_box(
     BoxEvents {
         enter,
         stop,
+        toggle_selection,
         focused,
     }
 }
@@ -437,15 +451,172 @@ pub fn strip_height(count: usize, width: f32) -> f32 {
     rows as f32 * (TILE + TILE_GAP) - if rows > 0 { TILE_GAP } else { 0.0 }
 }
 
+/// The height of the row with the selection chip.
+pub const CHIP_ROW_H: f32 = 30.0;
+
 /// How tall the part above the text is for `pictures` attached pictures in
-/// a box `box_w` wide.
-pub fn context_height(box_w: f32, pictures: usize) -> f32 {
+/// a box `box_w` wide, with the selection chip above them when there is
+/// one.
+pub fn context_height(box_w: f32, pictures: usize, chip: bool) -> f32 {
+    let chip_h = if chip { CHIP_ROW_H } else { 0.0 };
     if pictures == 0 {
-        return 0.0;
+        return chip_h;
     }
-    let theme_gap = 4.0;
     let width = box_w - BORDER * 2.0 - PAD_LEFT * 2.0;
-    theme_gap + strip_height(pictures, width)
+    // Under the chip the pictures start right away; alone they sit a little
+    // below the edge.
+    let gap = if chip { 0.0 } else { 4.0 };
+    chip_h + gap + strip_height(pictures, width)
+}
+
+/// The selection the AI will look at, as the chip shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SelectionView {
+    /// "Card" or "3 layers".
+    pub label: String,
+    /// The person left it out of the next message.
+    pub off: bool,
+}
+
+/// The selection chip in `rect`'s row: pressing it leaves the selection
+/// out of the next message, or puts it back. True when it was pressed.
+fn selection_chip(ui: &mut Ui, origin: Pos2, selection: &SelectionView) -> bool {
+    let theme = Theme::of(ui);
+    let c = &theme.color;
+    let tone = c.tone(Tone::Accent);
+    let (text, ink) = if selection.off {
+        ("Selection off", c.text_secondary)
+    } else {
+        (selection.label.as_str(), tone.text)
+    };
+    let galley = paint::line(ui, text, theme.small_medium(), ink);
+    let width =
+        6.0 + 12.0 + 4.0 + galley.size().x + if selection.off { 6.0 } else { 4.0 + 9.0 + 6.0 };
+    let rect = Rect::from_min_size(origin, Vec2::new(width, 22.0));
+    let name = if selection.off {
+        "Selection off. Include it in the next message".to_owned()
+    } else {
+        format!(
+            "Selection: {}. Leave it out of the next message",
+            selection.label
+        )
+    };
+    let response = ui.interact(
+        rect,
+        ui.make_persistent_id("chat-selection-chip"),
+        Sense::click(),
+    );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name.as_str()));
+    let (fill, outline) = if selection.off {
+        (Color32::TRANSPARENT, c.border_strong)
+    } else if response.hovered() {
+        (tone.soft.gamma_multiply(1.2), tone.outline)
+    } else {
+        (tone.soft, tone.outline)
+    };
+    paint::panel(
+        ui.painter(),
+        rect,
+        theme.radius.full,
+        fill,
+        Stroke::new(1.0, outline),
+    );
+    if response.has_focus() {
+        paint::focus_ring(ui.painter(), rect, 11.0, c.focus_ring);
+    }
+    icons::paint(
+        ui.painter(),
+        pos2(rect.left() + 12.0, rect.center().y),
+        icons::STACK,
+        12.0,
+        ink,
+    );
+    let text_pos = pos2(rect.left() + 22.0, rect.center().y - galley.size().y / 2.0);
+    let size = galley.size();
+    ui.painter().galley(paint::snap(text_pos), galley, ink);
+    if selection.off {
+        // A line through the words: it is not being sent.
+        ui.painter().hline(
+            text_pos.x..=text_pos.x + size.x,
+            rect.center().y,
+            Stroke::new(1.0, ink),
+        );
+    } else {
+        icons::paint(
+            ui.painter(),
+            pos2(rect.right() - 11.0, rect.center().y),
+            icons::X,
+            9.0,
+            ink,
+        );
+    }
+    let tip = if selection.off {
+        "Send the selection with the next message"
+    } else {
+        "Do not send the selection with the next message"
+    };
+    tooltip(response.clone(), tip, None);
+    response.clicked()
+}
+
+/// The height of the banner that says an AI cannot edit yet, for `text` in
+/// a box `box_w` wide.
+pub fn banner_height(ui: &Ui, box_w: f32, text: &str) -> f32 {
+    let theme = Theme::of(ui);
+    let galley = banner_galley(ui, box_w, text, Color32::PLACEHOLDER);
+    10.0 + galley.size().y + theme.space.sm + 24.0 + 10.0
+}
+
+fn banner_galley(ui: &Ui, box_w: f32, text: &str, ink: Color32) -> Arc<Galley> {
+    let theme = Theme::of(ui);
+    let mut job = LayoutJob::simple(
+        text.to_owned(),
+        theme.body(),
+        ink,
+        (box_w - 20.0 - 24.0).max(40.0),
+    );
+    for section in &mut job.sections {
+        section.format.line_height = Some(17.0);
+    }
+    ui.fonts_mut(|fonts| fonts.layout_job(job))
+}
+
+/// The banner above the box that says an AI can talk but cannot edit the
+/// file until agents can connect, with a button that leads to the window
+/// that turns that on. True when the button was pressed.
+pub fn banner(ui: &mut Ui, rect: Rect, text: &str) -> bool {
+    let theme = Theme::of(ui);
+    let c = &theme.color;
+    let tone = c.tone(Tone::Amber);
+    paint::panel(
+        ui.painter(),
+        rect,
+        theme.radius.md,
+        tone.soft,
+        Stroke::new(1.0, tone.outline),
+    );
+    icons::paint(
+        ui.painter(),
+        pos2(rect.left() + 18.0, rect.top() + 18.0),
+        icons::WARNING,
+        14.0,
+        tone.text,
+    );
+    let galley = banner_galley(ui, rect.width(), text, c.text);
+    let text_pos = pos2(rect.left() + 32.0, rect.top() + 10.0);
+    let height = galley.size().y;
+    let response = ui.interact(rect, ui.make_persistent_id("chat-banner"), Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text));
+    ui.painter().galley(text_pos, galley, c.text);
+    let button = Rect::from_min_size(
+        pos2(rect.left() + 32.0, text_pos.y + height + theme.space.sm),
+        Vec2::new(90.0, 24.0),
+    );
+    ui.put(
+        button,
+        TextButton::new("Turn on…").kind(ButtonKind::Secondary),
+    )
+    .clicked()
 }
 
 /// The pictures waiting to be sent, each with a remove button, in rows
@@ -872,7 +1043,10 @@ mod tests {
         // Too narrow for even one still shows them, one per row.
         assert_eq!(strip_columns(20.0), 1);
         assert_eq!(strip_height(2, 20.0), 86.0);
-        assert_eq!(context_height(296.0, 0), 0.0);
-        assert_eq!(context_height(296.0, 3), 44.0);
+        assert_eq!(context_height(296.0, 0, false), 0.0);
+        assert_eq!(context_height(296.0, 3, false), 44.0);
+        // The chip takes a row of its own, with the pictures under it.
+        assert_eq!(context_height(296.0, 0, true), CHIP_ROW_H);
+        assert_eq!(context_height(296.0, 3, true), CHIP_ROW_H + 40.0);
     }
 }

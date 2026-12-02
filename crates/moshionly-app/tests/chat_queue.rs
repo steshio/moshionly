@@ -413,6 +413,7 @@ fn a_message_that_cannot_be_sent_goes_back_in_the_box_with_its_pictures() {
             time_ms: None,
         },
         dialogs: None,
+        agents: None,
     };
     assert_eq!(chat.send("Again", &inputs), Err(SendError::Busy));
     harness.run_steps(2);

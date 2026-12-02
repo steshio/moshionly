@@ -30,10 +30,13 @@
 //!         // What the person is looking at, for the AI's instructions.
 //!         focus: Focus { artboard: Some(artboard), selection, time_ms: Some(500.0) },
 //!         dialogs: Some(&NativeDialogs),
+//!         // Whether agents can connect, for the light and the offer to
+//!         // connect one. `None` leaves both out.
+//!         agents: None,
 //!     },
 //! );
-//! if output.close {
-//!     // hide the panel
+//! if output.connect_agent {
+//!     // the person asked to connect an agent: open that window
 //! }
 //! if output.document_changed {
 //!     // the AI edited the document; the session has already told the editor
@@ -68,6 +71,7 @@ pub mod controller;
 pub mod conversation;
 pub mod executor;
 pub mod format;
+mod header;
 pub mod help;
 mod images;
 mod messages;
@@ -84,6 +88,7 @@ use std::sync::Arc;
 use moshionly_agent::{ToolBridge, Tools};
 use moshionly_ai::{AiSettings, ImageData, ProviderRegistry, StopReason};
 
+pub use crate::shell::AgentLight;
 pub use composer::{ComposerLayout, ComposerReport};
 pub use controller::{Controller, KeyNote, MCP_SERVER_NAME, ModelList, Polled, SendError};
 pub use conversation::{
@@ -96,6 +101,7 @@ pub use moshionly_agent::guide::Focus;
 pub use source::{ProviderSource, RegistrySource};
 
 use crate::dialogs::{DialogAnswer, Dialogs};
+use composer::SelectionView;
 use panel::{PanelAction, PanelState, PanelView};
 use settings_view::SettingsView;
 
@@ -114,13 +120,31 @@ pub struct ChatInputs<'a> {
     /// Asks which pictures to attach. Without it the attach button is
     /// hidden.
     pub dialogs: Option<&'a dyn Dialogs>,
+    /// Whether agents can connect to the app. The chat shows the light in
+    /// its header, offers to connect an agent, and warns when the AI in use
+    /// needs the connection. `None` leaves all of that out.
+    pub agents: Option<AgentStatus<'a>>,
+}
+
+/// Whether agents can connect to the app, and what to say about it.
+#[derive(Debug, Clone, Copy)]
+pub struct AgentStatus<'a> {
+    /// The light: off, on, or unable to start.
+    pub light: AgentLight,
+    /// A few words about it, such as "Agents can connect".
+    pub headline: &'a str,
 }
 
 /// What happened in the chat this frame.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ChatOutput {
-    /// The person closed the panel.
+    /// The panel asks to be closed. It has no close button of its own now,
+    /// the tab strip shows and hides it, so this stays false.
     pub close: bool,
+    /// The person asked to connect an agent, from the header, its menu or
+    /// the banner. True for the frame of the press; the editor opens its
+    /// "Connect an agent" window.
+    pub connect_agent: bool,
     /// The AI changed the document since the last frame. The session has
     /// already notified its subscribers; this is for anything else the
     /// shell wants to do, such as a note to the person.
@@ -169,6 +193,8 @@ pub struct Chat {
     offered_settings: bool,
     /// What the panel keeps between frames.
     panel: PanelState,
+    /// The selection is left out of the next message.
+    selection_off: bool,
 }
 
 impl Default for Chat {
@@ -225,6 +251,7 @@ impl Chat {
             settings_open: false,
             offered_settings: false,
             panel: PanelState::default(),
+            selection_off: false,
         }
     }
 
@@ -323,6 +350,7 @@ impl Chat {
             document_changed: polled.document_changed,
             busy: self.controller.is_busy(),
             attach_by_path: false,
+            connect_agent: false,
         }
     }
 
@@ -347,12 +375,16 @@ impl Chat {
             let name = document.get(id)?.name().to_owned();
             Some(name).filter(|name| !name.is_empty())
         });
+        let selection = selection_view(&inputs, self.selection_off);
+        let agents = inputs.agents;
         let view = PanelView {
             state: &mut self.panel,
             draft: &mut self.draft,
             attachments: &self.attachments,
             can_attach: inputs.dialogs.is_some(),
-            mcp_running: inputs.mcp_url.is_some(),
+            agents: agents.as_ref(),
+            selection: selection.as_ref(),
+            now: self.now,
             has_selection: !inputs.focus.selection.is_empty(),
             notice: self.notice.as_deref(),
             queued: self.queued.as_ref(),
@@ -361,7 +393,7 @@ impl Chat {
         };
         let actions = panel::panel(ui, &self.controller, view, &mut self.images);
         for action in actions {
-            self.perform(action, &inputs, &mut output);
+            self.perform(action, &inputs, &mut output, ui.ctx());
         }
 
         if self.settings_open && self.settings.show(ui.ctx(), &mut self.controller) {
@@ -379,7 +411,7 @@ impl Chat {
         let result = self.controller.send(
             text,
             images,
-            system_prompt(inputs),
+            system_prompt(inputs, self.selection_off),
             inputs.tools,
             inputs.mcp_url,
         );
@@ -387,6 +419,8 @@ impl Chat {
             Ok(()) => {
                 self.attachments.clear();
                 self.notice = None;
+                // Leaving the selection out lasts for one message.
+                self.selection_off = false;
             }
             Err(error) => {
                 if self.draft.trim().is_empty() {
@@ -398,9 +432,17 @@ impl Chat {
         result
     }
 
-    fn perform(&mut self, action: PanelAction, inputs: &ChatInputs<'_>, output: &mut ChatOutput) {
+    fn perform(
+        &mut self,
+        action: PanelAction,
+        inputs: &ChatInputs<'_>,
+        output: &mut ChatOutput,
+        ctx: &egui::Context,
+    ) {
         match action {
-            PanelAction::Close => output.close = true,
+            PanelAction::ConnectAgent => output.connect_agent = true,
+            PanelAction::CopyChat => ctx.copy_text(copy_text(self.controller.conversation())),
+            PanelAction::ToggleSelection => self.selection_off = !self.selection_off,
             PanelAction::NewChat => self.new_conversation(),
             PanelAction::OpenSettings(provider) => {
                 self.panel.picker.close();
@@ -415,15 +457,15 @@ impl Chat {
             }
             PanelAction::Stop => self.controller.stop(),
             PanelAction::TryAgain => {
-                let result =
-                    self.controller
-                        .retry(system_prompt(inputs), inputs.tools, inputs.mcp_url);
+                let result = self.controller.retry(
+                    system_prompt(inputs, self.selection_off),
+                    inputs.tools,
+                    inputs.mcp_url,
+                );
                 self.notice = result
                     .err()
                     .map(|error| controller::sentence(&error.to_string()));
             }
-            PanelAction::SelectProvider(id) => self.controller.select_provider(&id),
-            PanelAction::SelectModel(model) => self.controller.select_model(model),
             PanelAction::Queue(text) => {
                 let images = std::mem::take(&mut self.attachments);
                 self.queued = Some(Queued { text, images });
@@ -511,12 +553,15 @@ impl Chat {
         let result = self.controller.send(
             &queued.text,
             queued.images.clone(),
-            system_prompt(inputs),
+            system_prompt(inputs, self.selection_off),
             inputs.tools,
             inputs.mcp_url,
         );
         match result {
-            Ok(()) => self.notice = None,
+            Ok(()) => {
+                self.notice = None;
+                self.selection_off = false;
+            }
             Err(error) => {
                 self.queued = Some(queued);
                 self.notice = Some(controller::sentence(&error.to_string()));
@@ -601,7 +646,55 @@ fn too_many_pictures() -> String {
 }
 
 /// The instructions for the AI: the agent guide and what the person is
-/// looking at.
-fn system_prompt(inputs: &ChatInputs<'_>) -> String {
-    ToolBridge::new(inputs.tools.clone()).system_prompt(Some(&inputs.focus))
+/// looking at, without the selection when the person left it out.
+fn system_prompt(inputs: &ChatInputs<'_>, selection_off: bool) -> String {
+    let focus = if selection_off {
+        Focus {
+            selection: &[],
+            ..inputs.focus
+        }
+    } else {
+        inputs.focus
+    };
+    ToolBridge::new(inputs.tools.clone()).system_prompt(Some(&focus))
+}
+
+/// How the selection chip reads: the layer's name, or how many layers.
+/// `None` when nothing is selected.
+fn selection_view(inputs: &ChatInputs<'_>, off: bool) -> Option<SelectionView> {
+    let selection = inputs.focus.selection;
+    let label = match selection {
+        [] => return None,
+        [only] => {
+            let document = inputs.tools.session().document();
+            document
+                .get(only)
+                .map(|node| node.name().to_owned())
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| "1 layer".to_owned())
+        }
+        many => format!("{} layers", many.len()),
+    };
+    Some(SelectionView { label, off })
+}
+
+/// The whole chat as text: what the person said and what each AI answered.
+pub fn copy_text(conversation: &Conversation) -> String {
+    conversation
+        .messages()
+        .iter()
+        .filter_map(|message| {
+            let text = message.text();
+            let text = text.trim();
+            if text.is_empty() {
+                return None;
+            }
+            let who = match message.author {
+                Author::Person => "You",
+                Author::Assistant => message.provider.as_deref().unwrap_or("The AI"),
+            };
+            Some(format!("{who}: {text}"))
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n")
 }
