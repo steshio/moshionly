@@ -340,7 +340,19 @@ mod tests {
             let c = &theme.color;
             assert!(contrast(c.text, c.surface) >= 7.0);
             assert!(contrast(c.text, c.well) >= 7.0);
-            assert!(contrast(c.text_secondary, c.surface) >= 4.0);
+            assert!(contrast(c.text_secondary, c.surface) >= 4.5);
+            // Placeholders, hints and reasons are drawn in this colour on
+            // the grey well of the message box and the lists.
+            assert!(
+                contrast(c.text_secondary, c.well) >= 4.5,
+                "dark={}",
+                theme.dark
+            );
+            assert!(
+                contrast(c.text_secondary, c.raised) >= 4.5,
+                "dark={}",
+                theme.dark
+            );
             // Figma blue (#0D99FF) with white sits just under 3:1. It is the
             // specified accent, so the bar is the colour, not a stricter ratio.
             assert!(contrast(c.text_on_accent, c.accent) >= 2.9);

@@ -6,7 +6,10 @@ mod chat_support;
 use std::sync::Arc;
 
 use egui::{Event, Key, Modifiers, MouseWheelUnit, vec2};
-use egui_kittest::{Harness, kittest::Queryable as _};
+use egui_kittest::{
+    Harness,
+    kittest::{NodeT as _, Queryable as _},
+};
 use moshionly_ai::{ChatEvent, ErrorKind};
 use moshionly_app::chat::testing::{ScriptedProvider, Step};
 
@@ -240,5 +243,187 @@ fn the_pill_says_when_new_text_arrived_while_the_list_was_scrolled_up() {
             .query_by_label("Jump to latest. New text arrived")
             .is_some(),
         "a dot says that there is more"
+    );
+}
+
+fn failing(kind: ErrorKind, message: &str) -> ScriptedProvider {
+    ScriptedProvider::new(
+        "anthropic",
+        vec![Step::Event(ChatEvent::Error {
+            message: message.into(),
+            kind,
+        })],
+    )
+}
+
+#[test]
+fn a_busy_answer_says_so_in_plain_words_and_the_raw_message_waits_under_details() {
+    let mut harness = harness_sized(
+        ready(&["anthropic"]).with_provider(failing(
+            ErrorKind::Overloaded,
+            "529 overloaded_error: servers at capacity",
+        )),
+        Arc::default(),
+        vec2(320.0, 700.0),
+    );
+    say(&mut harness, "Fade it");
+    // The card's advice is text of the card itself.
+    assert!(
+        harness
+            .query_by_label_contains("not a problem with your file")
+            .is_some()
+    );
+    assert!(
+        harness
+            .query_by_label("Nothing in your file was changed.")
+            .is_some()
+    );
+    assert!(
+        harness
+            .query_by_label_contains("overloaded_error")
+            .is_none(),
+        "the raw message is closed"
+    );
+    harness.get_by_label("Details").click();
+    harness.run_steps(3);
+    assert!(
+        harness
+            .query_by_label_contains("overloaded_error")
+            .is_some()
+    );
+    assert!(harness.query_by_label("Copy").is_some());
+    harness.get_by_label("Details").click();
+    harness.run_steps(3);
+    assert!(
+        harness
+            .query_by_label_contains("overloaded_error")
+            .is_none()
+    );
+}
+
+#[test]
+fn choose_another_model_opens_the_sheet() {
+    let mut harness = harness_sized(
+        ready(&["anthropic"]).with_provider(failing(ErrorKind::ModelUnavailable, "no such model")),
+        Arc::default(),
+        vec2(320.0, 700.0),
+    );
+    say(&mut harness, "Fade it");
+    assert!(
+        harness
+            .query_by_label_contains("model button under the box")
+            .is_some()
+    );
+    harness.get_by_label("Choose another model").click();
+    harness.run_steps(3);
+    assert!(harness.state().chat.is_model_picker_open());
+}
+
+#[test]
+fn the_buttons_are_only_under_the_newest_answer() {
+    let provider = ScriptedProvider::with_scripts(
+        "anthropic",
+        vec![
+            vec![Step::Event(ChatEvent::Error {
+                message: "busy".into(),
+                kind: ErrorKind::Overloaded,
+            })],
+            vec![Step::text("Fine now.")],
+        ],
+    );
+    let mut harness = harness_sized(
+        ready(&["anthropic"]).with_provider(provider),
+        Arc::default(),
+        vec2(320.0, 700.0),
+    );
+    say(&mut harness, "One");
+    assert_eq!(
+        harness.query_all_by_label("Choose another model").count(),
+        1
+    );
+    say(&mut harness, "Two");
+    assert_eq!(
+        harness.query_all_by_label("Choose another model").count(),
+        0,
+        "the old failure keeps its words but not its buttons"
+    );
+}
+
+#[test]
+fn a_failure_after_edits_says_how_many_were_made() {
+    // Two edits go through, then the connection drops. The script needs
+    // the artboard's id, so it is given once the window exists.
+    let source = ready(&["anthropic"]);
+    let mut harness = harness_sized(source.clone(), Arc::default(), vec2(320.0, 700.0));
+    let artboard = harness.state().artboard.to_string();
+    let edit = |x: i32| {
+        serde_json::json!({ "operations": [
+            { "op": "update", "id": artboard, "set": { "x": x } }
+        ]})
+    };
+    source.set_provider(ScriptedProvider::new(
+        "anthropic",
+        vec![
+            Step::call("c1", "apply_edits", edit(10)),
+            Step::call("c2", "apply_edits", edit(20)),
+            Step::Event(ChatEvent::Error {
+                message: "dropped".into(),
+                kind: ErrorKind::Network,
+            }),
+        ],
+    ));
+    say(&mut harness, "Move it");
+    assert!(
+        harness
+            .query_by_label("2 changes were made before it stopped.")
+            .is_some()
+    );
+}
+
+#[test]
+fn how_an_answer_ended_is_announced_once_politely() {
+    // Finished.
+    let mut harness = talking(&["Done."]);
+    assert!(harness.query_by_label("Answer finished").is_none());
+    say(&mut harness, "Fade it");
+    harness.run_steps(2);
+    assert!(harness.query_by_label("Answer finished").is_some());
+    let live = harness.get_by_label("Answer finished");
+    assert_eq!(live.accesskit_node().live(), egui::accesskit::Live::Polite);
+
+    // Failed: the plain headline.
+    let mut harness = harness_sized(
+        ready(&["anthropic"]).with_provider(failing(ErrorKind::Overloaded, "busy")),
+        Arc::default(),
+        vec2(320.0, 700.0),
+    );
+    say(&mut harness, "Fade it");
+    harness.run_steps(2);
+    assert!(
+        harness
+            .query_by_label("Anthropic is busy right now")
+            .is_some()
+    );
+
+    // Stopped.
+    let provider = ScriptedProvider::new("anthropic", vec![Step::text("Hm"), Step::WaitForStop]);
+    let mut harness = harness_sized(
+        ready(&["anthropic"]).with_provider(provider),
+        Arc::default(),
+        vec2(320.0, 700.0),
+    );
+    type_message(&mut harness, "Fade it");
+    harness.key_press(Key::Enter);
+    settle(&mut harness, |state| {
+        state.chat.controller().conversation().messages().len() == 2
+            && state.chat.controller().conversation().messages()[1].text() == "Hm"
+    });
+    harness.get_by_label("Stop").click();
+    settle(&mut harness, idle);
+    harness.run_steps(2);
+    assert!(
+        harness
+            .query_by_label("Stopped. Partial answer kept.")
+            .is_some()
     );
 }

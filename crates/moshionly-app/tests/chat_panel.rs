@@ -264,7 +264,8 @@ fn an_error_offers_settings_and_another_try() {
         "the way forward is shown"
     );
 
-    harness.get_by_label("Open AI settings").click();
+    // Signed out: the way forward is to reconnect, which opens the settings.
+    harness.get_by_label("Reconnect").click();
     harness.run_steps(DIALOG_FRAMES);
     assert!(harness.state().chat.is_settings_open());
     harness.get_by_label("Done").click();
@@ -423,7 +424,13 @@ fn with_no_ai_ready_the_panel_says_so_and_opens_the_settings() {
     // They do not open by themselves again, but the panel offers them.
     harness.run_steps(2);
     assert!(!harness.state().chat.is_settings_open());
-    harness.get_by_label("Set up AI").click();
+    // Both the panel and the box offer it: send becomes "Set up AI".
+    assert_eq!(harness.query_all_by_label("Set up AI").count(), 2);
+    harness
+        .query_all_by_label("Set up AI")
+        .next()
+        .unwrap()
+        .click();
     harness.run_steps(2);
     assert!(harness.state().chat.is_settings_open());
 }

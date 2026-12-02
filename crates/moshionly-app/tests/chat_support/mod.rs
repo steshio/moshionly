@@ -55,8 +55,18 @@ pub fn harness_sized(
     harness_with(chat, size)
 }
 
-/// `chat` in a window of `size`.
+/// `chat` in a window of `size`, once its AIs were looked for.
 pub fn harness_with(chat: Chat, size: egui::Vec2) -> Harness<'static, State> {
+    let mut harness = harness_raw(chat, size, None);
+    settle(&mut harness, |state| {
+        state.chat.controller().statuses().is_some()
+    });
+    harness
+}
+
+/// `chat` in a window of `size` without waiting for anything, with frames
+/// `step_dt` seconds apart when given.
+pub fn harness_raw(chat: Chat, size: egui::Vec2, step_dt: Option<f32>) -> Harness<'static, State> {
     let mut document = Document::new("Test");
     let (artboard, edits) = build::add_artboard(&document, "Launch", 800.0, 500.0).unwrap();
     document.apply(&edits).unwrap();
@@ -71,38 +81,35 @@ pub fn harness_with(chat: Chat, size: egui::Vec2) -> Harness<'static, State> {
         agents: None,
         connect_requests: 0,
     };
-    let mut harness = Harness::builder()
-        .with_size(size)
-        .with_context_setup(theme::install)
-        .build_ui_state(
-            |ui, state: &mut State| {
-                let output = state.chat.show(
-                    ui,
-                    ChatInputs {
-                        tools: &state.tools,
-                        mcp_url: Some("http://127.0.0.1:47821/mcp"),
-                        focus: Focus {
-                            artboard: Some(&state.artboard),
-                            selection: &state.selection,
-                            time_ms: None,
-                        },
-                        dialogs: None,
-                        agents: state.agents.as_ref().map(|(light, headline)| AgentStatus {
-                            light: *light,
-                            headline,
-                        }),
+    let mut builder = Harness::builder().with_size(size);
+    if let Some(dt) = step_dt {
+        builder = builder.with_step_dt(dt);
+    }
+    builder.with_context_setup(theme::install).build_ui_state(
+        |ui, state: &mut State| {
+            let output = state.chat.show(
+                ui,
+                ChatInputs {
+                    tools: &state.tools,
+                    mcp_url: Some("http://127.0.0.1:47821/mcp"),
+                    focus: Focus {
+                        artboard: Some(&state.artboard),
+                        selection: &state.selection,
+                        time_ms: None,
                     },
-                );
-                state.connect_requests += u32::from(output.connect_agent);
-                state.closed |= output.close;
-                state.changed |= output.document_changed;
-            },
-            state,
-        );
-    settle(&mut harness, |state| {
-        state.chat.controller().statuses().is_some()
-    });
-    harness
+                    dialogs: None,
+                    agents: state.agents.as_ref().map(|(light, headline)| AgentStatus {
+                        light: *light,
+                        headline,
+                    }),
+                },
+            );
+            state.connect_requests += u32::from(output.connect_agent);
+            state.closed |= output.close;
+            state.changed |= output.document_changed;
+        },
+        state,
+    )
 }
 
 /// Runs frames until `done` holds. Spinners keep asking for frames, so the

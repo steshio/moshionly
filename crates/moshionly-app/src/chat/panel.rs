@@ -13,14 +13,15 @@ use moshionly_ai::{Effort, ImageData, ToolTransport};
 
 use super::composer::{self, ComposerLayout, ComposerReport, SelectionView};
 use super::controller::Controller;
+use super::empty::{self, EmptyView};
 use super::header::{self, HeaderState};
 use super::images::ImageCache;
-use super::messages::{self, ListAction};
+use super::messages::{self, ListAction, ListView};
 use super::picker::{self, Origin, PickerState, SheetView};
 use super::{AgentStatus, Queued};
 use crate::shell::AgentLight;
 use crate::theme::{Theme, icons};
-use crate::widgets::{divider, empty_state, paint, tooltip};
+use crate::widgets::{ButtonKind, TextButton, divider, paint, tooltip};
 
 /// Something the person did in the panel.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,6 +30,10 @@ pub enum PanelAction {
     NewChat,
     /// Open the "Connect an agent" window.
     ConnectAgent,
+    /// Open the model picker.
+    OpenPicker,
+    /// Look for the AIs again.
+    RecheckAis,
     /// Copy the whole chat as text.
     CopyChat,
     /// Leave the selection out of the next message, or put it back.
@@ -106,6 +111,8 @@ pub struct PanelState {
     pub content_height: f32,
     /// The conversation is to be taken to its newest text.
     pub scroll_to_bottom: bool,
+    /// When the look for AIs began, while it goes on.
+    pub checking_since: Option<f64>,
 }
 
 /// The least height the conversation keeps, in points: the line under the
@@ -140,6 +147,8 @@ pub struct PanelView<'a> {
     pub artboard: Option<&'a str>,
     /// Whether a dialog, such as the AI settings, is open over the window.
     pub dialog_open: bool,
+    /// What screen readers say, politely, when an answer ends or fails.
+    pub announcement: Option<&'a str>,
 }
 
 /// Draws the whole panel into `ui`'s available rectangle.
@@ -161,6 +170,9 @@ pub fn panel(
         &mut actions,
     );
     divider(ui);
+    if let Some(text) = view.announcement {
+        live_region(ui, text);
+    }
 
     let rest = ui.available_rect_before_wrap();
     let box_w = (rest.width() - composer::MARGIN * 2.0).max(40.0);
@@ -184,7 +196,12 @@ pub fn panel(
         body_contents(
             ui,
             controller,
-            view.has_selection,
+            BodyView {
+                has_selection: view.has_selection,
+                needs_connection: banner_text(controller, &view).is_some(),
+                agents: view.agents,
+                now: view.now,
+            },
             &mut *view.state,
             images,
             &mut actions,
@@ -220,11 +237,19 @@ pub fn panel(
 /// points.
 const FOLLOW_WITHIN: f32 = 60.0;
 
+/// What the body needs besides the controller and the panel's state.
+struct BodyView<'a> {
+    has_selection: bool,
+    needs_connection: bool,
+    agents: Option<&'a AgentStatus<'a>>,
+    now: f64,
+}
+
 /// The conversation, or what to show before there is one.
 fn body_contents(
     ui: &mut Ui,
     controller: &Controller,
-    has_selection: bool,
+    view: BodyView<'_>,
     state: &mut PanelState,
     images: &mut ImageCache,
     actions: &mut Vec<PanelAction>,
@@ -234,12 +259,25 @@ fn body_contents(
     if conversation.is_empty() {
         state.scrolled_up = false;
         state.new_text = false;
-        ui.add_space(theme.space.xl);
-        empty_body(ui, controller, has_selection, actions);
+        empty::body(
+            ui,
+            controller,
+            EmptyView {
+                has_selection: view.has_selection,
+                agents: view.agents,
+                now: view.now,
+                checking_since: &mut state.checking_since,
+            },
+            actions,
+        );
         return;
     }
+    let needs_connection = view.needs_connection;
     let to_bottom = std::mem::take(&mut state.scroll_to_bottom);
-    let idle = !controller.is_busy();
+    let list_view = ListView {
+        idle: !controller.is_busy(),
+        needs_connection,
+    };
     // The list follows its newest text unless the person is scrolling or
     // has scrolled up from it.
     let scrolling = ui.input(|input| input.smooth_scroll_delta != Vec2::ZERO);
@@ -263,7 +301,8 @@ fn body_contents(
                     .layout(Layout::top_down(Align::Min)),
             );
             inner.spacing_mut().item_spacing.y = 0.0;
-            let action = messages::message_list(&mut inner, conversation.messages(), images, idle);
+            let action =
+                messages::message_list(&mut inner, conversation.messages(), images, list_view);
             let used = inner.min_rect();
             ui.allocate_rect(
                 Rect::from_min_max(top.min, pos2(top.right(), used.bottom() + theme.space.lg)),
@@ -274,6 +313,11 @@ fn body_contents(
             }
             match action {
                 Some(ListAction::OpenSettings) => actions.push(PanelAction::OpenSettings(None)),
+                Some(ListAction::Reconnect(provider)) => {
+                    actions.push(PanelAction::OpenSettings(Some(provider)));
+                }
+                Some(ListAction::ChooseModel) => actions.push(PanelAction::OpenPicker),
+                Some(ListAction::ConnectAgent) => actions.push(PanelAction::ConnectAgent),
                 Some(ListAction::TryAgain) => actions.push(PanelAction::TryAgain),
                 None => {}
             }
@@ -348,79 +392,6 @@ fn jump_pill(ui: &mut Ui, body: Rect, state: &PanelState) -> bool {
     // End takes the pill's place while the keyboard is on it.
     let end = response.has_focus() && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::End));
     response.clicked() || end
-}
-
-/// Before the first message: a welcome with suggestions, a note that the
-/// providers are being checked, or a way to set one up.
-fn empty_body(
-    ui: &mut Ui,
-    controller: &Controller,
-    has_selection: bool,
-    actions: &mut Vec<PanelAction>,
-) {
-    let theme = Theme::of(ui);
-    if let Some(problem) = controller.runtime_problem() {
-        empty_state(
-            ui,
-            icons::WARNING,
-            "The chat could not start",
-            &format!("Moshionly could not start the chat's background work: {problem}"),
-            None,
-        );
-        return;
-    }
-    let Some(status) = controller.selected() else {
-        if controller.statuses().is_none() {
-            empty_state(
-                ui,
-                icons::SPARKLE,
-                "Looking for your AI",
-                "Checking which assistants are installed on this computer and which keys are set.",
-                None,
-            );
-        } else {
-            let set_up = empty_state(
-                ui,
-                icons::ROBOT,
-                "Choose your AI",
-                "Moshionly works with an AI you already use: an assistant installed on this \
-                 computer, such as Claude Code, or an API key.",
-                Some("Set up AI"),
-            );
-            if set_up.is_some_and(|response| response.clicked()) {
-                actions.push(PanelAction::OpenSettings(None));
-            }
-        }
-        return;
-    };
-
-    empty_state(
-        ui,
-        icons::SPARKLE,
-        "Design with AI",
-        &format!(
-            "Describe a change and {} makes it in this file. You can undo anything it does.",
-            status.info.name
-        ),
-        None,
-    );
-    ui.add_space(theme.space.md);
-    let pad = theme.space.xl;
-    let area = ui.available_rect_before_wrap();
-    let mut list = ui.new_child(
-        UiBuilder::new()
-            .max_rect(Rect::from_min_max(
-                pos2(area.left() + pad, area.top()),
-                pos2(area.right() - pad, area.bottom()),
-            ))
-            .layout(Layout::top_down(Align::Min)),
-    );
-    list.spacing_mut().item_spacing.y = theme.space.sm;
-    for prompt in suggestions(has_selection) {
-        if messages::suggestion(&mut list, prompt).clicked() {
-            actions.push(PanelAction::Fill(prompt.to_owned()));
-        }
-    }
 }
 
 /// Prompts that show what the chat can do.
@@ -523,6 +494,18 @@ impl Stack {
     fn height(&self) -> f32 {
         composer::MARGIN * 2.0 + self.notice + self.banner + self.queue + self.box_h + self.below
     }
+}
+
+/// A line only a screen reader reads, politely: it speaks when its words
+/// change, without taking the keyboard.
+fn live_region(ui: &mut Ui, text: &str) {
+    let rect = Rect::from_min_size(ui.cursor().min, Vec2::splat(1.0));
+    let id = ui.make_persistent_id("chat-live-region");
+    let response = ui.interact(rect, id, Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text));
+    ui.ctx().accesskit_node_builder(id, |node| {
+        node.set_live(egui::accesskit::Live::Polite);
+    });
 }
 
 /// What the banner above the box says, when it is needed: the AI in use
@@ -708,13 +691,17 @@ fn composer_area(
             Vec2::splat(composer::BUTTON),
         )
     };
+    // With no AI ready the box still takes text and keeps it: the picture
+    // button waits, and Send is the way to set one up.
+    let no_ai = selected.is_none() && controller.statuses().is_some();
     let mut chip_left = rect.left() + 8.0;
     if view.can_attach {
-        let images_ok = selected.is_none_or(|status| status.capabilities.images);
+        let images_ok = selected.map_or(!no_ai, |status| status.capabilities.images);
         let tip = match selected {
             Some(status) if !images_ok => {
                 format!("{} cannot be sent pictures", status.info.name)
             }
+            None if no_ai => "Set up an AI first".to_owned(),
             _ => "Attach a picture".to_owned(),
         };
         if composer::attach_button(ui, button_rect(rect.left() + 4.0), images_ok && !open, &tip) {
@@ -723,7 +710,12 @@ fn composer_area(
         chip_left = rect.left() + 4.0 + composer::BUTTON + 4.0;
     }
     let send_rect = button_rect(rect.right() - 6.0 - composer::BUTTON);
-    let right_edge = send_rect.left() - 4.0;
+    let set_up_w = 78.0;
+    let right_edge = if no_ai && !busy {
+        rect.right() - 6.0 - set_up_w - 4.0
+    } else {
+        send_rect.left() - 4.0
+    };
     let label = picker::chip_label(controller);
     let chip_id = picker::chip_id(ui);
     if std::mem::take(&mut view.state.focus_chip) {
@@ -744,6 +736,20 @@ fn composer_area(
     if busy {
         if composer::stop_button(ui, send_rect, controller.is_stopping()) {
             actions.push(PanelAction::Stop);
+        }
+    } else if no_ai {
+        let button = Rect::from_min_size(
+            pos2(rect.right() - 6.0 - set_up_w, toolbar.center().y - 12.0),
+            Vec2::new(set_up_w, 24.0),
+        );
+        let set_up = ui.add_enabled_ui(!open, |ui| {
+            ui.put(
+                button,
+                TextButton::new("Set up AI").kind(ButtonKind::Primary),
+            )
+        });
+        if set_up.inner.clicked() {
+            actions.push(PanelAction::OpenSettings(None));
         }
     } else {
         let ready = selected.is_some() && has_content && !open;

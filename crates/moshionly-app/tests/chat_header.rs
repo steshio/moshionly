@@ -17,11 +17,13 @@ use moshionly_core::NodeType;
 
 use chat_support::{State, harness, harness_sized, idle, ready, settle, type_message};
 
-/// The words of the headings, which is where the title is.
+/// The words of the title, which is the heading of the header. The empty
+/// chat has a heading of its own, which is left out.
 fn headings(harness: &Harness<'static, State>) -> Vec<String> {
     harness
         .query_all_by_role(egui::accesskit::Role::Heading)
         .filter_map(|node| node.accesskit_node().label())
+        .filter(|label| label != "Design with AI" && label != "Connect an AI to start")
         .collect()
 }
 

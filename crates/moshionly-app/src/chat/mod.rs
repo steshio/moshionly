@@ -69,6 +69,7 @@ mod catalog;
 mod composer;
 pub mod controller;
 pub mod conversation;
+mod empty;
 pub mod executor;
 pub mod format;
 mod header;
@@ -195,6 +196,8 @@ pub struct Chat {
     panel: PanelState,
     /// The selection is left out of the next message.
     selection_off: bool,
+    /// What a screen reader says about how the last answer ended.
+    announcement: Option<String>,
 }
 
 impl Default for Chat {
@@ -252,6 +255,7 @@ impl Chat {
             offered_settings: false,
             panel: PanelState::default(),
             selection_off: false,
+            announcement: None,
         }
     }
 
@@ -368,6 +372,7 @@ impl Chat {
 
         self.expire_notice(ui.ctx());
         if std::mem::take(&mut self.turn_ended) {
+            self.announce_the_end();
             self.send_what_waited(&inputs);
         }
         let artboard = inputs.focus.artboard.and_then(|id| {
@@ -390,6 +395,7 @@ impl Chat {
             queued: self.queued.as_ref(),
             artboard: artboard.as_deref(),
             dialog_open: self.settings_open,
+            announcement: self.announcement.as_deref(),
         };
         let actions = panel::panel(ui, &self.controller, view, &mut self.images);
         for action in actions {
@@ -423,6 +429,9 @@ impl Chat {
                 self.selection_off = false;
                 // A message sent is always followed to its answer.
                 self.panel.scroll_to_bottom = true;
+                self.announcement = None;
+                // An answer that is over before the next look still ended.
+                self.was_busy = true;
             }
             Err(error) => {
                 if self.draft.trim().is_empty() {
@@ -443,6 +452,8 @@ impl Chat {
     ) {
         match action {
             PanelAction::ConnectAgent => output.connect_agent = true,
+            PanelAction::OpenPicker => self.panel.picker.open(picker::Origin::Nowhere),
+            PanelAction::RecheckAis => self.controller.refresh_statuses(),
             PanelAction::CopyChat => ctx.copy_text(copy_text(self.controller.conversation())),
             PanelAction::ToggleSelection => self.selection_off = !self.selection_off,
             PanelAction::NewChat => self.new_conversation(),
@@ -464,6 +475,11 @@ impl Chat {
                     inputs.tools,
                     inputs.mcp_url,
                 );
+                if result.is_ok() {
+                    self.was_busy = true;
+                    self.announcement = None;
+                    self.panel.scroll_to_bottom = true;
+                }
                 self.notice = result
                     .err()
                     .map(|error| controller::sentence(&error.to_string()));
@@ -567,6 +583,8 @@ impl Chat {
             Ok(()) => {
                 self.notice = None;
                 self.selection_off = false;
+                self.announcement = None;
+                self.was_busy = true;
             }
             Err(error) => {
                 self.queued = Some(queued);
@@ -588,6 +606,28 @@ impl Chat {
         if ended_well {
             self.send_queued(inputs);
         }
+    }
+
+    /// Notes how the answer that just ended ended, for screen readers.
+    fn announce_the_end(&mut self) {
+        let Some(answer) = self.controller.conversation().messages().last() else {
+            return;
+        };
+        self.announcement = Some(match answer.state {
+            AnswerState::Finished(StopReason::EndTurn) => "Answer finished".to_owned(),
+            AnswerState::Finished(StopReason::Cancelled) => {
+                "Stopped. Partial answer kept.".to_owned()
+            }
+            AnswerState::Finished(StopReason::Error) => answer.errors().next().map_or_else(
+                || "The answer failed".to_owned(),
+                |error| {
+                    let name = answer.provider.as_deref().unwrap_or("The AI");
+                    let id = answer.provider_id.as_deref().unwrap_or_default();
+                    help::help(error.kind, id, name).title
+                },
+            ),
+            AnswerState::Finished(_) | AnswerState::Running => "Answer ended".to_owned(),
+        });
     }
 
     /// Says something in the line above the box. It goes away by itself.
