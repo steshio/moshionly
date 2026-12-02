@@ -7,13 +7,13 @@ mod chat_support;
 use std::sync::Arc;
 use std::time::Duration;
 
-use egui::vec2;
+use egui::{Event, vec2};
 use egui_kittest::{Harness, kittest::Queryable as _};
 use moshionly_ai::{AiSettings, MemoryKeyStore, ProviderRegistry, ReadyState};
 use moshionly_app::chat::testing::{ScriptedProvider, ScriptedSource, Step, statuses};
 use moshionly_app::chat::{AgentLight, Chat};
 
-use chat_support::{State, harness_raw, harness_sized, ready};
+use chat_support::{State, harness_raw, harness_sized, ready, type_message};
 
 const SIZE: egui::Vec2 = vec2(336.0, 700.0);
 
@@ -57,6 +57,53 @@ fn an_empty_chat_with_an_ai_says_what_it_is_for_and_offers_three_ideas() {
             .is_some()
     );
     assert!(provider.requests().is_empty(), "nothing is sent by itself");
+}
+
+#[test]
+fn a_starter_fills_an_empty_box_and_goes_below_words_already_typed() {
+    let provider = ScriptedProvider::new("anthropic", vec![Step::text("Done.")]);
+    let mut harness = harness_sized(
+        ready(&["anthropic"]).with_provider(provider.clone()),
+        Arc::default(),
+        SIZE,
+    );
+    let starter = "Describe what is on this artboard";
+    // An empty box: the starter fills it, the box has the keyboard, and
+    // nothing is sent.
+    harness.get_by_label(starter).click();
+    harness.run_steps(3);
+    assert_eq!(harness.state_mut().chat.draft_mut().as_str(), starter);
+    assert!(harness.get_by_label("Message").is_focused());
+    assert!(provider.requests().is_empty());
+
+    // Words typed in the box are not replaced: the starter goes on a new
+    // line below them, and the caret is after it.
+    harness.state_mut().chat.draft_mut().clear();
+    harness.run_steps(2);
+    type_message(&mut harness, "Make it feel calm");
+    harness.get_by_label(starter).click();
+    harness.run_steps(4);
+    assert_eq!(
+        harness.state_mut().chat.draft_mut().as_str(),
+        format!("Make it feel calm\n{starter}")
+    );
+    assert!(harness.get_by_label("Message").is_focused());
+    harness.event(Event::Text("!".to_owned()));
+    harness.run_steps(3);
+    assert_eq!(
+        harness.state_mut().chat.draft_mut().as_str(),
+        format!("Make it feel calm\n{starter}!"),
+        "the caret was at the end"
+    );
+    assert!(provider.requests().is_empty());
+
+    // Blank space does not count as words.
+    harness.state_mut().chat.draft_mut().clear();
+    harness.state_mut().chat.draft_mut().push_str("  \n ");
+    harness.run_steps(2);
+    harness.get_by_label(starter).click();
+    harness.run_steps(3);
+    assert_eq!(harness.state_mut().chat.draft_mut().as_str(), starter);
 }
 
 #[test]

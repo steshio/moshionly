@@ -535,8 +535,15 @@ impl Chat {
                 }
             }
             PanelAction::Fill(text) => {
-                self.draft = text;
+                // A starter fills an empty box. Over words already there it
+                // goes on a new line below them: what was typed is kept.
+                if self.draft.trim().is_empty() {
+                    self.draft = text;
+                } else {
+                    self.draft = format!("{}\n{text}", self.draft.trim_end());
+                }
                 self.panel.focus_box = true;
+                self.panel.caret_to_end = true;
             }
             PanelAction::Queue(text) => {
                 let images = std::mem::take(&mut self.attachments);

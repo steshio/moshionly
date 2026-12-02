@@ -97,6 +97,8 @@ pub struct PanelState {
     pub composer: ComposerReport,
     /// The box is to be given the keyboard in the next frame.
     pub focus_box: bool,
+    /// The caret is to be put after the last word in the next frame.
+    pub caret_to_end: bool,
     /// The model chip is to be given the keyboard in the next frame.
     pub focus_chip: bool,
     /// The model picker.
@@ -763,6 +765,7 @@ fn composer_area(
                 attachments: view.attachments,
                 busy,
                 focus: std::mem::take(&mut view.state.focus_box),
+                caret_to_end: std::mem::take(&mut view.state.caret_to_end),
                 selection: view.selection,
             },
             images,

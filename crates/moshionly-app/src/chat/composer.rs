@@ -12,7 +12,8 @@ use std::sync::Arc;
 use egui::{
     Align, Align2, Color32, Event, Frame, Galley, ImeEvent, InputState, Key, Layout, Margin, Pos2,
     Rect, RichText, ScrollArea, Sense, Shape, Stroke, TextBuffer, TextEdit, Ui, UiBuilder, Vec2,
-    pos2, text::LayoutJob,
+    pos2,
+    text::{CCursor, CCursorRange, LayoutJob},
 };
 use moshionly_ai::ImageData;
 
@@ -222,6 +223,8 @@ pub struct BoxInputs<'a> {
     pub busy: bool,
     /// Gives the box the keyboard this frame.
     pub focus: bool,
+    /// Puts the caret after the last character this frame.
+    pub caret_to_end: bool,
     /// The selection chip above the text, when something is selected.
     pub selection: Option<&'a SelectionView>,
 }
@@ -242,6 +245,12 @@ pub fn draw_box(
     let id = text_id(ui);
     if inputs.focus {
         ui.memory_mut(|m| m.request_focus(id));
+    }
+    if inputs.caret_to_end {
+        let mut state = TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+        let end = CCursor::new(inputs.draft.chars().count());
+        state.cursor.set_char_range(Some(CCursorRange::one(end)));
+        state.store(ui.ctx(), id);
     }
     let focused = ui.memory(|m| m.has_focus(id));
     let radius = theme.radius.md;
