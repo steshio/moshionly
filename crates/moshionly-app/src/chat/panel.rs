@@ -119,6 +119,9 @@ pub struct PanelState {
     pub new_text: bool,
     /// The conversation's height at the last look.
     pub content_height: f32,
+    /// The height the conversation area had in the last frame, between the
+    /// header and what stands above the box.
+    pub conversation_h: f32,
     /// The conversation is to be taken to its newest text.
     pub scroll_to_bottom: bool,
     /// When the look for AIs began, while it goes on.
@@ -202,7 +205,7 @@ pub fn panel(
     let box_w = (rest.width() - composer::MARGIN * 2.0).max(40.0);
     let context = composer::context_height(box_w, view.attachments.len(), view.selection.is_some());
     let layout = ComposerLayout::compute(ui, box_w, panel_height, view.draft, context);
-    let stack = Stack::new(
+    let (stack, layout) = Stack::new(
         ui,
         controller,
         &view,
@@ -211,8 +214,11 @@ pub fn panel(
         rest.height(),
         panel_height,
     );
-    let composer_top = (rest.bottom() - stack.height()).max(rest.top());
-    let body = Rect::from_min_max(rest.min, pos2(rest.right(), composer_top));
+    // The stack stands on the bottom edge: when it is too tall for the
+    // panel it is the top of it that is cut off, never the row of buttons.
+    let composer_top = rest.bottom() - stack.height();
+    let body = Rect::from_min_max(rest.min, pos2(rest.right(), composer_top.max(rest.top())));
+    view.state.conversation_h = body.height();
     let composer = Rect::from_min_max(pos2(rest.left(), composer_top), rest.max);
 
     ui.scope_builder(UiBuilder::new().max_rect(body).id_salt("chat-body"), |ui| {
@@ -241,6 +247,7 @@ pub fn panel(
             .max_rect(composer)
             .id_salt("chat-composer-area"),
         |ui| {
+            ui.set_clip_rect(rest.intersect(ui.clip_rect()));
             composer_area(
                 ui,
                 composer,
@@ -450,6 +457,12 @@ struct Stack {
 }
 
 impl Stack {
+    /// What stands under the conversation in a panel with `room` under its
+    /// header, and the box's layout to go with it. The conversation keeps
+    /// [`MIN_CONVERSATION`] points where that is possible: what hangs on the
+    /// box gives way first, the least needed first: the line under the box,
+    /// the banner, the note, then lines of the box's text (it scrolls
+    /// instead), and last the waiting message's card.
     fn new(
         ui: &Ui,
         controller: &Controller,
@@ -458,14 +471,14 @@ impl Stack {
         box_w: f32,
         room: f32,
         tab: f32,
-    ) -> Self {
+    ) -> (Self, ComposerLayout) {
         let theme = Theme::of(ui);
         if view.state.picker.open {
             // The box grows upward into the sheet and takes all the room it
             // may, the conversation is covered.
             let box_h = (room - composer::MARGIN * 2.0)
                 .clamp(composer::TOOLBAR_H + 80.0, picker::BOX_MAX_H);
-            return Self {
+            let stack = Self {
                 notice: 0.0,
                 banner: 0.0,
                 queue: 0.0,
@@ -474,6 +487,7 @@ impl Stack {
                 open: true,
                 tab_h: tab,
             };
+            return (stack, *layout);
         }
         let busy = controller.is_busy();
         let notice = if view.notice.is_some() {
@@ -496,23 +510,34 @@ impl Stack {
         let banner = banner_text(controller, view).map_or(0.0, |text| {
             composer::banner_height(ui, box_w, &text) + theme.space.md
         });
-        let stack = Self {
+        let mut layout = *layout;
+        let mut stack = Self {
             notice,
             banner,
             queue,
-            below: 0.0,
+            below: wanted,
             box_h: layout.total_h,
             open: false,
             tab_h: tab,
         };
-        // The line under the box goes first when the conversation would
-        // be squeezed under 96 points.
-        let below = if room - stack.height() - wanted >= MIN_CONVERSATION {
-            wanted
-        } else {
-            0.0
-        };
-        Self { below, ..stack }
+        let squeezed = |stack: &Self| room - stack.height() < MIN_CONVERSATION;
+        if squeezed(&stack) {
+            stack.below = 0.0;
+        }
+        if squeezed(&stack) {
+            stack.banner = 0.0;
+        }
+        if squeezed(&stack) {
+            stack.notice = 0.0;
+        }
+        while squeezed(&stack) && layout.rows > composer::MIN_ROWS {
+            layout = layout.with_at_most(layout.rows - 1);
+            stack.box_h = layout.total_h;
+        }
+        if squeezed(&stack) {
+            stack.queue = 0.0;
+        }
+        (stack, layout)
     }
 
     fn height(&self) -> f32 {
@@ -660,13 +685,16 @@ fn composer_area(
     let box_w = area.width() - composer::MARGIN * 2.0;
 
     // A note above the box, such as a picture that could not be attached.
-    if let Some(note) = view.notice.filter(|_| !open) {
+    if let Some(note) = view.notice.filter(|_| !open && stack.notice > 0.0) {
         let line = Rect::from_min_size(pos2(left, top), Vec2::new(box_w, theme.size.control));
         notice(ui, line, note, view.notice_is_news);
         top += stack.notice;
     }
     // An AI that cannot edit the file yet says so, with a way to fix it.
-    if !open && let Some(text) = banner_text(controller, &view) {
+    if !open
+        && stack.banner > 0.0
+        && let Some(text) = banner_text(controller, &view)
+    {
         let banner_h = stack.banner - theme.space.md;
         let rect = Rect::from_min_size(pos2(left, top), Vec2::new(box_w, banner_h));
         if composer::banner(ui, rect, &text) {
@@ -675,7 +703,7 @@ fn composer_area(
         top += stack.banner;
     }
     // The message waiting for its turn.
-    if let Some(queued) = view.queued.filter(|_| !open) {
+    if let Some(queued) = view.queued.filter(|_| !open && stack.queue > 0.0) {
         let card = Rect::from_min_size(pos2(left, top), Vec2::new(box_w, composer::QUEUE_CARD_H));
         match composer::queue_card(ui, card, queued, !busy) {
             Some(composer::QueueChoice::Edit) => actions.push(PanelAction::EditQueued),

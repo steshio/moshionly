@@ -11,12 +11,12 @@ use std::time::{Duration, Instant};
 
 use egui::{Key, Modifiers, vec2};
 use egui_kittest::{Harness, kittest::Queryable as _};
-use moshionly_agent::{Host, SessionHandle, Tools};
+use moshionly_agent::{Host, Origin, SessionHandle, Tools};
 use moshionly_ai::{AiSettings, MemoryKeyStore, ProviderRegistry};
 use moshionly_app::chat::testing::{ScriptedSource, statuses};
 use moshionly_app::chat::{AgentLight, AgentStatus, Chat, ChatInputs, Focus};
 use moshionly_app::theme;
-use moshionly_core::{Document, NodeId, build};
+use moshionly_core::{Document, NodeId, NodeType, build};
 
 pub const WAIT: Duration = Duration::from_secs(10);
 /// Frames for a dialog to appear and settle into its size and place.
@@ -166,4 +166,25 @@ pub fn send_with_enter(harness: &mut Harness<'static, State>) {
 pub fn press_command(harness: &mut Harness<'static, State>, key: Key) {
     harness.key_press_modifiers(Modifiers::COMMAND, key);
     harness.run_steps(1);
+}
+
+/// Adds `count` rectangles to the artboard and returns their ids; the first
+/// is called "Card".
+pub fn add_layers(harness: &mut Harness<'static, State>, count: usize) -> Vec<NodeId> {
+    let state = harness.state_mut();
+    let mut ids = Vec::new();
+    for index in 0..count {
+        let session = state.tools.session().clone();
+        let document = session.document();
+        let mut node = build::default_layer(NodeType::Rect).unwrap();
+        if index == 0
+            && let Some(layer) = node.layer_mut()
+        {
+            layer.name = "Card".to_owned();
+        }
+        let (id, edits) = build::add_layer(&document, &state.artboard, node).unwrap();
+        session.apply(Origin::User, "Add a layer", &edits).unwrap();
+        ids.push(id);
+    }
+    ids
 }

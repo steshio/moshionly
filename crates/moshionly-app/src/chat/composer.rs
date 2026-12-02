@@ -109,6 +109,21 @@ impl ComposerLayout {
         }
     }
 
+    /// This layout with the text area at most `rows` lines tall (never under
+    /// two): the box scrolls inside itself sooner, and is shorter.
+    pub fn with_at_most(&self, rows: usize) -> Self {
+        let max_rows = rows.max(MIN_ROWS).min(self.max_rows);
+        let rows = self.rows.min(max_rows);
+        let text_h = rows as f32 * self.row_h;
+        Self {
+            max_rows,
+            rows,
+            text_h,
+            total_h: self.ctx_h + TEXT_GAP + text_h + TOOLBAR_H,
+            ..*self
+        }
+    }
+
     /// The layout of `draft` in a box `box_w` wide in a panel `panel_h`
     /// tall, measured with the font the text field uses.
     pub fn compute(ui: &Ui, box_w: f32, panel_h: f32, draft: &str, ctx_h: f32) -> Self {
@@ -936,12 +951,35 @@ pub fn status_line(ui: &mut Ui, rect: Rect, editing: Option<&str>) {
     );
 }
 
-/// The line of keys under the box in an empty chat.
+/// The keys under the box in an empty chat, as a screen reader says them.
+const HINT: &str = "Enter to send · Shift+Enter for a new line · Esc stops the AI";
+
+/// The hint cut down, in order, for a narrow box. The key that stops the AI
+/// is in all of them: it is the one a person most needs to find.
+const SHORTER_HINTS: [&str; 2] = ["Enter to send · Esc stops the AI", "Esc stops the AI"];
+
+/// The longest of the hint's wordings that `fits` the room, and the shortest
+/// when none does.
+fn hint_text(fits: impl Fn(&str) -> bool) -> &'static str {
+    [HINT, SHORTER_HINTS[0], SHORTER_HINTS[1]]
+        .into_iter()
+        .find(|text| fits(text))
+        .unwrap_or(SHORTER_HINTS[1])
+}
+
+/// The line of keys under the box in an empty chat. In a narrow box it says
+/// less, never a sentence cut off in the middle.
 pub fn hint_line(ui: &mut Ui, rect: Rect) {
     let theme = Theme::of(ui);
-    let text = "Enter to send · Shift+Enter for a new line · Esc stops the AI";
+    let room = rect.width() - theme.space.xs * 2.0;
+    let text = hint_text(|text| {
+        paint::line(ui, text, theme.caption(), Color32::PLACEHOLDER)
+            .size()
+            .x
+            <= room
+    });
     let response = ui.interact(rect, ui.make_persistent_id("chat-hint"), Sense::hover());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, HINT));
     paint::text_in(
         ui,
         rect.shrink2(Vec2::new(theme.space.xs, 0.0)),
@@ -986,6 +1024,68 @@ fn keycap(ui: &Ui, rect: Rect, label: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The text the hint line paints in a box `box_w` wide.
+    fn painted_hint(box_w: f32) -> String {
+        fn texts(shape: &Shape, found: &mut Vec<String>) {
+            match shape {
+                Shape::Text(text) => found.push(text.galley.job.text.clone()),
+                Shape::Vec(shapes) => shapes.iter().for_each(|shape| texts(shape, found)),
+                _ => {}
+            }
+        }
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let rect = Rect::from_min_size(pos2(0.0, 0.0), Vec2::new(box_w, 12.0));
+            hint_line(ui, rect);
+        });
+        let shapes = std::mem::take(&mut output.shapes);
+        output.drop_without_applying_deltas();
+        let mut found = Vec::new();
+        for clipped in &shapes {
+            texts(&clipped.shape, &mut found);
+        }
+        found
+            .into_iter()
+            .find(|text| text.contains("Esc"))
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn the_hint_says_less_in_a_narrow_box_and_never_loses_the_key_that_stops_the_ai() {
+        // As wide as the box leaves it at 480, 320, 280 and 200 points.
+        for (box_w, whole) in [(456.0, true), (296.0, true), (256.0, false), (176.0, false)] {
+            let text = painted_hint(box_w);
+            assert!(text.contains("Esc"), "no stop key at {box_w}: {text:?}");
+            assert!(!text.contains('…'), "cut off at {box_w}: {text:?}");
+            assert_eq!(text == HINT, whole, "{box_w}: {text:?}");
+        }
+        assert_eq!(painted_hint(256.0), "Enter to send · Esc stops the AI");
+        assert_eq!(painted_hint(176.0), "Enter to send · Esc stops the AI");
+        // Narrower than any panel: the stop key alone.
+        assert_eq!(painted_hint(120.0), "Esc stops the AI");
+        // The choice itself: the longest wording that fits.
+        assert_eq!(hint_text(|_| true), HINT);
+        assert_eq!(hint_text(|text| text.len() < 40), SHORTER_HINTS[0]);
+        assert_eq!(hint_text(|_| false), SHORTER_HINTS[1]);
+    }
+
+    #[test]
+    fn a_layout_can_be_made_shorter_but_never_under_two_lines() {
+        let layout = ComposerLayout::from_wrapped(296.0, 700.0, 400.0, 30.0);
+        assert_eq!(layout.rows, 8);
+        let shorter = layout.with_at_most(3);
+        assert_eq!(
+            (shorter.rows, shorter.max_rows, shorter.text_h),
+            (3, 3, 60.0)
+        );
+        assert_eq!(shorter.total_h, 30.0 + TEXT_GAP + 60.0 + TOOLBAR_H);
+        let least = layout.with_at_most(0);
+        assert_eq!((least.rows, least.max_rows), (2, 2));
+        // It never makes a box taller than it was.
+        assert_eq!(layout.with_at_most(20), layout);
+    }
 
     #[test]
     fn the_text_is_as_wide_as_the_box_leaves_it() {

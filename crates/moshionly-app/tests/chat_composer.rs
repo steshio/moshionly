@@ -11,10 +11,10 @@ use std::sync::Arc;
 use egui::{Event, Key, Modifiers, vec2};
 use egui_kittest::{Harness, kittest::Queryable as _};
 use moshionly_ai::ImageData;
-use moshionly_app::chat::ComposerReport;
 use moshionly_app::chat::testing::{ScriptedProvider, Step};
+use moshionly_app::chat::{AgentLight, ComposerReport};
 
-use chat_support::{State, harness_sized, idle, ready, settle, type_message};
+use chat_support::{State, add_layers, harness_sized, idle, ready, settle, type_message};
 
 /// The panel in a window of `size`, with the box focused.
 fn focused(size: egui::Vec2) -> Harness<'static, State> {
@@ -266,4 +266,145 @@ fn the_box_is_still_two_lines_after_sending() {
             .len()
             == 2
     );
+}
+
+/// A panel `size` big, in Claude Code with the agent connection off, a layer
+/// selected, an answer arriving, one message waiting, a note above the box and
+/// forty lines drafted: every extra the box can carry.
+fn loaded(size: egui::Vec2) -> Harness<'static, State> {
+    let provider = ScriptedProvider::new(
+        "claude-code",
+        vec![Step::text("Working on it"), Step::WaitForStop],
+    );
+    let mut harness = harness_sized(
+        ready(&["claude-code"]).with_provider(provider),
+        Arc::default(),
+        size,
+    );
+    harness.state_mut().agents = Some((
+        AgentLight::Off,
+        "Agents cannot connect: turned off".to_owned(),
+    ));
+    let ids = add_layers(&mut harness, 1);
+    harness.state_mut().selection = ids;
+    harness.run_steps(3);
+    type_message(&mut harness, "Make it bounce");
+    harness.key_press(Key::Enter);
+    settle(&mut harness, |state| {
+        let messages = state.chat.controller().conversation().messages();
+        messages.len() == 2 && messages[1].text() == "Working on it"
+    });
+    // One message waits, and a second Enter says so.
+    type_message(&mut harness, "Then fade it out");
+    harness.key_press(Key::Enter);
+    harness.run_steps(2);
+    type_message(&mut harness, "And one more thing");
+    harness.key_press(Key::Enter);
+    harness.run_steps(2);
+    let lines: Vec<String> = (1..=40).map(|n| format!("line {n}")).collect();
+    paste(&mut harness, &lines.join("\n"));
+    harness
+}
+
+#[test]
+fn a_tall_tab_shows_every_extra_the_box_can_carry() {
+    let harness = loaded(vec2(280.0, 700.0));
+    assert!(harness.state().chat.queued().is_some());
+    assert!(
+        harness
+            .query_by_label_contains("cannot edit this file until the agent connection is on")
+            .is_some(),
+        "the banner"
+    );
+    assert!(harness.query_by_label_contains("Selection: Card").is_some());
+    assert!(
+        harness
+            .query_by_label_contains("Next message: Then fade it out")
+            .is_some(),
+        "the waiting message"
+    );
+    assert!(
+        harness
+            .query_by_label_contains("One message is already waiting.")
+            .is_some(),
+        "the note"
+    );
+    assert!(
+        harness.query_by_label("Working…").is_some(),
+        "the status line"
+    );
+    assert!(harness.state().chat.conversation_height() >= 96.0);
+}
+
+#[test]
+fn a_short_tab_with_every_extra_keeps_the_conversation_and_the_buttons_in_sight() {
+    // 280 by 380 with all of them showing.
+    let harness = loaded(vec2(280.0, 380.0));
+    let layout = report(&harness).layout.unwrap();
+    assert_eq!(layout.max_rows, 3, "{layout:?}");
+    let conversation = harness.state().chat.conversation_height();
+    assert!(
+        conversation >= 96.0,
+        "the conversation is only {conversation} tall"
+    );
+    // The row of buttons is inside the panel: Stop, and the model button.
+    let panel = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), vec2(280.0, 380.0));
+    let stop = harness.get_by_label("Stop").rect();
+    assert!(panel.contains_rect(stop), "Stop is outside: {stop:?}");
+    let chip = harness.get_by_label_contains("Model: ").rect();
+    assert!(
+        panel.contains_rect(chip),
+        "the model button is outside: {chip:?}"
+    );
+    let text = report(&harness).viewport;
+    assert!(panel.contains_rect(text), "the text is outside: {text:?}");
+    // What was held back is still held, whether or not its card shows.
+    assert!(harness.state().chat.queued().is_some());
+}
+
+#[test]
+fn what_hangs_on_the_box_gives_way_in_order_as_the_tab_gets_shorter() {
+    let mut seen = Vec::new();
+    for height in [700.0, 520.0, 440.0, 380.0, 300.0] {
+        let harness = loaded(vec2(280.0, height));
+        let layout = report(&harness).layout.unwrap();
+        let panel = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), vec2(280.0, height));
+        let stop = harness.get_by_label("Stop").rect();
+        assert!(
+            panel.contains_rect(stop),
+            "{height}: Stop is outside: {stop:?}"
+        );
+        // Whatever the tab, the conversation keeps its least height while
+        // the box can still shorten, or the box is as short as it gets.
+        let conversation = harness.state().chat.conversation_height();
+        assert!(
+            conversation >= 96.0 || layout.rows == 2,
+            "{height}: conversation {conversation} with {} rows",
+            layout.rows
+        );
+        seen.push((
+            height,
+            harness.query_by_label("Working…").is_some(),
+            harness
+                .query_by_label_contains("cannot edit this file")
+                .is_some(),
+            harness
+                .query_by_label_contains("One message is already waiting.")
+                .is_some(),
+            harness.query_by_label_contains("Next message").is_some(),
+        ));
+    }
+    // (height, status line, banner, note, waiting card): each goes before
+    // the next, and none comes back on a shorter tab.
+    for pair in seen.windows(2) {
+        let (taller, shorter) = (pair[0], pair[1]);
+        for (was, is) in [
+            (taller.1, shorter.1),
+            (taller.2, shorter.2),
+            (taller.3, shorter.3),
+            (taller.4, shorter.4),
+        ] {
+            assert!(was || !is, "something came back on a shorter tab: {seen:?}");
+        }
+    }
 }

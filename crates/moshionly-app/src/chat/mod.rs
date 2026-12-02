@@ -321,6 +321,12 @@ impl Chat {
         self.panel.composer
     }
 
+    /// How tall the conversation area was in the last frame drawn, between
+    /// the header and what stands above the box. For tests.
+    pub fn conversation_height(&self) -> f32 {
+        self.panel.conversation_h
+    }
+
     /// Starts over with an empty conversation, stopping an answer that is
     /// still arriving.
     pub fn new_conversation(&mut self) {
