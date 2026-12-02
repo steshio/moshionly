@@ -101,6 +101,13 @@ pub struct PanelState {
     pub focus_chip: bool,
     /// The model picker.
     pub picker: PickerState,
+    /// The sheet may take its own keys this frame: the search field, or
+    /// nothing, has the keyboard, and no window or palette does.
+    pub sheet_keys: bool,
+    /// The sheet was closed by a press outside it: the keyboard goes back to
+    /// where it was once the press is over, unless that press put it
+    /// somewhere else.
+    pub give_back_next: Option<Origin>,
     /// The header and its menu.
     pub header: HeaderState,
     /// The conversation is scrolled up from its newest text.
@@ -147,6 +154,8 @@ pub struct PanelView<'a> {
     pub artboard: Option<&'a str>,
     /// Whether a dialog, such as the AI settings, is open over the window.
     pub dialog_open: bool,
+    /// Whether the command palette is open over the window.
+    pub palette_open: bool,
     /// What screen readers say, politely, when an answer ends or fails.
     pub announcement: Option<&'a str>,
 }
@@ -160,7 +169,7 @@ pub fn panel(
 ) -> Vec<PanelAction> {
     let mut actions = Vec::new();
     let panel_height = ui.available_height();
-    keys(ui, view.state, view.dialog_open);
+    keys(ui, view.state, view.dialog_open || view.palette_open);
     header::header(
         ui,
         controller,
@@ -527,25 +536,41 @@ fn banner_text(controller: &Controller, view: &PanelView<'_>) -> Option<String> 
 
 /// The keys that belong to the whole panel, and Escape for the sheet.
 /// They are taken before anything is drawn, so that a key is spent once.
-fn keys(ui: &mut Ui, state: &mut PanelState, dialog_open: bool) {
+///
+/// `window_open` is true while a dialog or the command palette is open over
+/// the window: they have the keyboard, and none of these keys is the chat's.
+fn keys(ui: &mut Ui, state: &mut PanelState, window_open: bool) {
     let box_id = composer::text_id(ui);
     let search_id = picker::search_id(ui);
     let chip_id = picker::chip_id(ui);
+    let ctx = ui.ctx().clone();
+    let focused = ctx.memory(|m| m.focused());
+    // The sheet was closed by a press outside it. Where the keyboard was
+    // comes back once the press is over (a click elsewhere takes the keyboard
+    // away from a field), unless that press put it in some other field.
+    if let Some(origin) = state.give_back_next
+        && !ui.input(|i| i.pointer.any_down() || i.pointer.any_released())
+    {
+        state.give_back_next = None;
+        if focused.is_none_or(|id| id == search_id) {
+            give_back(state, origin);
+        }
+    }
+    // The keys wait while another field, a dialog or the palette is being
+    // typed into.
+    let elsewhere = window_open
+        || (ctx.text_edit_focused() && focused != Some(box_id) && focused != Some(search_id));
+    // The sheet's own keys (the arrows, Enter, the numbers) are for the
+    // search field, or for nothing in particular. A button in the sheet that
+    // has the keyboard takes Enter itself.
+    state.sheet_keys = !elsewhere && focused.is_none_or(|id| id == search_id);
+    if elsewhere {
+        return;
+    }
     // Escape closes the sheet, or clears its search. It is spent there.
     if state.picker.open && picker::escape(ui, &mut state.picker) {
         let origin = state.picker.close();
         give_back(state, origin);
-    }
-    if dialog_open {
-        return;
-    }
-    // The other keys wait while another field is being typed into.
-    let ctx = ui.ctx().clone();
-    let focused = ctx.memory(|m| m.focused());
-    let elsewhere =
-        ctx.text_edit_focused() && focused != Some(box_id) && focused != Some(search_id);
-    if elsewhere {
-        return;
     }
     if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::M)) {
         if state.picker.open {
@@ -649,6 +674,7 @@ fn composer_area(
         let sheet_view = SheetView {
             tab_h: stack.tab_h,
             busy,
+            keys: view.state.sheet_keys,
         };
         picker::sheet(
             ui,
@@ -767,7 +793,9 @@ fn composer_area(
         })
         && !rect.contains(position)
     {
-        view.state.picker.close();
+        // The keyboard goes back to where it was once the press is over,
+        // unless the press put it in another field.
+        view.state.give_back_next = Some(view.state.picker.close());
     }
 
     // The line under the box.

@@ -1036,3 +1036,158 @@ fn enter_with_the_sheet_open_picks_and_never_sends_the_draft() {
     });
     assert_eq!(claude.requests().len(), 1);
 }
+
+/// The model the settings say each AI uses, as `(claude-code, anthropic)`.
+fn chosen_models(harness: &Harness<'static, State>) -> (Option<String>, Option<String>) {
+    let settings = harness.state().chat.controller().settings();
+    (
+        settings.provider("claude-code").model().map(str::to_owned),
+        settings.provider("anthropic").model().map(str::to_owned),
+    )
+}
+
+#[test]
+fn enter_on_a_focused_button_in_the_sheet_presses_it_and_picks_nothing() {
+    let ready = offering_effort(statuses(&["claude-code", "anthropic"]), &["anthropic"]);
+    let (mut harness, _) = chat(
+        ScriptedSource::new(ready)
+            .with_provider(claude())
+            .with_provider(api()),
+        "enter-button",
+    );
+    harness
+        .state_mut()
+        .chat
+        .controller_mut()
+        .select("anthropic", Some("claude-sonnet-5-5".into()));
+    harness.run_steps(3);
+    let before = chosen_models(&harness);
+    press_chip(&mut harness);
+    settle(&mut harness, |state| {
+        matches!(
+            state.chat.controller().models("anthropic"),
+            Some(ModelList::Loaded(_))
+        )
+    });
+
+    // A thinking level that has the keyboard is set by Enter, and the
+    // highlighted row is not picked.
+    harness.get_by_label("Thinking level High").focus();
+    harness.run_steps(2);
+    harness.key_press(Key::Enter);
+    harness.run_steps(3);
+    assert!(is_open(&harness), "Enter pressed the level, not a row");
+    assert_eq!(chosen_models(&harness), before);
+    assert_eq!(
+        harness
+            .state()
+            .chat
+            .controller()
+            .settings()
+            .provider("anthropic")
+            .effort,
+        Some(Effort::High)
+    );
+
+    // The footer's button opens the settings with Enter, and nothing is
+    // picked.
+    harness.get_by_label("AI settings…").focus();
+    harness.run_steps(2);
+    harness.key_press(Key::Enter);
+    harness.run_steps(6);
+    assert!(harness.state().chat.is_settings_open());
+    assert_eq!(chosen_models(&harness), before);
+}
+
+#[test]
+fn the_sheets_keys_wait_while_the_palette_or_a_dialog_has_the_keyboard() {
+    let (mut harness, _) = chat(source(&["claude-code", "anthropic"]), "palette");
+    press_chip(&mut harness);
+    settle(&mut harness, |state| {
+        matches!(
+            state.chat.controller().models("anthropic"),
+            Some(ModelList::Loaded(_))
+        )
+    });
+    let before = chosen_models(&harness);
+
+    // The command palette is open over the window: it takes the arrows,
+    // Enter, Escape and the numbers, and the sheet does nothing with them.
+    harness.state_mut().palette_open = true;
+    harness.run_steps(2);
+    harness.key_press(Key::ArrowDown);
+    harness.key_press(Key::Escape);
+    harness.key_press(Key::Enter);
+    press_command(&mut harness, Key::Num2);
+    press_command(&mut harness, Key::Num3);
+    harness.run_steps(3);
+    assert!(is_open(&harness), "none of the keys was the sheet's");
+    assert_eq!(chosen_models(&harness), before);
+    harness.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::M);
+    harness.run_steps(2);
+    assert!(is_open(&harness), "nor was the key that closes it");
+
+    // A dialog over the window is the same.
+    harness.state_mut().palette_open = false;
+    harness.state_mut().chat.open_settings();
+    harness.run_steps(6);
+    harness.key_press(Key::ArrowDown);
+    harness.key_press(Key::Enter);
+    harness.run_steps(3);
+    assert!(is_open(&harness));
+    assert_eq!(chosen_models(&harness), before);
+    harness.state_mut().chat.close_settings();
+    harness.run_steps(3);
+
+    // With nothing over the window the same keys are the sheet's again.
+    harness.get_by_label("Search models").focus();
+    harness.run_steps(2);
+    press_command(&mut harness, Key::Num3);
+    harness.run_steps(3);
+    assert!(!is_open(&harness));
+    assert_eq!(
+        harness
+            .state()
+            .chat
+            .controller()
+            .settings()
+            .provider("claude-code")
+            .model(),
+        Some("sonnet")
+    );
+}
+
+#[test]
+fn a_press_outside_the_sheet_gives_the_keyboard_back_to_where_it_was() {
+    let (mut harness, _) = chat(source(&["claude-code"]), "outside-focus");
+    let press_blank = |harness: &mut Harness<'static, State>| {
+        let blank = harness.get_by_label("Search models").rect().center() - vec2(0.0, 120.0);
+        for pressed in [true, false] {
+            harness.event(Event::PointerButton {
+                pos: blank,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::default(),
+            });
+        }
+        harness.run_steps(3);
+    };
+
+    // Opened from the box: the box has the keyboard after a press outside.
+    press_command(&mut harness, Key::L);
+    harness.run_steps(2);
+    assert!(harness.get_by_label("Message").is_focused());
+    harness.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::M);
+    harness.run_steps(2);
+    assert!(is_open(&harness));
+    press_blank(&mut harness);
+    assert!(!is_open(&harness));
+    assert!(harness.get_by_label("Message").is_focused());
+
+    // Opened from the chip: the chip has it.
+    press_chip(&mut harness);
+    assert!(is_open(&harness));
+    press_blank(&mut harness);
+    assert!(!is_open(&harness));
+    assert!(harness.get_by_label_contains("Model: ").is_focused());
+}

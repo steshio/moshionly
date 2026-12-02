@@ -247,8 +247,9 @@ fn menu(
     let theme = Theme::of(ui);
     let popup_id = Popup::default_response_id(more);
     let open = Popup::is_id_open(ui.ctx(), popup_id);
-    // The keyboard goes back to the button when the menu closes.
-    if state.menu_was_open && !open {
+    // The keyboard goes back to the button when the menu closes, unless the
+    // person pressed into a field to close it: that field keeps it.
+    if state.menu_was_open && !open && !ui.ctx().text_edit_focused() {
         ui.memory_mut(|m| m.request_focus(more.id));
     }
     state.menu_was_open = open;

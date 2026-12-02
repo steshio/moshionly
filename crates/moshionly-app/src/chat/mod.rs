@@ -33,6 +33,8 @@
 //!         // Whether agents can connect, for the light and the offer to
 //!         // connect one. `None` leaves both out.
 //!         agents: None,
+//!         // Whether the command palette is open, which has the keyboard.
+//!         palette_open: false,
 //!     },
 //! );
 //! if output.connect_agent {
@@ -130,6 +132,9 @@ pub struct ChatInputs<'a> {
     /// its header, offers to connect an agent, and warns when the AI in use
     /// needs the connection. `None` leaves all of that out.
     pub agents: Option<AgentStatus<'a>>,
+    /// Whether the command palette is open over the window. It has the
+    /// keyboard, so the chat leaves its keys alone while it is.
+    pub palette_open: bool,
 }
 
 /// Whether agents can connect to the app, and what to say about it.
@@ -410,6 +415,7 @@ impl Chat {
             queued: self.queued.as_ref(),
             artboard: artboard.as_deref(),
             dialog_open: self.settings_open,
+            palette_open: inputs.palette_open,
             announcement: self.announcement.as_deref(),
         };
         let actions = panel::panel(ui, &self.controller, view, &mut self.images);

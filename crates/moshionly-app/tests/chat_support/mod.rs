@@ -36,6 +36,8 @@ pub struct State {
     pub agents: Option<(AgentLight, String)>,
     /// How many frames the chat asked to connect an agent.
     pub connect_requests: u32,
+    /// Whether the command palette is open over the window.
+    pub palette_open: bool,
 }
 
 /// The chat over `source`, with keys in `keys`, filling a window wide
@@ -80,6 +82,7 @@ pub fn harness_raw(chat: Chat, size: egui::Vec2, step_dt: Option<f32>) -> Harnes
         selection: Vec::new(),
         agents: None,
         connect_requests: 0,
+        palette_open: false,
     };
     let mut builder = Harness::builder().with_size(size);
     if let Some(dt) = step_dt {
@@ -102,6 +105,7 @@ pub fn harness_raw(chat: Chat, size: egui::Vec2, step_dt: Option<f32>) -> Harnes
                         light: *light,
                         headline,
                     }),
+                    palette_open: state.palette_open,
                 },
             );
             state.connect_requests += u32::from(output.connect_agent);

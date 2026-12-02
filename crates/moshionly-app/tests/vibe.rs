@@ -890,6 +890,61 @@ fn the_chats_keys_leave_another_field_alone() {
 }
 
 #[test]
+fn the_sheets_keys_leave_the_command_palette_its_arrows_enter_and_escape() {
+    let mut harness = harness();
+    cmd_j(&mut harness);
+    let picker_open = |harness: &Harness<'_, Shell>| {
+        harness
+            .state()
+            .chat()
+            .is_some_and(|chat| chat.is_model_picker_open())
+    };
+    let chosen = |harness: &Harness<'_, Shell>| {
+        harness
+            .state()
+            .chat()
+            .and_then(|chat| chat.controller().settings().provider("anthropic").model())
+            .map(str::to_owned)
+    };
+    harness.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::M);
+    harness.run();
+    assert!(picker_open(&harness));
+    // The palette opens over the open sheet and takes the keyboard.
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::K);
+    harness.run();
+    assert!(harness.state_mut().palette_mut().is_open());
+
+    // Escape is the palette's: it closes, and the sheet stays.
+    harness.key_press(Key::Escape);
+    harness.run();
+    assert!(!harness.state_mut().palette_mut().is_open());
+    assert!(picker_open(&harness), "Escape closed the palette only");
+
+    // Down and Enter run the palette's command. They are not a pick.
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::K);
+    harness.run();
+    harness.event(egui::Event::Text("zoom".to_owned()));
+    harness.run();
+    harness.key_press(Key::ArrowDown);
+    harness.key_press(Key::Enter);
+    harness.run();
+    assert!(
+        !harness.state_mut().palette_mut().is_open(),
+        "Enter ran the highlighted command"
+    );
+    assert!(picker_open(&harness), "and left the sheet as it was");
+    assert_eq!(chosen(&harness), None);
+
+    // The number keys, typed into the palette's field, are not a pick.
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::K);
+    harness.run();
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num1);
+    harness.run();
+    assert!(picker_open(&harness));
+    assert_eq!(chosen(&harness), None);
+}
+
+#[test]
 fn escape_in_the_box_leaves_the_field_and_keeps_the_selection() {
     let mut harness = harness();
     select(&mut harness, "accent");

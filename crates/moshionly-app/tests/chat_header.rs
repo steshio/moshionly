@@ -251,6 +251,23 @@ fn the_menu_opens_ai_settings_and_escape_gives_the_keyboard_back_to_the_button()
 }
 
 #[test]
+fn closing_the_menu_by_pressing_into_the_box_leaves_the_keyboard_in_the_box() {
+    let mut harness = harness_sized(with_claude(), Arc::default(), vec2(320.0, 700.0));
+    harness.get_by_label("More").click();
+    harness.run_steps(3);
+    assert!(harness.query_by_label("AI settings…").is_some());
+    // The press that closes the menu is in the box, and the box keeps it.
+    harness.get_by_label("Message").click();
+    harness.run_steps(3);
+    assert!(harness.query_by_label("AI settings…").is_none(), "closed");
+    assert!(harness.get_by_label("Message").is_focused());
+    assert!(!harness.get_by_label("More").is_focused());
+    harness.get_by_label("Message").type_text("typed");
+    harness.run_steps(2);
+    assert_eq!(harness.state_mut().chat.draft_mut().as_str(), "typed");
+}
+
+#[test]
 fn copying_the_chat_gives_what_was_said_and_who_said_it() {
     let provider = ScriptedProvider::new("claude-code", vec![Step::text("First answer.")]);
     let mut harness = harness(

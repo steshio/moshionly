@@ -182,6 +182,7 @@ fn render_with(
                     },
                     dialogs: None,
                     agents: Some(AgentStatus { light, headline }),
+                    palette_open: false,
                 },
             );
         });
@@ -205,6 +206,7 @@ fn send(chat: &mut Chat, tools: &Tools, artboard: &NodeId, text: &str) {
             },
             dialogs: None,
             agents: None,
+            palette_open: false,
         },
     )
     .expect("the message is sent");
@@ -541,6 +543,7 @@ fn chat_no_provider_ready() {
                         light: AgentLight::Off,
                         headline: "Agents cannot connect: turned off",
                     }),
+                    palette_open: false,
                 },
             );
             if chat.is_settings_open() {
