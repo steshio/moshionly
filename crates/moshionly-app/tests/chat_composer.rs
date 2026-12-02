@@ -144,6 +144,96 @@ fn typing_at_the_end_of_long_text_keeps_the_end_in_view() {
 }
 
 #[test]
+fn typing_in_the_middle_of_long_text_keeps_the_caret_in_view_and_does_not_jump_to_the_end() {
+    let mut harness = focused(vec2(320.0, 700.0));
+    // About sixty lines: far more than the eight the box shows.
+    paste(&mut harness, &words(3000));
+    let at_the_end = report(&harness);
+    assert!(at_the_end.scroll_offset > 0.0, "{at_the_end:?}");
+    // Up to the start, then a little way down, in the middle of the text.
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::ArrowUp);
+    harness.run_steps(SETTLE);
+    for _ in 0..20 {
+        harness.key_press(Key::ArrowDown);
+    }
+    harness.key_press(Key::Home);
+    harness.run_steps(SETTLE);
+    let before = report(&harness);
+    assert!(
+        before.scroll_offset + before.viewport_h < before.content_h - 1.0,
+        "the caret is in the middle, not at the end: {before:?}"
+    );
+    caret_is_in_view(&harness, "moving into the middle");
+
+    harness.get_by_label("Message").type_text("xyz");
+    harness.run_steps(SETTLE);
+    caret_is_in_view(&harness, "typing in the middle");
+    let after = report(&harness);
+    assert!(
+        harness.state_mut().chat.draft_mut().contains("xyz"),
+        "the text was typed"
+    );
+    // The box did not jump to the end of the text to show what was typed.
+    assert!(
+        after.scroll_offset + after.viewport_h < after.content_h - 1.0,
+        "the box jumped to the end: {after:?}"
+    );
+    assert!(
+        after.scroll_offset < at_the_end.scroll_offset,
+        "still near where the caret is: {after:?}"
+    );
+    // The box is as tall as it was: it is capped already.
+    assert_eq!(text_h(&harness), 160.0);
+
+    // More typing keeps the caret in sight at every key.
+    for piece in ["a", "b", "c", " d"] {
+        harness.get_by_label("Message").type_text(piece);
+        harness.run_steps(SETTLE);
+        caret_is_in_view(&harness, &format!("typing {piece:?} in the middle"));
+    }
+}
+
+#[test]
+fn the_box_shrinks_and_scrolls_back_when_text_is_deleted() {
+    let mut harness = focused(vec2(320.0, 700.0));
+    let lines: Vec<String> = (1..=40).map(|n| format!("line {n}")).collect();
+    paste(&mut harness, &lines.join("\n"));
+    let full = report(&harness);
+    assert_eq!(full.layout.unwrap().text_h, 160.0, "{full:?}");
+    assert!(full.scroll_offset > 0.0, "{full:?}");
+
+    // Select the last thirty-five lines by key and delete them: five are
+    // left, so the box is five lines tall and the text no longer scrolls.
+    for _ in 0..35 {
+        harness.key_press_modifiers(Modifiers::SHIFT, Key::ArrowUp);
+    }
+    harness.run_steps(SETTLE);
+    harness.key_press(Key::Backspace);
+    harness.run_steps(SETTLE);
+    let fewer = report(&harness);
+    let layout = fewer.layout.unwrap();
+    assert!(
+        layout.text_h < 160.0 && layout.rows >= 2,
+        "the box did not shrink: {fewer:?}"
+    );
+    assert_eq!(layout.rows, fewer.galley_rows.clamp(2, layout.max_rows));
+    assert!(
+        fewer.scroll_offset < 0.5,
+        "a stale scroll offset is left: {fewer:?}"
+    );
+    caret_is_in_view(&harness, "deleting most of the lines");
+
+    // Everything: two lines, nothing scrolled.
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    harness.key_press(Key::Backspace);
+    harness.run_steps(SETTLE);
+    let none = report(&harness);
+    assert_eq!(none.layout.unwrap().text_h, 40.0, "{none:?}");
+    assert!(none.scroll_offset < 0.5, "{none:?}");
+    caret_is_in_view(&harness, "deleting everything");
+}
+
+#[test]
 fn moving_the_caret_by_key_keeps_it_in_view() {
     let mut harness = focused(vec2(320.0, 700.0));
     let lines: Vec<String> = (1..=40).map(|n| format!("line {n}")).collect();
@@ -203,16 +293,25 @@ fn the_measured_height_is_the_height_drawn_at_every_width() {
         let mut harness = focused(vec2(width, 700.0));
         for chars in [10, 80, 200, 600] {
             paste(&mut harness, &words(chars));
-            let report = report(&harness);
-            let layout = report.layout.unwrap();
+            let drawn = report(&harness);
+            let layout = drawn.layout.unwrap();
             assert_eq!(
                 layout.rows,
-                report.galley_rows.clamp(2, layout.max_rows),
-                "{chars} characters at {width} wide: {report:?}"
+                drawn.galley_rows.clamp(2, layout.max_rows),
+                "{chars} characters at {width} wide: {drawn:?}"
             );
             harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
             harness.key_press(Key::Backspace);
             harness.run_steps(SETTLE);
+            // Everything gone: back to two lines, scrolled to the top.
+            let after = report(&harness);
+            assert_eq!(
+                after.layout.unwrap().text_h,
+                40.0,
+                "{chars} characters deleted at {width} wide: {after:?}"
+            );
+            assert!(after.scroll_offset < 0.5, "{after:?}");
+            caret_is_in_view(&harness, "deleting it all");
         }
     }
 }
