@@ -219,6 +219,10 @@ type CliBuild = (PathBuf, Option<SystemTime>);
 /// Whether the CLI lists the `--effort` flag in its help. The help is read
 /// once for each installed version and the answer kept; reading it sends
 /// nothing and costs nothing.
+///
+/// Only a help that was read is kept. When the CLI does not answer (it timed
+/// out, could not start, or was cut short), nothing is known: the flag is
+/// left out of this command and the next check asks again.
 async fn lists_effort_flag(binary: &Path) -> bool {
     let modified = std::fs::metadata(binary)
         .and_then(|meta| meta.modified())
@@ -232,17 +236,19 @@ async fn lists_effort_flag(binary: &Path) -> bool {
         return known;
     }
     let command = command_for(binary).arg("--help");
-    let listed = match run_to_string(command, PROBE_TIMEOUT).await {
-        Ok((_, stdout, stderr)) => help_lists_effort(&stdout) || help_lists_effort(&stderr),
-        // A CLI that did not answer is not asked again for the flag, nor
-        // sent it: nothing is known, so nothing is promised.
-        Err(_) => false,
-    };
-    EFFORT_FLAG
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(key, listed);
-    listed
+    match run_to_string(command, PROBE_TIMEOUT).await {
+        Ok((code, stdout, stderr))
+            if code == Some(0) || !stdout.trim().is_empty() || !stderr.trim().is_empty() =>
+        {
+            let listed = help_lists_effort(&stdout) || help_lists_effort(&stderr);
+            EFFORT_FLAG
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(key, listed);
+            listed
+        }
+        _ => false,
+    }
 }
 
 /// Whether the text of `--help` lists the `--effort` flag, as a line that
@@ -600,6 +606,22 @@ mod tests {
         const LISTED: &str = "  --effort <level>   Effort level (low, medium, high, xhigh, max)";
         const OLDER: &str = "  --model <model>   The model";
 
+        /// A stand-in whose first `--help` fails without a word, like a
+        /// start that was cut short, and answers with `help` after that.
+        fn stand_in_failing_once(dir: &Path, help: &str) -> PathBuf {
+            let script = format!(
+                "case \"$1\" in\n\
+                 --version) echo '2.1.333 (Claude Code)';;\n\
+                 auth) echo '{{\"loggedIn\": true}}';;\n\
+                 --help) if [ -f \"$0.failed\" ]; then cat <<'HELP'\n{help}\nHELP\n\
+                 else touch \"$0.failed\"; exit 1; fi;;\n\
+                 *) cat > /dev/null; echo \"$@\" > \"$0.args\"; cat {};;\n\
+                 esac",
+                fixture_path("claude-code/tool_call.jsonl")
+            );
+            fake_agent(dir, "claude", &script)
+        }
+
         #[tokio::test]
         async fn the_check_offers_the_level_when_the_help_lists_the_flag() {
             let dir = tempfile::tempdir().unwrap();
@@ -630,6 +652,36 @@ mod tests {
             assert!(!events.is_empty());
             let asked = std::fs::read_to_string(format!("{}.helps", binary.display())).unwrap();
             assert_eq!(asked.lines().count(), 1, "the help was read again");
+        }
+
+        #[tokio::test]
+        async fn a_help_that_failed_is_not_remembered_as_no_flag() {
+            let dir = tempfile::tempdir().unwrap();
+            let binary = stand_in_failing_once(dir.path(), LISTED);
+            let claude = provider(&binary, Some(Effort::High));
+            // The first read fails: no level is offered for now.
+            let readiness = claude.check_ready().await;
+            assert!(readiness.is_ready());
+            assert!(!readiness.effort);
+            // The next check asks again, and the help lists the flag.
+            let readiness = claude.check_ready().await;
+            assert!(readiness.effort, "the failure was kept");
+            // And a turn passes the level.
+            collect_events(&claude, ChatRequest::from_prompt("hi")).await;
+            let args = std::fs::read_to_string(format!("{}.args", binary.display())).unwrap();
+            assert!(args.contains("--effort high"), "{args}");
+
+            // A turn that is the first to read a help that fails leaves the
+            // level out, as for an older CLI, and asks again the next time.
+            let dir = tempfile::tempdir().unwrap();
+            let binary = stand_in_failing_once(dir.path(), LISTED);
+            let claude = provider(&binary, Some(Effort::High));
+            collect_events(&claude, ChatRequest::from_prompt("hi")).await;
+            let args = std::fs::read_to_string(format!("{}.args", binary.display())).unwrap();
+            assert!(!args.contains("--effort"), "{args}");
+            collect_events(&claude, ChatRequest::from_prompt("hi")).await;
+            let args = std::fs::read_to_string(format!("{}.args", binary.display())).unwrap();
+            assert!(args.contains("--effort high"), "{args}");
         }
 
         #[tokio::test]

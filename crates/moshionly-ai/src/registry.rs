@@ -447,16 +447,7 @@ fn build(
 ) -> Option<Box<dyn ChatProvider>> {
     let binary = settings.binary().map(Path::to_path_buf);
     let provider: Box<dyn ChatProvider> = match id {
-        CLAUDE_CODE_ID => {
-            let defaults = ClaudeCodeOptions::default();
-            Box::new(ClaudeCode::with_options(ClaudeCodeOptions {
-                binary,
-                isolate_settings: settings
-                    .isolate_settings
-                    .unwrap_or(defaults.isolate_settings),
-                effort: settings.effort,
-            }))
-        }
+        CLAUDE_CODE_ID => Box::new(ClaudeCode::with_options(claude_code_options(settings))),
         CURSOR_AGENT_ID => {
             let defaults = CursorAgentOptions::default();
             Box::new(CursorAgent::with_options(CursorAgentOptions {
@@ -476,21 +467,7 @@ fn build(
             }))
         }
         GEMINI_CLI_ID => Box::new(GeminiCli::with_options(GeminiCliOptions { binary })),
-        ANTHROPIC_ID => {
-            let defaults = AnthropicOptions::default();
-            Box::new(Anthropic::with_options(
-                key,
-                AnthropicOptions {
-                    base_url: settings
-                        .base_url()
-                        .map_or_else(|| defaults.base_url.clone(), str::to_owned),
-                    max_tokens: settings.max_tokens.unwrap_or(defaults.max_tokens),
-                    effort: settings.effort.or(defaults.effort),
-                    max_tool_rounds: settings.max_tool_rounds.unwrap_or(defaults.max_tool_rounds),
-                    ..defaults
-                },
-            ))
-        }
+        ANTHROPIC_ID => Box::new(Anthropic::with_options(key, anthropic_options(settings))),
         other => {
             let preset = openai_preset(other)?;
             let defaults = OpenAiCompatibleOptions::default();
@@ -510,6 +487,34 @@ fn build(
         }
     };
     Some(provider)
+}
+
+/// What the user's settings say about how Claude Code is run, including the
+/// thinking level.
+fn claude_code_options(settings: &ProviderSettings) -> ClaudeCodeOptions {
+    let defaults = ClaudeCodeOptions::default();
+    ClaudeCodeOptions {
+        binary: settings.binary().map(Path::to_path_buf),
+        isolate_settings: settings
+            .isolate_settings
+            .unwrap_or(defaults.isolate_settings),
+        effort: settings.effort,
+    }
+}
+
+/// What the user's settings say about how the Anthropic API is used,
+/// including the thinking level.
+fn anthropic_options(settings: &ProviderSettings) -> AnthropicOptions {
+    let defaults = AnthropicOptions::default();
+    AnthropicOptions {
+        base_url: settings
+            .base_url()
+            .map_or_else(|| defaults.base_url.clone(), str::to_owned),
+        max_tokens: settings.max_tokens.unwrap_or(defaults.max_tokens),
+        effort: settings.effort.or(defaults.effort),
+        max_tool_rounds: settings.max_tool_rounds.unwrap_or(defaults.max_tool_rounds),
+        ..defaults
+    }
 }
 
 /// A provider together with the model the user chose for it in settings.
@@ -872,6 +877,65 @@ mod tests {
         let status = registry.status("claude-code").await.unwrap();
         assert_eq!(status.readiness.state, ReadyState::NotInstalled);
         assert!(!status.key_stored);
+    }
+
+    #[test]
+    fn the_saved_thinking_level_reaches_the_options_of_the_providers_that_honour_it() {
+        let saved = ProviderSettings {
+            effort: Some(crate::Effort::High),
+            ..ProviderSettings::default()
+        };
+        assert_eq!(
+            claude_code_options(&saved).effort,
+            Some(crate::Effort::High)
+        );
+        assert_eq!(anthropic_options(&saved).effort, Some(crate::Effort::High));
+        // Default: nothing is chosen, and each keeps what it does without.
+        let nothing = ProviderSettings::default();
+        assert_eq!(claude_code_options(&nothing).effort, None);
+        assert_eq!(
+            anthropic_options(&nothing).effort,
+            AnthropicOptions::default().effort
+        );
+    }
+
+    /// From the saved settings through the registry to the command that
+    /// runs: a level that is saved is passed to Claude Code, and the default
+    /// passes nothing.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_saved_thinking_level_is_passed_to_claude_code_through_the_registry() {
+        use crate::cli::test_support::{fake_agent, fixture_path};
+
+        let dir = tempfile::tempdir().unwrap();
+        let script = format!(
+            "case \"$1\" in\n\
+             --version) echo '2.1.333 (Claude Code)';;\n\
+             auth) echo '{{\"loggedIn\": true}}';;\n\
+             --help) echo '  --effort <level>   Effort level (low, medium, high, xhigh, max)';;\n\
+             *) cat > /dev/null; echo \"$@\" > \"$0.args\"; cat {};;\n\
+             esac",
+            fixture_path("claude-code/tool_call.jsonl")
+        );
+        let binary = fake_agent(dir.path(), "claude", &script);
+        let turn = |effort: Option<crate::Effort>| {
+            let mut settings = AiSettings::default();
+            settings.provider_mut("claude-code").binary = Some(binary.clone());
+            settings.provider_mut("claude-code").effort = effort;
+            registry(settings, MemoryKeyStore::new())
+        };
+        let args = || std::fs::read_to_string(format!("{}.args", binary.display())).unwrap();
+
+        let provider = turn(Some(crate::Effort::XHigh))
+            .provider("claude-code")
+            .await
+            .unwrap();
+        collect_events(provider.as_ref(), ChatRequest::from_prompt("hi")).await;
+        assert!(args().contains("--effort xhigh"), "{}", args());
+
+        let provider = turn(None).provider("claude-code").await.unwrap();
+        collect_events(provider.as_ref(), ChatRequest::from_prompt("hi")).await;
+        assert!(!args().contains("--effort"), "{}", args());
     }
 
     #[tokio::test]
