@@ -140,7 +140,10 @@ Where a model cannot be sent images, an image in a message or a tool result is r
     "cursor-agent": { "enabled": false },
     "anthropic": { "effort": "high" },
     "ollama": { "base_url": "http://192.168.1.20:11434/v1", "model": "llama3.2", "images": true }
-  }
+  },
+  "favorite_models": [
+    { "provider": "anthropic", "model": "claude-opus-5-5", "name": "Opus 5.5" }
+  ]
 }
 ```
 
@@ -152,11 +155,13 @@ Where a model cannot be sent images, an image in a message or a tool result is r
 | `binary` | subscription providers | Where the CLI is, when it should not be looked up. |
 | `isolate_settings` | `claude-code`, `codex` | Run without the user's own configuration for the agent. On by default. |
 | `allow_file_reads` | `cursor-agent` | Let the agent read files. Off by default. |
-| `effort` | `anthropic` | `low`, `medium`, `high`, `xhigh` or `max`. |
+| `effort` | `anthropic`, `claude-code` | The thinking level: `low`, `medium`, `high`, `xhigh` or `max`. Absent sends nothing. `anthropic` sends it for the models with adaptive thinking; `claude-code` passes `--effort <level>` only when its help lists that flag (read once per installed copy of the CLI). |
 | `max_tokens` | `anthropic` | The most the model may write in one request. |
 | `max_tool_rounds` | API providers | How many rounds of tool calls one turn may take. |
 | `images` | OpenAI-compatible | Whether the model in use can be sent images, when the preset's answer is wrong for it. |
 | `stream_usage` | OpenAI-compatible | Ask for token counts in the stream. On by default. |
+
+`favorite_models` is the list of models the user starred in the chat (at most 20, oldest dropped first; `model` is left out for a provider's own default). `offers_effort(status, model)` says whether a thinking level can be offered at all: only for `claude-code` when `Readiness::effort` is set, and for `anthropic` when the model takes one.
 
 A file with fields this version does not know still loads. A file that is not valid JSON is reported and left untouched, so the user can repair it.
 
