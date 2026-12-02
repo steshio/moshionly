@@ -22,7 +22,7 @@ use std::time::Duration;
 
 use moshionly_agent::{Origin, Subscription, ToolBridge, Tools};
 use moshionly_ai::{
-    AiSettings, ApiKey, CancellationToken, ChatEvent, ChatRequest, ErrorKind, ImageData,
+    AiSettings, ApiKey, CancellationToken, ChatEvent, ChatRequest, Effort, ErrorKind, ImageData,
     McpEndpoint, ModelInfo, ProviderRegistry, ProviderStatus, RegistryError, StopReason,
     choose_provider, event_channel, redact::scrub,
 };
@@ -215,6 +215,8 @@ pub struct Controller {
     listings: u64,
     keys: HashMap<String, KeyNote>,
     selected: Option<String>,
+    /// How many times the settings were written to their file.
+    saves: u32,
     conversation: Conversation,
     turn: Option<Turn>,
     next_turn: u64,
@@ -254,6 +256,7 @@ impl Controller {
             listings: 0,
             keys: HashMap::new(),
             selected: None,
+            saves: 0,
             conversation: Conversation::new(),
             turn: None,
             next_turn: 0,
@@ -413,6 +416,52 @@ impl Controller {
         self.ensure_models(id);
     }
 
+    /// Chooses a provider and its model (`None` for the provider's default)
+    /// in one step, and keeps both in the settings with one write. The
+    /// provider's models are asked for when they are not known yet.
+    pub fn select(&mut self, provider: &str, model: Option<String>) {
+        self.selected = Some(provider.to_owned());
+        self.change_settings(|settings| {
+            settings.default_provider = Some(provider.to_owned());
+            settings.provider_mut(provider).model = model;
+        });
+        self.ensure_models(provider);
+    }
+
+    /// Stars `model` of `provider` (`None` for its default) under `name`,
+    /// or takes the star away, and keeps that in the settings. Returns
+    /// whether it is starred now.
+    pub fn toggle_favorite(&mut self, provider: &str, model: Option<&str>, name: &str) -> bool {
+        let mut starred = false;
+        self.change_settings(|settings| starred = settings.toggle_favorite(provider, model, name));
+        starred
+    }
+
+    /// Sets the thinking level of `provider` (`None` for the AI's own
+    /// default) and keeps it in the settings. The provider's models are
+    /// not asked for again.
+    pub fn set_effort(&mut self, provider: &str, effort: Option<Effort>) {
+        self.change_settings(|settings| settings.provider_mut(provider).effort = effort);
+    }
+
+    /// Asks for the models of a provider again after they could not be
+    /// listed. Models that are known or being asked for are left alone.
+    pub fn retry_models(&mut self, id: &str) {
+        if matches!(
+            self.models.get(id).map(|models| &models.list),
+            Some(ModelList::Failed(_))
+        ) {
+            self.models.remove(id);
+        }
+        self.ensure_models(id);
+    }
+
+    /// How many times the settings were written to their file since the
+    /// chat started.
+    pub fn settings_saves(&self) -> u32 {
+        self.saves
+    }
+
     /// Chooses the model of the selected provider (`None` for its default),
     /// and keeps the choice in the settings.
     pub fn select_model(&mut self, model: Option<String>) {
@@ -435,11 +484,12 @@ impl Controller {
             return true;
         }
         // The models a provider offers depend on how it is reached, not on
-        // which model is chosen or whether it is offered: ask again only
-        // when something else changed.
+        // which model is chosen, how much it thinks or whether it is
+        // offered: ask again only when something else changed.
         let reach = |settings: &AiSettings, id: &str| {
             let mut provider = settings.provider(id).clone();
             provider.model = None;
+            provider.effort = None;
             provider.enabled = true;
             provider
         };
@@ -450,7 +500,10 @@ impl Controller {
         self.follow_settings();
         if let Some(path) = &self.settings_file {
             match self.registry.settings().save_to(path) {
-                Ok(()) => self.settings_problem = None,
+                Ok(()) => {
+                    self.settings_problem = None;
+                    self.saves += 1;
+                }
                 Err(error) => self.settings_problem = Some(sentence(&error.to_string())),
             }
         }
@@ -927,6 +980,186 @@ mod tests {
             assert!(std::time::Instant::now() < deadline, "timed out");
             std::thread::sleep(Duration::from_millis(2));
         }
+    }
+
+    /// A controller whose settings are saved to a file of its own, and
+    /// the file.
+    fn controller_with_file(source: ScriptedSource) -> (Controller, std::path::PathBuf) {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("moshionly-controller-{nonce}"));
+        let path = dir.join("ai-settings.json");
+        let registry =
+            ProviderRegistry::new(AiSettings::default(), Arc::new(MemoryKeyStore::new()));
+        let mut controller = Controller::new(registry, Arc::new(source), Some(path.clone()));
+        controller.ensure_checked();
+        assert!(controller.settle(WAIT));
+        (controller, path)
+    }
+
+    fn two_ais() -> (ScriptedSource, ScriptedProvider, ScriptedProvider) {
+        let claude = ScriptedProvider::new("claude-code", vec![Step::text("Hi.")]);
+        let api = ScriptedProvider::new("anthropic", vec![Step::text("Hello.")]).with_models(vec![
+            ModelInfo::new("claude-opus-5-5", "Opus 5.5"),
+            ModelInfo::new("claude-sonnet-5-5", "Sonnet 5.5"),
+        ]);
+        let source = ScriptedSource::new(statuses(&["claude-code", "anthropic"]))
+            .with_provider(claude.clone())
+            .with_provider(api.clone());
+        (source, claude, api)
+    }
+
+    #[test]
+    fn choosing_an_ai_and_its_model_is_one_change_and_one_write() {
+        let (source, _, _) = two_ais();
+        let (mut controller, path) = controller_with_file(source);
+        assert_eq!(controller.selected().unwrap().info.id, "claude-code");
+        let before = controller.settings_saves();
+
+        controller.select("anthropic", Some("claude-sonnet-5-5".into()));
+        assert_eq!(controller.settings_saves(), before + 1, "one write");
+        assert_eq!(controller.selected().unwrap().info.id, "anthropic");
+        let settings = controller.settings();
+        assert_eq!(settings.default_provider(), Some("anthropic"));
+        assert_eq!(
+            settings.provider("anthropic").model(),
+            Some("claude-sonnet-5-5")
+        );
+        // What was written says the same.
+        let saved = AiSettings::load_from(&path).unwrap();
+        assert_eq!(&saved, controller.settings());
+        // The models of the AI chosen are asked for.
+        assert!(controller.settle(WAIT));
+        assert!(matches!(
+            controller.models("anthropic"),
+            Some(ModelList::Loaded(_))
+        ));
+
+        // Back to a provider's own default.
+        controller.select("anthropic", None);
+        assert_eq!(controller.settings().provider("anthropic").model(), None);
+        std::fs::remove_dir_all(path.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn the_model_chosen_reaches_the_next_turn() {
+        let (source, _, api) = two_ais();
+        let mut controller = controller(source);
+        controller.select("anthropic", Some("claude-opus-5-5".into()));
+        assert!(controller.settle(WAIT));
+        let (session, _) = session();
+        send(&mut controller, &session, "Fade it");
+        assert!(controller.settle(WAIT));
+        assert_eq!(
+            api.requests()[0].model.as_deref(),
+            Some("claude-opus-5-5"),
+            "the first turn already uses it"
+        );
+        controller.select("anthropic", Some("claude-sonnet-5-5".into()));
+        send(&mut controller, &session, "Again");
+        assert!(controller.settle(WAIT));
+        assert_eq!(
+            api.requests()[1].model.as_deref(),
+            Some("claude-sonnet-5-5"),
+            "the next turn uses the new one"
+        );
+    }
+
+    #[test]
+    fn a_thinking_level_is_saved_and_does_not_make_the_models_load_again() {
+        let (source, _, api) = two_ais();
+        let (mut controller, path) = controller_with_file(source);
+        controller.select("anthropic", None);
+        assert!(controller.settle(WAIT));
+        assert_eq!(api.model_listings(), 1);
+
+        controller.set_effort("anthropic", Some(Effort::High));
+        assert_eq!(
+            controller.settings().provider("anthropic").effort,
+            Some(Effort::High)
+        );
+        assert_eq!(
+            AiSettings::load_from(&path)
+                .unwrap()
+                .provider("anthropic")
+                .effort,
+            Some(Effort::High)
+        );
+        assert!(controller.settle(WAIT));
+        assert_eq!(api.model_listings(), 1, "the list was kept");
+        assert!(matches!(
+            controller.models("anthropic"),
+            Some(ModelList::Loaded(_))
+        ));
+
+        // Back to the AI's own default.
+        controller.set_effort("anthropic", None);
+        assert_eq!(controller.settings().provider("anthropic").effort, None);
+        assert_eq!(api.model_listings(), 1);
+        std::fs::remove_dir_all(path.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn a_change_to_how_an_ai_is_reached_still_loads_its_models_again() {
+        let (source, _, api) = two_ais();
+        let mut controller = controller(source);
+        controller.select("anthropic", None);
+        assert!(controller.settle(WAIT));
+        controller.change_settings(|settings| {
+            settings.provider_mut("anthropic").base_url = Some("http://localhost:9/".into());
+        });
+        controller.ensure_models("anthropic");
+        assert!(controller.settle(WAIT));
+        assert_eq!(api.model_listings(), 2);
+    }
+
+    #[test]
+    fn stars_are_saved_in_order_and_come_back_from_the_file() {
+        let (source, _, _) = two_ais();
+        let (mut controller, path) = controller_with_file(source);
+        assert!(controller.toggle_favorite("anthropic", Some("claude-opus-5-5"), "Opus 5.5"));
+        assert!(controller.toggle_favorite("claude-code", None, "Default"));
+        let saved = AiSettings::load_from(&path).unwrap();
+        assert_eq!(saved.favorite_models.len(), 2);
+        assert_eq!(saved.favorite_models[0].name, "Opus 5.5");
+        assert!(saved.is_favorite("claude-code", None));
+        assert!(!controller.toggle_favorite("claude-code", None, "Default"));
+        assert!(
+            !AiSettings::load_from(&path)
+                .unwrap()
+                .is_favorite("claude-code", None)
+        );
+        std::fs::remove_dir_all(path.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn models_that_could_not_be_listed_are_asked_again_only_when_told_to() {
+        let (source, _, api) = two_ais();
+        api.fail_models("could not reach it");
+        let mut controller = controller(source);
+        controller.select("anthropic", None);
+        assert!(controller.settle(WAIT));
+        assert!(matches!(
+            controller.models("anthropic"),
+            Some(ModelList::Failed(message)) if message.contains("could not reach")
+        ));
+        // Asking in the usual way leaves a failure alone.
+        controller.ensure_models("anthropic");
+        assert_eq!(api.model_listings(), 1);
+
+        api.heal_models();
+        controller.retry_models("anthropic");
+        assert!(controller.settle(WAIT));
+        assert_eq!(api.model_listings(), 2);
+        assert!(matches!(
+            controller.models("anthropic"),
+            Some(ModelList::Loaded(_))
+        ));
+        // A list that is known is not asked for again.
+        controller.retry_models("anthropic");
+        assert_eq!(api.model_listings(), 2);
     }
 
     #[test]

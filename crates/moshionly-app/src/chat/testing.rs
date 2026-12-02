@@ -78,6 +78,8 @@ struct Seen {
     models_held: AtomicBool,
     /// How many times the models were asked for.
     listings: AtomicUsize,
+    /// Model listings fail with this message while it is set.
+    models_failing: Mutex<Option<String>>,
 }
 
 /// Marks a turn as stopped when its work is dropped before it finished,
@@ -106,6 +108,9 @@ pub struct ScriptedProvider {
     models: Vec<ModelInfo>,
     /// One script per turn; the last one plays again for later turns.
     scripts: Vec<Vec<Step>>,
+    /// The model the person chose, which the real providers apply to
+    /// every request that names none.
+    chosen_model: Option<String>,
     seen: Arc<Seen>,
 }
 
@@ -146,6 +151,7 @@ impl ScriptedProvider {
             capabilities,
             models: vec![ModelInfo::new("scripted", "Scripted model")],
             scripts,
+            chosen_model: None,
             seen: Arc::default(),
         }
     }
@@ -166,6 +172,17 @@ impl ScriptedProvider {
     /// Lets the held listings of its models finish.
     pub fn release_models(&self) {
         self.seen.models_held.store(false, Ordering::Release);
+    }
+
+    /// Makes every listing of its models fail with `message`, like a server
+    /// that cannot be reached, until [`heal_models`](Self::heal_models).
+    pub fn fail_models(&self, message: &str) {
+        *lock(&self.seen.models_failing) = Some(message.to_owned());
+    }
+
+    /// Lets listings of its models work again.
+    pub fn heal_models(&self) {
+        *lock(&self.seen.models_failing) = None;
     }
 
     /// How many times its models were asked for, including listings still
@@ -264,6 +281,9 @@ impl ChatProvider for ScriptedProvider {
         while self.seen.models_held.load(Ordering::Acquire) {
             tokio::time::sleep(Duration::from_millis(1)).await;
         }
+        if let Some(message) = lock(&self.seen.models_failing).clone() {
+            return Err(AiError::other(message));
+        }
         Ok(self.models.clone())
     }
 
@@ -272,6 +292,10 @@ impl ChatProvider for ScriptedProvider {
     }
 
     async fn send(&self, request: ChatRequest, events: EventSender, cancel: CancellationToken) {
+        let mut request = request;
+        if request.model.is_none() {
+            request.model.clone_from(&self.chosen_model);
+        }
         lock(&self.seen.requests).push(request.clone());
         let mut guard = DroppedEarly {
             seen: &self.seen,
@@ -359,13 +383,19 @@ impl ProviderSource for ScriptedSource {
 
     async fn provider(
         &self,
-        _registry: &ProviderRegistry,
+        registry: &ProviderRegistry,
         id: &str,
     ) -> Result<Box<dyn ChatProvider>, RegistryError> {
+        // Like the real providers, one that is built applies the model the
+        // person chose in the settings to every request that names none.
+        let chosen = registry.settings().provider(id).model().map(str::to_owned);
         lock(&self.providers)
             .get(id)
             .cloned()
-            .map(|provider| Box::new(provider) as Box<dyn ChatProvider>)
+            .map(|mut provider| {
+                provider.chosen_model = chosen;
+                Box::new(provider) as Box<dyn ChatProvider>
+            })
             .ok_or_else(|| RegistryError::UnknownProvider(id.to_owned()))
     }
 }
@@ -387,6 +417,18 @@ pub fn status(id: &str, state: ReadyState, message: &str) -> Option<ProviderStat
             Readiness::not_ready(state, message)
         },
     })
+}
+
+/// `statuses` with the providers in `ids` that are ready reporting that
+/// they can be asked for a thinking level, as Claude Code does once its
+/// help lists the flag.
+pub fn offering_effort(mut statuses: Vec<ProviderStatus>, ids: &[&str]) -> Vec<ProviderStatus> {
+    for status in &mut statuses {
+        if status.readiness.is_ready() && ids.contains(&status.info.id.as_str()) {
+            status.readiness.effort = true;
+        }
+    }
+    statuses
 }
 
 /// The status of every known provider, each one not ready for the reason a
