@@ -46,8 +46,10 @@
 //! # }
 //! ```
 //!
-//! While the panel is hidden, call [`Chat::poll`] once a frame instead, so
-//! a turn that is still running keeps reporting. When another document is
+//! While the panel is hidden, call [`Chat::poll_hidden`] once a frame
+//! instead, with the same inputs, so a turn that is still running keeps
+//! reporting and a message held back for its end still goes. When another
+//! document is
 //! opened, [`Chat::new_conversation`] starts the chat over, so the AI does
 //! not carry on about a file that is gone.
 //!
@@ -378,6 +380,26 @@ impl Chat {
         }
     }
 
+    /// What to call every frame the panel is not drawn: [`poll`](Self::poll),
+    /// and, when the answer that was arriving ends well, the sending of the
+    /// message held back for it, as [`show`](Self::show) does. The message
+    /// goes with what `inputs` say the person is looking at now.
+    pub fn poll_hidden(&mut self, ctx: &egui::Context, inputs: &ChatInputs<'_>) -> ChatOutput {
+        let mut output = self.poll(ctx);
+        self.finish_the_turn(inputs);
+        output.busy = self.controller.is_busy();
+        output
+    }
+
+    /// Notes that an answer ended, and sends the message that waited for it
+    /// when it ended well.
+    fn finish_the_turn(&mut self, inputs: &ChatInputs<'_>) {
+        if std::mem::take(&mut self.turn_ended) {
+            self.announce_the_end();
+            self.send_what_waited(inputs);
+        }
+    }
+
     /// Draws the panel into `ui`'s available rectangle, and the AI settings
     /// over the window when they are open.
     pub fn show(&mut self, ui: &mut egui::Ui, inputs: ChatInputs<'_>) -> ChatOutput {
@@ -391,10 +413,7 @@ impl Chat {
         }
 
         self.expire_notice(ui.ctx());
-        if std::mem::take(&mut self.turn_ended) {
-            self.announce_the_end();
-            self.send_what_waited(&inputs);
-        }
+        self.finish_the_turn(&inputs);
         let artboard = inputs.focus.artboard.and_then(|id| {
             let document = inputs.tools.session().document();
             let name = document.get(id)?.name().to_owned();

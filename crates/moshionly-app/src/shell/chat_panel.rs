@@ -47,12 +47,37 @@ impl Shell {
     }
 
     /// Keeps a chat that is not showing moving: an answer in progress goes
-    /// on, and what the AI changed in the document is drawn. The window
-    /// calls this every frame the Vibe tab is not drawn.
+    /// on, a message held back for its end goes when it ends, and what the
+    /// AI changed in the document is drawn. The window calls this every
+    /// frame the Vibe tab is not drawn.
     pub(super) fn poll_hidden_chat(&mut self, ctx: &Context) {
-        if let Some(chat) = self.chat.as_deref_mut()
-            && chat.poll(ctx).document_changed
-        {
+        // The chat is taken out for a moment so the inputs can borrow the
+        // rest of the window.
+        let Some(mut chat) = self.chat.take() else {
+            return;
+        };
+        let (light, headline) = self.agent_status();
+        let selection = self.editor.selection.ids();
+        let output = chat.poll_hidden(
+            ctx,
+            &ChatInputs {
+                tools: &self.tools,
+                mcp_url: self.server.url(),
+                focus: Focus {
+                    artboard: self.editor.artboard(),
+                    selection,
+                    time_ms: self.editor.view_time(),
+                },
+                dialogs: Some(self.dialogs.as_ref()),
+                agents: Some(AgentStatus {
+                    light,
+                    headline: &headline,
+                }),
+                palette_open: self.palette.is_open(),
+            },
+        );
+        self.chat = Some(chat);
+        if output.document_changed {
             ctx.request_repaint();
         }
     }

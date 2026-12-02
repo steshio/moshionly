@@ -38,6 +38,9 @@ pub struct State {
     pub connect_requests: u32,
     /// Whether the command palette is open over the window.
     pub palette_open: bool,
+    /// The panel is not drawn: the window only polls the chat, as it does
+    /// while another tab shows.
+    pub hidden: bool,
 }
 
 /// The chat over `source`, with keys in `keys`, filling a window wide
@@ -83,6 +86,7 @@ pub fn harness_raw(chat: Chat, size: egui::Vec2, step_dt: Option<f32>) -> Harnes
         agents: None,
         connect_requests: 0,
         palette_open: false,
+        hidden: false,
     };
     let mut builder = Harness::builder().with_size(size);
     if let Some(dt) = step_dt {
@@ -90,24 +94,26 @@ pub fn harness_raw(chat: Chat, size: egui::Vec2, step_dt: Option<f32>) -> Harnes
     }
     builder.with_context_setup(theme::install).build_ui_state(
         |ui, state: &mut State| {
-            let output = state.chat.show(
-                ui,
-                ChatInputs {
-                    tools: &state.tools,
-                    mcp_url: Some("http://127.0.0.1:47821/mcp"),
-                    focus: Focus {
-                        artboard: Some(&state.artboard),
-                        selection: &state.selection,
-                        time_ms: None,
-                    },
-                    dialogs: None,
-                    agents: state.agents.as_ref().map(|(light, headline)| AgentStatus {
-                        light: *light,
-                        headline,
-                    }),
-                    palette_open: state.palette_open,
+            let inputs = ChatInputs {
+                tools: &state.tools,
+                mcp_url: Some("http://127.0.0.1:47821/mcp"),
+                focus: Focus {
+                    artboard: Some(&state.artboard),
+                    selection: &state.selection,
+                    time_ms: None,
                 },
-            );
+                dialogs: None,
+                agents: state.agents.as_ref().map(|(light, headline)| AgentStatus {
+                    light: *light,
+                    headline,
+                }),
+                palette_open: state.palette_open,
+            };
+            let output = if state.hidden {
+                state.chat.poll_hidden(ui.ctx(), &inputs)
+            } else {
+                state.chat.show(ui, inputs)
+            };
             state.connect_requests += u32::from(output.connect_agent);
             state.closed |= output.close;
             state.changed |= output.document_changed;

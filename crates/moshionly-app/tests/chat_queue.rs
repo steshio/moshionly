@@ -123,6 +123,45 @@ fn the_waiting_message_goes_when_the_answer_ends_well() {
 }
 
 #[test]
+fn the_waiting_message_goes_when_the_answer_ends_while_the_panel_is_hidden() {
+    let provider = slow_then_quick();
+    let mut harness = busy(&provider);
+    queue(&mut harness, "Then fade it out");
+    assert_eq!(provider.requests().len(), 1, "nothing is sent yet");
+    // Another tab shows: the window only polls the chat.
+    harness.state_mut().hidden = true;
+    settle(&mut harness, |state| {
+        idle(state) && state.chat.controller().conversation().messages().len() == 4
+    });
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 2, "the waiting message was sent");
+    assert_eq!(
+        requests[1].messages.last().unwrap().text,
+        "Then fade it out"
+    );
+    assert!(harness.state().chat.queued().is_none());
+    // Back on the panel nothing waits and nothing is sent a second time.
+    harness.state_mut().hidden = false;
+    harness.run_steps(3);
+    assert_eq!(provider.requests().len(), 2);
+    assert!(harness.query_by_label_contains("Next message").is_none());
+}
+
+#[test]
+fn stop_while_the_panel_is_hidden_never_sends_the_waiting_message() {
+    let provider = hanging();
+    let mut harness = busy(&provider);
+    queue(&mut harness, "Then fade it out");
+    harness.state_mut().hidden = true;
+    harness.run_steps(2);
+    harness.state_mut().chat.controller_mut().stop();
+    settle(&mut harness, idle);
+    harness.run_steps(5);
+    assert_eq!(provider.requests().len(), 1, "it was not sent");
+    assert!(harness.state().chat.queued().is_some(), "it still waits");
+}
+
+#[test]
 fn stop_never_sends_the_waiting_message() {
     let provider = hanging();
     let mut harness = busy(&provider);

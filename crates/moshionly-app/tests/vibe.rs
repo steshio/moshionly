@@ -825,6 +825,64 @@ fn an_answer_goes_on_while_another_tab_shows() {
 }
 
 #[test]
+fn a_message_held_back_goes_when_the_answer_ends_while_another_tab_shows() {
+    let (mut harness, provider) = harness_in(
+        Settings::default(),
+        vec2(1440.0, 900.0),
+        vec![
+            Step::Pause(Duration::from_millis(400)),
+            Step::text("On it."),
+        ],
+    );
+    cmd_j(&mut harness);
+    harness.get_by_label("Message").click();
+    harness.run();
+    harness.get_by_label("Message").type_text("Fade in");
+    harness.run();
+    harness.key_press(Key::Enter);
+    harness.run_steps(2);
+    // A second message waits for the first answer to end.
+    harness.get_by_label("Message").click();
+    harness.run_steps(2);
+    harness.get_by_label("Message").type_text("Then bounce");
+    harness.run_steps(2);
+    harness.key_press(Key::Enter);
+    harness.run_steps(2);
+    let held = |harness: &Harness<'_, Shell>| {
+        harness
+            .state()
+            .chat()
+            .and_then(|chat| chat.queued())
+            .map(|queued| queued.text.clone())
+    };
+    assert_eq!(held(&harness).as_deref(), Some("Then bounce"));
+    assert_eq!(provider.requests().len(), 1);
+
+    // The person goes to watch the design while the answer comes.
+    harness.get_by_label("Design").click();
+    harness.run_steps(2);
+    assert!(!harness.state().is_vibe_showing());
+    let sent_both = |harness: &Harness<'_, Shell>| {
+        let chat = harness.state().chat().unwrap();
+        chat.controller().conversation().messages().len() == 4 && !chat.controller().is_busy()
+    };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !sent_both(&harness) {
+        assert!(Instant::now() < deadline, "the held message was never sent");
+        harness.step();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(
+        !harness.state().is_vibe_showing(),
+        "it stayed out of the way"
+    );
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 2, "the held message went by itself");
+    assert_eq!(requests[1].messages.last().unwrap().text, "Then bounce");
+    assert_eq!(held(&harness), None);
+}
+
+#[test]
 fn the_chats_agent_button_opens_the_connect_window() {
     let mut harness = harness();
     cmd_j(&mut harness);
