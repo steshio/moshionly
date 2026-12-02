@@ -10,15 +10,17 @@
 use std::sync::Arc;
 
 use egui::{
-    Color32, Event, Frame, Galley, ImeEvent, InputState, Key, Margin, Rect, RichText, ScrollArea,
-    Sense, Stroke, TextBuffer, TextEdit, Ui, UiBuilder, Vec2, pos2, text::LayoutJob,
+    Align, Align2, Color32, Event, Frame, Galley, ImeEvent, InputState, Key, Layout, Margin,
+    Modifiers, Pos2, Rect, RichText, ScrollArea, Sense, Shape, Stroke, TextBuffer, TextEdit, Ui,
+    UiBuilder, Vec2, pos2, text::LayoutJob,
 };
 use moshionly_ai::ImageData;
 
+use super::Queued;
 use super::images::ImageCache;
 use super::panel::PanelAction;
 use crate::theme::{Theme, icons};
-use crate::widgets::{IconButton, paint, tooltip};
+use crate::widgets::{ButtonKind, IconButton, TextButton, paint, tooltip};
 
 /// The height of one line of text in the box, in points.
 pub const ROW_H: f32 = 20.0;
@@ -185,6 +187,8 @@ impl Default for ComposerReport {
 pub struct BoxEvents {
     /// Enter (or ⌘Enter) was pressed in the box.
     pub enter: bool,
+    /// Escape was pressed in the box while an answer was arriving.
+    pub stop: bool,
     /// The box has the keyboard.
     pub focused: bool,
 }
@@ -197,11 +201,11 @@ pub struct BoxInputs<'a> {
     pub hint: &'a str,
     /// Pictures waiting to be sent.
     pub attachments: &'a [ImageData],
-    /// Whether the keyboard is taken by the box's text field when Enter is
-    /// pressed.
-    pub accept_enter: bool,
-    /// Whether the box is disabled and cannot be typed in.
-    pub disabled: bool,
+    /// Whether an answer is arriving. The box can be typed in all the
+    /// same, and Escape then stops the answer instead of leaving the box.
+    pub busy: bool,
+    /// Gives the box the keyboard this frame.
+    pub focus: bool,
 }
 
 /// Draws the box in `rect` (its exact size, from `layout`) and returns
@@ -218,6 +222,9 @@ pub fn draw_box(
     let theme = Theme::of(ui);
     let c = &theme.color;
     let id = text_id(ui);
+    if inputs.focus {
+        ui.memory_mut(|m| m.request_focus(id));
+    }
     let focused = ui.memory(|m| m.has_focus(id));
     let radius = theme.radius.md;
 
@@ -261,6 +268,7 @@ pub fn draw_box(
         Vec2::new(layout.text_w + GUTTER, layout.text_h),
     );
     let mut enter = false;
+    let mut stop = false;
     {
         let mut child = ui.new_child(UiBuilder::new().max_rect(text_rect));
         // Every line is `ROW_H` high, whatever the font's own height is.
@@ -275,15 +283,16 @@ pub fn draw_box(
         if focused {
             let (found, composing) = child.input_mut(|input| take_enter(input, was_composing));
             child.data_mut(|d| d.insert_temp(composing_id, composing));
-            enter = found && inputs.accept_enter;
+            enter = found;
+            // While an answer arrives, Escape stops it and the box keeps
+            // the keyboard. The rest of the time it leaves the box, as it
+            // leaves any field.
+            if inputs.busy {
+                stop = child.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape));
+            }
         }
         let mut layouter =
             |ui: &Ui, text: &dyn TextBuffer, wrap_width: f32| galley(ui, text.as_str(), wrap_width);
-        let ink = if inputs.disabled {
-            c.text_tertiary
-        } else {
-            c.text
-        };
         let scrolled = ScrollArea::vertical()
             .id_salt("chat-composer-scroll")
             .max_height(layout.text_h)
@@ -298,12 +307,14 @@ pub fn draw_box(
                     .frame(Frame::NONE)
                     .margin(Margin::ZERO)
                     .font(theme.body())
-                    .text_color(ink)
+                    .text_color(c.text)
                     .background_color(Color32::TRANSPARENT)
                     .desired_width(layout.text_w)
                     .desired_rows(layout.rows)
-                    .interactive(!inputs.disabled)
                     .layouter(&mut layouter);
+                let mut filter = edit.get_event_filter();
+                filter.escape = inputs.busy;
+                let edit = edit.event_filter(filter);
                 let output = edit.show(ui);
                 let response = output.response.response.clone();
                 response.clone().accessible_name("Message");
@@ -316,7 +327,6 @@ pub fn draw_box(
                 let pending = ui.data(|d| d.get_temp::<bool>(pending_id)).unwrap_or(false);
                 let last_rows = ui.data(|d| d.get_temp::<usize>(rows_id));
                 if pending
-                    && !inputs.disabled
                     && ui.memory(|m| m.has_focus(id))
                     && let Some(range) = output.cursor_range
                 {
@@ -362,7 +372,11 @@ pub fn draw_box(
             fade_top(ui, scrolled.inner_rect, c.well);
         }
     }
-    BoxEvents { enter, focused }
+    BoxEvents {
+        enter,
+        stop,
+        focused,
+    }
 }
 
 /// Paints a short fade from `fill` to nothing at the top of `rect`.
@@ -577,6 +591,224 @@ pub fn stop_button(ui: &mut Ui, rect: Rect, stopping: bool) -> bool {
         Some("Esc"),
     );
     clicked
+}
+
+/// The height of the card that shows a message waiting for its turn.
+pub const QUEUE_CARD_H: f32 = 32.0;
+/// The height of the line under the box while an answer arrives.
+pub const STATUS_H: f32 = 24.0;
+/// The height of the line of keys under the box in an empty chat.
+pub const HINT_H: f32 = 14.0;
+
+/// What the person chose on the card of the waiting message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QueueChoice {
+    /// Put the message back in the box.
+    Edit,
+    /// Forget the message.
+    Remove,
+    /// Send the message now.
+    Send,
+}
+
+/// The card above the box with the one message waiting for its turn.
+/// `idle` is true when no answer is arriving, which is when a message that
+/// did not go by itself (after Stop or an error) can be sent by hand.
+pub fn queue_card(ui: &mut Ui, rect: Rect, queued: &Queued, idle: bool) -> Option<QueueChoice> {
+    let theme = Theme::of(ui);
+    let c = &theme.color;
+    dashed_outline(ui, rect, theme.radius.md, Stroke::new(1.0, c.border_strong));
+    let mut choice = None;
+    let mut buttons = ui.new_child(
+        UiBuilder::new()
+            .max_rect(rect.shrink2(Vec2::new(4.0, 0.0)))
+            .layout(Layout::right_to_left(Align::Center)),
+    );
+    buttons.spacing_mut().item_spacing.x = 2.0;
+    if buttons
+        .add(
+            IconButton::new(icons::X)
+                .dimmed(true)
+                .tooltip("Remove queued message"),
+        )
+        .clicked()
+    {
+        choice = Some(QueueChoice::Remove);
+    }
+    if buttons
+        .add(
+            IconButton::new(icons::PENCIL_SIMPLE)
+                .dimmed(true)
+                .tooltip("Edit queued message"),
+        )
+        .clicked()
+    {
+        choice = Some(QueueChoice::Edit);
+    }
+    if idle
+        && buttons
+            .add(TextButton::new("Send").kind(ButtonKind::Secondary))
+            .clicked()
+    {
+        choice = Some(QueueChoice::Send);
+    }
+    let label = paint::line(ui, "Next", theme.small_medium(), c.text_secondary);
+    let text_left = rect.left() + 10.0 + label.size().x + theme.space.md;
+    let label_rect = Rect::from_min_max(
+        pos2(rect.left() + 10.0, rect.top()),
+        pos2(text_left, rect.bottom()),
+    );
+    paint::galley_in(ui.painter(), label_rect, Align2::LEFT_CENTER, label);
+    let first_line = queued
+        .text
+        .lines()
+        .find(|line| !line.trim().is_empty())
+        .unwrap_or_default();
+    let shown = if first_line.is_empty() {
+        "Pictures"
+    } else {
+        first_line
+    };
+    let text_rect = Rect::from_min_max(
+        pos2(text_left, rect.top()),
+        pos2(buttons.min_rect().left() - theme.space.sm, rect.bottom()),
+    );
+    let response = ui.interact(
+        text_rect,
+        ui.make_persistent_id("chat-queued-text"),
+        Sense::hover(),
+    );
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::Role::Label, true, format!("Next message: {shown}"))
+    });
+    paint::text_in(
+        ui,
+        text_rect,
+        Align2::LEFT_CENTER,
+        shown,
+        theme.small(),
+        c.text,
+    );
+    choice
+}
+
+/// A dashed line around a rounded rectangle.
+fn dashed_outline(ui: &Ui, rect: Rect, radius: f32, stroke: Stroke) {
+    let r = radius.min(rect.width() / 2.0).min(rect.height() / 2.0);
+    let mut path: Vec<Pos2> = Vec::new();
+    let corners = [
+        (pos2(rect.right() - r, rect.top() + r), -90.0_f32),
+        (pos2(rect.right() - r, rect.bottom() - r), 0.0),
+        (pos2(rect.left() + r, rect.bottom() - r), 90.0),
+        (pos2(rect.left() + r, rect.top() + r), 180.0),
+    ];
+    for (center, start) in corners {
+        for step in 0..=6 {
+            let angle = (start + 15.0 * step as f32).to_radians();
+            path.push(center + Vec2::angled(angle) * r);
+        }
+    }
+    path.push(path[0]);
+    ui.painter()
+        .extend(Shape::dashed_line(&path, stroke, 4.0, 3.0));
+}
+
+/// The line under the box while an answer arrives: what the AI is working
+/// on, and how to stop it.
+pub fn status_line(ui: &mut Ui, rect: Rect, artboard: Option<&str>) {
+    let theme = Theme::of(ui);
+    let c = &theme.color;
+    let spinner =
+        Rect::from_center_size(pos2(rect.left() + 6.0, rect.center().y), Vec2::splat(12.0));
+    ui.place(spinner, egui::Spinner::new().size(12.0).color(c.accent));
+    let text = match artboard {
+        Some(name) => format!("Editing “{name}”"),
+        None => "Working".to_owned(),
+    };
+    let keys = keycap_width(ui, "Esc");
+    let stop_label = paint::line(ui, "to stop", theme.small(), c.text_secondary);
+    let right = rect.right() - theme.space.xs;
+    let stop_left = right - stop_label.size().x;
+    let key_left = stop_left - theme.space.sm - keys;
+    let text_rect = Rect::from_min_max(
+        pos2(spinner.right() + theme.space.sm, rect.top()),
+        pos2(key_left - theme.space.md, rect.bottom()),
+    );
+    let response = ui.interact(
+        text_rect,
+        ui.make_persistent_id("chat-status"),
+        Sense::hover(),
+    );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &text));
+    paint::text_in(
+        ui,
+        text_rect,
+        Align2::LEFT_CENTER,
+        &text,
+        theme.small(),
+        c.text_secondary,
+    );
+    paint::galley_in(
+        ui.painter(),
+        Rect::from_min_max(pos2(stop_left, rect.top()), pos2(right, rect.bottom())),
+        Align2::LEFT_CENTER,
+        stop_label,
+    );
+    keycap(
+        ui,
+        Rect::from_min_max(
+            pos2(key_left, rect.top()),
+            pos2(key_left + keys, rect.bottom()),
+        ),
+        "Esc",
+    );
+}
+
+/// The line of keys under the box in an empty chat.
+pub fn hint_line(ui: &mut Ui, rect: Rect) {
+    let theme = Theme::of(ui);
+    let text = "Enter to send · Shift+Enter for a new line · Esc stops the AI";
+    let response = ui.interact(rect, ui.make_persistent_id("chat-hint"), Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text));
+    paint::text_in(
+        ui,
+        rect.shrink2(Vec2::new(theme.space.xs, 0.0)),
+        Align2::LEFT_CENTER,
+        text,
+        theme.caption(),
+        theme.color.text_secondary,
+    );
+}
+
+/// How wide a key's cap is when it says `label`.
+fn keycap_width(ui: &Ui, label: &str) -> f32 {
+    let theme = Theme::of(ui);
+    paint::line(ui, label, theme.caption(), Color32::PLACEHOLDER)
+        .size()
+        .x
+        + 8.0
+}
+
+/// A small rounded cap with a key's name.
+fn keycap(ui: &Ui, rect: Rect, label: &str) {
+    let theme = Theme::of(ui);
+    let c = &theme.color;
+    let cap = Rect::from_center_size(rect.center(), Vec2::new(rect.width(), 16.0));
+    paint::panel(
+        ui.painter(),
+        cap,
+        theme.radius.xs,
+        c.well,
+        Stroke::new(1.0, c.border_strong),
+    );
+    paint::text_in(
+        ui,
+        cap,
+        Align2::CENTER_CENTER,
+        label,
+        theme.caption(),
+        c.text_secondary,
+    );
 }
 
 #[cfg(test)]

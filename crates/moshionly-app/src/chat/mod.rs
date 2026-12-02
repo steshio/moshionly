@@ -80,7 +80,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use moshionly_agent::{ToolBridge, Tools};
-use moshionly_ai::{AiSettings, ImageData, ProviderRegistry};
+use moshionly_ai::{AiSettings, ImageData, ProviderRegistry, StopReason};
 
 pub use composer::{ComposerLayout, ComposerReport};
 pub use controller::{Controller, KeyNote, MCP_SERVER_NAME, ModelList, Polled, SendError};
@@ -131,12 +131,34 @@ pub struct ChatOutput {
     pub attach_by_path: bool,
 }
 
+/// A message held back while an answer arrives, to be sent when it ends.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Queued {
+    /// What the person wrote.
+    pub text: String,
+    /// The pictures that go with it.
+    pub images: Vec<ImageData>,
+}
+
+/// How long a note above the box stays, in seconds, when it is only news.
+const NOTICE_SECONDS: f64 = 6.0;
+
 /// The chat panel and everything behind it. The shell owns one.
 pub struct Chat {
     controller: Controller,
     draft: String,
     attachments: Vec<ImageData>,
     notice: Option<String>,
+    /// When the note goes away by itself, in the window's time.
+    notice_until: Option<f64>,
+    /// The window's time at the start of the last frame, in seconds.
+    now: f64,
+    /// The one message waiting for the answer that is arriving.
+    queued: Option<Queued>,
+    /// An answer was arriving at the last look and is not now.
+    was_busy: bool,
+    /// An answer ended since the last frame was drawn.
+    turn_ended: bool,
     images: images::ImageCache,
     settings: SettingsView,
     settings_open: bool,
@@ -191,6 +213,11 @@ impl Chat {
             draft: String::new(),
             attachments: Vec::new(),
             notice: None,
+            notice_until: None,
+            now: 0.0,
+            queued: None,
+            was_busy: false,
+            turn_ended: false,
             images: images::ImageCache::default(),
             settings: SettingsView::default(),
             settings_open: false,
@@ -215,6 +242,11 @@ impl Chat {
         &mut self.draft
     }
 
+    /// The message waiting for the answer that is arriving to end, if any.
+    pub fn queued(&self) -> Option<&Queued> {
+        self.queued.as_ref()
+    }
+
     /// What the message box did in the last frame drawn: how many lines it
     /// showed, how far its text was scrolled and whether the caret was in
     /// view. For tests and for finding out why the box looks as it does.
@@ -228,6 +260,8 @@ impl Chat {
         self.controller.new_conversation();
         self.images.clear();
         self.attachments.clear();
+        self.queued = None;
+        self.turn_ended = false;
         self.notice = None;
     }
 
@@ -269,6 +303,9 @@ impl Chat {
     pub fn poll(&mut self, ctx: &egui::Context) -> ChatOutput {
         self.controller.attach(ctx);
         let polled = self.controller.poll();
+        let busy = self.controller.is_busy();
+        self.turn_ended |= self.was_busy && !busy;
+        self.was_busy = busy;
         ChatOutput {
             close: false,
             document_changed: polled.document_changed,
@@ -289,6 +326,15 @@ impl Chat {
             }
         }
 
+        self.expire_notice(ui.ctx());
+        if std::mem::take(&mut self.turn_ended) {
+            self.send_what_waited(&inputs);
+        }
+        let artboard = inputs.focus.artboard.and_then(|id| {
+            let document = inputs.tools.session().document();
+            let name = document.get(id)?.name().to_owned();
+            Some(name).filter(|name| !name.is_empty())
+        });
         let view = PanelView {
             state: &mut self.panel,
             draft: &mut self.draft,
@@ -297,7 +343,8 @@ impl Chat {
             mcp_running: inputs.mcp_url.is_some(),
             has_selection: !inputs.focus.selection.is_empty(),
             notice: self.notice.as_deref(),
-            dialog_open: self.settings_open,
+            queued: self.queued.as_ref(),
+            artboard: artboard.as_deref(),
         };
         let actions = panel::panel(ui, &self.controller, view, &mut self.images);
         for action in actions {
@@ -358,12 +405,102 @@ impl Chat {
             }
             PanelAction::SelectProvider(id) => self.controller.select_provider(&id),
             PanelAction::SelectModel(model) => self.controller.select_model(model),
+            PanelAction::Queue(text) => {
+                let images = std::mem::take(&mut self.attachments);
+                self.queued = Some(Queued { text, images });
+                self.notice = None;
+            }
+            PanelAction::EditQueued => {
+                if let Some(queued) = self.queued.take() {
+                    self.take_back(queued);
+                }
+            }
+            PanelAction::RemoveQueued => self.queued = None,
+            PanelAction::SendQueued => self.send_queued(inputs),
+            PanelAction::Note(text) => self.say(text),
             PanelAction::Attach => self.pick_attachments(inputs, output),
             PanelAction::RemoveAttachment(index) => {
                 if index < self.attachments.len() {
                     self.attachments.remove(index);
                 }
             }
+        }
+    }
+
+    /// Puts a message that was waiting back in the box, before whatever is
+    /// there now, and gives the box the keyboard.
+    fn take_back(&mut self, queued: Queued) {
+        let rest = std::mem::take(&mut self.draft);
+        self.draft = if rest.trim().is_empty() {
+            queued.text
+        } else {
+            format!("{}\n\n{rest}", queued.text)
+        };
+        let mut pictures = queued.images;
+        pictures.append(&mut self.attachments);
+        pictures.truncate(MAX_ATTACHMENTS);
+        self.attachments = pictures;
+        self.panel.focus_box = true;
+    }
+
+    /// Sends the message that waited, now. When it cannot be sent it keeps
+    /// waiting and the reason is shown above the box.
+    fn send_queued(&mut self, inputs: &ChatInputs<'_>) {
+        let Some(queued) = self.queued.take() else {
+            return;
+        };
+        let result = self.controller.send(
+            &queued.text,
+            queued.images.clone(),
+            system_prompt(inputs),
+            inputs.tools,
+            inputs.mcp_url,
+        );
+        match result {
+            Ok(()) => self.notice = None,
+            Err(error) => {
+                self.queued = Some(queued);
+                self.notice = Some(controller::sentence(&error.to_string()));
+            }
+        }
+    }
+
+    /// Sends the waiting message when the answer that just ended ended
+    /// normally. After Stop or a failure it keeps waiting, for the person
+    /// to send, change or remove it.
+    fn send_what_waited(&mut self, inputs: &ChatInputs<'_>) {
+        let ended_well = self
+            .controller
+            .conversation()
+            .messages()
+            .last()
+            .is_some_and(|answer| answer.state == AnswerState::Finished(StopReason::EndTurn));
+        if ended_well {
+            self.send_queued(inputs);
+        }
+    }
+
+    /// Says something in the line above the box. It goes away by itself.
+    fn say(&mut self, text: String) {
+        self.notice = Some(text);
+        self.notice_until = Some(self.now + NOTICE_SECONDS);
+    }
+
+    /// Takes down the note above the box once its time is up.
+    fn expire_notice(&mut self, ctx: &egui::Context) {
+        self.now = ctx.input(|input| input.time);
+        match self.notice_until {
+            Some(until) if self.now >= until => {
+                self.notice = None;
+                self.notice_until = None;
+            }
+            Some(until) => {
+                ctx.request_repaint_after(std::time::Duration::from_secs_f64(until - self.now))
+            }
+            None => {}
+        }
+        if self.notice.is_none() {
+            self.notice_until = None;
         }
     }
 

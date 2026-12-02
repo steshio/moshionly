@@ -8,6 +8,7 @@
 mod chat_support;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use egui::{Key, Modifiers, vec2};
 use egui_kittest::kittest::Queryable as _;
@@ -109,10 +110,13 @@ fn the_composer_leaves_the_keyboard_alone_after_a_click_elsewhere() {
 }
 
 #[test]
-fn the_composer_leaves_the_keyboard_alone_after_a_key_press_elsewhere() {
+fn the_box_keeps_the_keyboard_while_the_answer_arrives_and_after() {
     let provider = ScriptedProvider::new(
         "anthropic",
-        vec![Step::text("Working on it"), Step::WaitForStop],
+        vec![
+            Step::text("Working on it"),
+            Step::Pause(Duration::from_millis(300)),
+        ],
     );
     let mut harness = harness(
         ready(&["anthropic"]).with_provider(provider.clone()),
@@ -121,21 +125,31 @@ fn the_composer_leaves_the_keyboard_alone_after_a_key_press_elsewhere() {
     type_message(&mut harness, "Make it bounce");
     harness.key_press(Key::Enter);
     settle(&mut harness, |state| {
-        let messages = state.chat.controller().conversation().messages();
-        messages.len() == 2 && messages[1].text() == "Working on it"
+        state.chat.controller().conversation().messages().len() == 2
+            && state.chat.controller().is_busy()
     });
+    // The box was not taken away: it has the keyboard and takes text.
+    assert!(harness.get_by_label("Message").is_focused());
+    harness.get_by_label("Message").type_text("and then fade");
+    harness.run_steps(2);
+    assert_eq!(
+        harness.state_mut().chat.draft_mut().as_str(),
+        "and then fade"
+    );
 
-    // The person nudges a layer on the canvas while the answer arrives,
-    // then the answer ends: arrows and undo must keep working there.
-    harness.key_press(Key::ArrowLeft);
-    harness.run_steps(1);
-    harness.get_by_label("Stop").click();
-    settle(&mut harness, idle);
-    assert!(!harness.get_by_label("Message").is_focused());
+    settle(&mut harness, |state| {
+        state.chat.controller().conversation().messages()[1].text() == "Working on it"
+            && idle(state)
+    });
+    assert!(harness.get_by_label("Message").is_focused());
+    assert_eq!(
+        harness.state_mut().chat.draft_mut().as_str(),
+        "and then fade"
+    );
 }
 
 #[test]
-fn stop_ends_a_running_answer_and_the_composer_waits_meanwhile() {
+fn stop_ends_a_running_answer() {
     let provider = ScriptedProvider::new(
         "anthropic",
         vec![Step::text("Working on it"), Step::WaitForStop],
@@ -151,14 +165,10 @@ fn stop_ends_a_running_answer_and_the_composer_waits_meanwhile() {
             && state.chat.controller().conversation().messages()[1].text() == "Working on it"
     });
     assert!(harness.state().chat.controller().is_busy());
-    assert!(harness.query_by_label("Send").is_none());
-
-    // Typing while the answer arrives does nothing: the box is disabled.
-    harness.get_by_label("Message").type_text("more");
-    harness.run_steps(1);
-    harness.key_press(Key::Enter);
-    harness.run_steps(1);
-    assert_eq!(provider.requests().len(), 1);
+    assert!(
+        harness.query_by_label("Send").is_none(),
+        "Stop takes its place"
+    );
 
     harness.get_by_label("Stop").click();
     settle(&mut harness, idle);
@@ -166,6 +176,7 @@ fn stop_ends_a_running_answer_and_the_composer_waits_meanwhile() {
     assert_eq!(answer.state, AnswerState::Finished(StopReason::Cancelled));
     assert!(provider.was_stopped());
     assert!(harness.query_by_label("Send").is_some());
+    assert!(harness.query_by_label("Stop").is_none());
 }
 
 #[test]

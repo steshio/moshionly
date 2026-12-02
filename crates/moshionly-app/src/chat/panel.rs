@@ -6,11 +6,12 @@
 //! frame is drawn.
 
 use egui::{
-    Align, Align2, Color32, Event, Layout, Popup, PopupCloseBehavior, Rect, ScrollArea, Sense, Ui,
+    Align, Align2, Color32, Layout, Popup, PopupCloseBehavior, Rect, ScrollArea, Sense, Ui,
     UiBuilder, Vec2, pos2,
 };
 use moshionly_ai::{ImageData, ProviderStatus, ToolTransport};
 
+use super::Queued;
 use super::composer::{self, ComposerLayout, ComposerReport};
 use super::controller::{Controller, ModelList};
 use super::images::ImageCache;
@@ -40,6 +41,17 @@ pub enum PanelAction {
     SelectProvider(String),
     /// Use this model of the selected provider (`None` for its default).
     SelectModel(Option<String>),
+    /// Hold this message, with the pictures attached, until the answer that
+    /// is arriving ends.
+    Queue(String),
+    /// Put the waiting message back in the box.
+    EditQueued,
+    /// Forget the waiting message.
+    RemoveQueued,
+    /// Send the waiting message now.
+    SendQueued,
+    /// Say something in the line above the box.
+    Note(String),
     /// Pick pictures to attach.
     Attach,
     /// Remove the attached picture at this position.
@@ -52,7 +64,13 @@ pub enum PanelAction {
 pub struct PanelState {
     /// What the message box did last frame.
     pub composer: ComposerReport,
+    /// The box is to be given the keyboard in the next frame.
+    pub focus_box: bool,
 }
+
+/// The least height the conversation keeps, in points: the line under the
+/// box is left out before the conversation gets smaller than this.
+const MIN_CONVERSATION: f32 = 96.0;
 
 /// What the panel needs to know beyond the controller.
 pub struct PanelView<'a> {
@@ -71,8 +89,10 @@ pub struct PanelView<'a> {
     /// A short note to show above the composer, such as a picture that
     /// could not be attached.
     pub notice: Option<&'a str>,
-    /// Whether a dialog, such as the AI settings, is open over the window.
-    pub dialog_open: bool,
+    /// The message waiting for the answer that is arriving to end.
+    pub queued: Option<&'a Queued>,
+    /// The name of the artboard the AI is working on, when it has one.
+    pub artboard: Option<&'a str>,
 }
 
 /// Draws the whole panel into `ui`'s available rectangle.
@@ -91,11 +111,8 @@ pub fn panel(
     let box_w = (rest.width() - composer::MARGIN * 2.0).max(40.0);
     let context = composer::context_height(box_w, view.attachments.len());
     let layout = ComposerLayout::compute(ui, box_w, panel_height, view.draft, context);
-    let mut composer_height = composer::MARGIN * 2.0 + layout.total_h;
-    if view.notice.is_some() {
-        composer_height += theme_control(ui);
-    }
-    let composer_top = (rest.bottom() - composer_height).max(rest.top());
+    let stack = Stack::new(ui, controller, &view, &layout, rest.height());
+    let composer_top = (rest.bottom() - stack.height()).max(rest.top());
     let body = Rect::from_min_max(rest.min, pos2(rest.right(), composer_top));
     let composer = Rect::from_min_max(pos2(rest.left(), composer_top), rest.max);
 
@@ -112,6 +129,7 @@ pub fn panel(
                 ui,
                 composer,
                 &layout,
+                &stack,
                 controller,
                 view,
                 images,
@@ -121,11 +139,6 @@ pub fn panel(
     );
     ui.allocate_rect(rest, Sense::hover());
     actions
-}
-
-/// The height of a control, for lines in the panel.
-fn theme_control(ui: &Ui) -> f32 {
-    Theme::of(ui).size.control
 }
 
 /// The header: the AI picker on the left, new chat, settings and close on
@@ -477,12 +490,71 @@ pub fn suggestions(has_selection: bool) -> [&'static str; 3] {
     }
 }
 
+/// The heights of what is stacked under the conversation, from the top: a
+/// note, the card of the waiting message, the box and the line under it.
+struct Stack {
+    notice: f32,
+    queue: f32,
+    below: f32,
+    box_h: f32,
+}
+
+impl Stack {
+    fn new(
+        ui: &Ui,
+        controller: &Controller,
+        view: &PanelView<'_>,
+        layout: &ComposerLayout,
+        room: f32,
+    ) -> Self {
+        let theme = Theme::of(ui);
+        let busy = controller.is_busy();
+        let notice = if view.notice.is_some() {
+            theme.size.control
+        } else {
+            0.0
+        };
+        let queue = if view.queued.is_some() {
+            composer::QUEUE_CARD_H + theme.space.md
+        } else {
+            0.0
+        };
+        let wanted = if busy {
+            composer::STATUS_H
+        } else if controller.conversation().is_empty() && controller.selected().is_some() {
+            composer::HINT_H
+        } else {
+            0.0
+        };
+        let stack = Self {
+            notice,
+            queue,
+            below: 0.0,
+            box_h: layout.total_h,
+        };
+        // The line under the box goes first when the conversation would
+        // be squeezed under 96 points.
+        let below = if room - stack.height() - wanted >= MIN_CONVERSATION {
+            wanted
+        } else {
+            0.0
+        };
+        Self { below, ..stack }
+    }
+
+    fn height(&self) -> f32 {
+        composer::MARGIN * 2.0 + self.notice + self.queue + self.box_h + self.below
+    }
+}
+
 /// The part of the panel under the conversation: the box and what hangs
 /// on it.
+#[allow(clippy::too_many_arguments)]
 fn composer_area(
     ui: &mut Ui,
     area: Rect,
     layout: &ComposerLayout,
+    stack: &Stack,
     controller: &Controller,
     view: PanelView<'_>,
     images: &mut ImageCache,
@@ -493,6 +565,7 @@ fn composer_area(
     let busy = controller.is_busy();
     let selected = controller.selected();
     let mut top = area.top() + composer::MARGIN;
+    let left = area.left() + composer::MARGIN;
     let box_w = area.width() - composer::MARGIN * 2.0;
 
     // An agent CLI reaches the tools only through the app's MCP server.
@@ -506,27 +579,27 @@ fn composer_area(
     });
     // A note above the box, such as a picture that could not be attached.
     if let Some(note) = view.notice {
-        let line = Rect::from_min_size(
-            pos2(area.left() + composer::MARGIN, top),
-            Vec2::new(box_w, theme.size.control),
-        );
+        let line = Rect::from_min_size(pos2(left, top), Vec2::new(box_w, theme.size.control));
         notice(ui, line, note);
-        top += theme.size.control;
+        top += stack.notice;
+    }
+    // The message waiting for its turn.
+    if let Some(queued) = view.queued {
+        let card = Rect::from_min_size(pos2(left, top), Vec2::new(box_w, composer::QUEUE_CARD_H));
+        match composer::queue_card(ui, card, queued, !busy) {
+            Some(composer::QueueChoice::Edit) => actions.push(PanelAction::EditQueued),
+            Some(composer::QueueChoice::Remove) => actions.push(PanelAction::RemoveQueued),
+            Some(composer::QueueChoice::Send) => actions.push(PanelAction::SendQueued),
+            None => {}
+        }
+        top += stack.queue;
     }
 
-    let id = composer::text_id(ui);
-    keep_typing(ui, id, area, busy, view.dialog_open);
-    let rect = Rect::from_min_size(
-        pos2(area.left() + composer::MARGIN, top),
-        Vec2::new(box_w, layout.total_h),
-    );
-
-    // Enter sends; Shift+Enter starts a new line.
-    let can_send = !busy && selected.is_some();
+    let rect = Rect::from_min_size(pos2(left, top), Vec2::new(box_w, layout.total_h));
     let hint = match (selected, busy) {
-        (_, true) => "Wait for the answer, or stop it".to_owned(),
-        (Some(status), false) => format!("Ask {} to change the design…", status.info.name),
-        (None, false) => "Set up an AI to start".to_owned(),
+        (_, true) => "Type your next message. It sends when this answer ends.".to_owned(),
+        (Some(_), false) => "Describe a change, e.g. make the title fade in".to_owned(),
+        (None, false) => "Type your idea. It waits here.".to_owned(),
     };
     let events = composer::draw_box(
         ui,
@@ -536,8 +609,8 @@ fn composer_area(
             draft: view.draft,
             hint: &hint,
             attachments: view.attachments,
-            accept_enter: can_send,
-            disabled: busy,
+            busy,
+            focus: std::mem::take(&mut view.state.focus_box),
         },
         images,
         actions,
@@ -563,7 +636,7 @@ fn composer_area(
             }
             _ => "Attach a picture".to_owned(),
         };
-        if composer::attach_button(ui, button_rect(rect.left() + 4.0), !busy && images_ok, &tip) {
+        if composer::attach_button(ui, button_rect(rect.left() + 4.0), images_ok, &tip) {
             actions.push(PanelAction::Attach);
         }
     }
@@ -590,68 +663,55 @@ fn composer_area(
         tooltip(response, note, None);
     }
     let send_rect = button_rect(rect.right() - 6.0 - composer::BUTTON);
+    let has_content = !view.draft.trim().is_empty() || !view.attachments.is_empty();
     let mut send_clicked = false;
     if busy {
         if composer::stop_button(ui, send_rect, controller.is_stopping()) {
             actions.push(PanelAction::Stop);
         }
     } else {
-        let ready = can_send && (!view.draft.trim().is_empty() || !view.attachments.is_empty());
-        send_clicked = composer::send_button(ui, send_rect, ready);
+        send_clicked = composer::send_button(ui, send_rect, selected.is_some() && has_content);
     }
 
-    let has_content = !view.draft.trim().is_empty() || !view.attachments.is_empty();
-    if (events.enter || send_clicked) && can_send && has_content {
-        if events.focused {
-            ui.data_mut(|d| d.insert_temp(refocus_key(id), true));
+    // The line under the box.
+    if stack.below > 0.0 {
+        let line = Rect::from_min_size(
+            pos2(left, rect.bottom() + 2.0),
+            Vec2::new(box_w, stack.below - 2.0),
+        );
+        if busy {
+            composer::status_line(ui, line, view.artboard);
+        } else {
+            composer::hint_line(ui, line);
         }
+    }
+
+    // What the keys and buttons did. Escape stops the answer; Enter sends,
+    // or while an answer arrives, holds one message back for its end.
+    if events.stop && busy {
+        actions.push(PanelAction::Stop);
+    }
+    if events.enter && has_content {
+        if busy {
+            if view.queued.is_some() {
+                actions.push(PanelAction::Note(
+                    "One message is already waiting.".to_owned(),
+                ));
+            } else {
+                actions.push(PanelAction::Queue(
+                    std::mem::take(view.draft).trim().to_owned(),
+                ));
+            }
+        } else if selected.is_some() {
+            actions.push(PanelAction::Send(
+                std::mem::take(view.draft).trim().to_owned(),
+            ));
+        }
+    } else if send_clicked && has_content && !busy {
+        view.state.focus_box = true;
         actions.push(PanelAction::Send(
             std::mem::take(view.draft).trim().to_owned(),
         ));
-    }
-}
-
-/// Where the composer notes that it had the keyboard when its message was
-/// sent.
-fn refocus_key(composer: egui::Id) -> egui::Id {
-    composer.with("refocus")
-}
-
-/// Gives the keyboard back to the composer when the answer to a message
-/// sent from it is over, so the next one can be typed straight away.
-///
-/// The box is disabled while the answer arrives, which takes its focus.
-/// The focus comes back only if the person stayed: a click outside the
-/// composer meanwhile, a key pressed meanwhile (an arrow nudging a layer,
-/// ⌘Z), an open dialog or another field with the focus means they moved
-/// on, and the keyboard is left where it is.
-fn keep_typing(ui: &Ui, composer: egui::Id, area: Rect, busy: bool, dialog_open: bool) {
-    let key = refocus_key(composer);
-    if !ui.data(|d| d.get_temp::<bool>(key)).unwrap_or(false) {
-        return;
-    }
-    if busy {
-        let moved_on = ui.input(|i| {
-            let clicked_elsewhere = i.pointer.any_pressed()
-                && i.pointer
-                    .interact_pos()
-                    .is_none_or(|pos| !area.contains(pos));
-            // The composer is disabled, so a key now went to the canvas or
-            // the menus.
-            let pressed_a_key = i
-                .events
-                .iter()
-                .any(|event| matches!(event, Event::Key { pressed: true, .. }));
-            clicked_elsewhere || pressed_a_key
-        });
-        if moved_on {
-            ui.data_mut(|d| d.remove::<bool>(key));
-        }
-        return;
-    }
-    ui.data_mut(|d| d.remove::<bool>(key));
-    if !dialog_open && ui.memory(|m| m.focused().is_none()) {
-        ui.memory_mut(|m| m.request_focus(composer));
     }
 }
 
