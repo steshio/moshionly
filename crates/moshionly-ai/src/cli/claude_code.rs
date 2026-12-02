@@ -103,9 +103,17 @@ impl ClaudeCode {
         let binary = self.binary()?;
         let working_dir = prepare_working_dir(request)?;
         // An older CLI without the flag would refuse the whole command.
+        // Reading the help can take a while when the CLI is slow to answer,
+        // so a Stop pressed meanwhile ends the turn at once.
         let mut options = self.options.clone();
-        if options.effort.is_some() && !lists_effort_flag(&binary).await {
-            options.effort = None;
+        if options.effort.is_some() {
+            let listed = tokio::select! {
+                listed = lists_effort_flag(&binary) => listed,
+                () = stopped(cancel, events) => return Ok(StopReason::Cancelled),
+            };
+            if !listed {
+                options.effort = None;
+            }
         }
         let command = build_command(&binary, request, &options, &working_dir)?;
         let mut stream = ClaudeStream::new(request.mcp.as_ref().map(|mcp| mcp.name.as_str()));
@@ -237,9 +245,10 @@ async fn lists_effort_flag(binary: &Path) -> bool {
     }
     let command = command_for(binary).arg("--help");
     match run_to_string(command, PROBE_TIMEOUT).await {
-        Ok((code, stdout, stderr))
-            if code == Some(0) || !stdout.trim().is_empty() || !stderr.trim().is_empty() =>
-        {
+        // Only a help that ended well is an answer. A CLI that crashed may
+        // still print something (an error, a stack trace), and that says
+        // nothing about the flag.
+        Ok((Some(0), stdout, stderr)) => {
             let listed = help_lists_effort(&stdout) || help_lists_effort(&stderr);
             EFFORT_FLAG
                 .lock()
@@ -609,12 +618,18 @@ mod tests {
         /// A stand-in whose first `--help` fails without a word, like a
         /// start that was cut short, and answers with `help` after that.
         fn stand_in_failing_once(dir: &Path, help: &str) -> PathBuf {
+            stand_in_failing_once_with(dir, help, "")
+        }
+
+        /// Like [`stand_in_failing_once`], with `noise` printed to stderr by
+        /// the failed read, as a crashing CLI may.
+        fn stand_in_failing_once_with(dir: &Path, help: &str, noise: &str) -> PathBuf {
             let script = format!(
                 "case \"$1\" in\n\
                  --version) echo '2.1.333 (Claude Code)';;\n\
                  auth) echo '{{\"loggedIn\": true}}';;\n\
                  --help) if [ -f \"$0.failed\" ]; then cat <<'HELP'\n{help}\nHELP\n\
-                 else touch \"$0.failed\"; exit 1; fi;;\n\
+                 else touch \"$0.failed\"; echo '{noise}' >&2; exit 1; fi;;\n\
                  *) cat > /dev/null; echo \"$@\" > \"$0.args\"; cat {};;\n\
                  esac",
                 fixture_path("claude-code/tool_call.jsonl")
@@ -682,6 +697,56 @@ mod tests {
             collect_events(&claude, ChatRequest::from_prompt("hi")).await;
             let args = std::fs::read_to_string(format!("{}.args", binary.display())).unwrap();
             assert!(args.contains("--effort high"), "{args}");
+        }
+
+        #[tokio::test]
+        async fn a_help_that_crashed_with_output_is_not_remembered_as_no_flag() {
+            let dir = tempfile::tempdir().unwrap();
+            let binary = stand_in_failing_once_with(
+                dir.path(),
+                LISTED,
+                "Error: Cannot find module 'node:sqlite'",
+            );
+            let claude = provider(&binary, Some(Effort::High));
+            assert!(!claude.check_ready().await.effort);
+            assert!(claude.check_ready().await.effort, "the crash was kept");
+        }
+
+        #[tokio::test]
+        async fn a_stop_during_a_slow_help_ends_the_turn_at_once() {
+            let dir = tempfile::tempdir().unwrap();
+            let script = "case \"$1\" in\n\
+                 --help) sleep 30;;\n\
+                 *) cat > /dev/null; echo \"$@\" > \"$0.args\";;\n\
+                 esac";
+            let binary = fake_agent(dir.path(), "claude", script);
+            let claude = provider(&binary, Some(Effort::High));
+            let (events, mut receiver) = crate::event::event_channel();
+            let cancel = CancellationToken::new();
+            let started = std::time::Instant::now();
+            let task = {
+                let cancel = cancel.clone();
+                tokio::spawn(async move {
+                    claude
+                        .send(ChatRequest::from_prompt("hi"), events, cancel)
+                        .await;
+                })
+            };
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            cancel.cancel();
+            let mut finished = None;
+            while let Some(event) = receiver.recv().await {
+                if let crate::event::ChatEvent::Finished { stop_reason } = event {
+                    finished = Some(stop_reason);
+                }
+            }
+            task.await.unwrap();
+            assert_eq!(finished, Some(StopReason::Cancelled));
+            assert!(started.elapsed() < std::time::Duration::from_secs(5));
+            assert!(
+                !Path::new(&format!("{}.args", binary.display())).exists(),
+                "nothing was sent to the AI"
+            );
         }
 
         #[tokio::test]
