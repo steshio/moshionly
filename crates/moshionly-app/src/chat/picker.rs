@@ -774,7 +774,9 @@ fn pill_row(
         let response = ui.interact(
             rect,
             ui.make_persistent_id(("chat-pill", &name)),
-            Sense::click(),
+            // Alt and the side arrows move between them, so Tab goes from
+            // the search straight on to the rest of the sheet.
+            Sense::CLICK,
         );
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name.as_str()));
         let fill = if active {
@@ -843,7 +845,7 @@ fn rail_strip(
         let response = ui.interact(
             rect,
             ui.make_persistent_id(("chat-rail", &name)),
-            Sense::click(),
+            Sense::CLICK,
         );
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name.as_str()));
         if active {

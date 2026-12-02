@@ -939,3 +939,100 @@ fn every_part_of_the_sheet_has_a_name() {
     harness.run_steps(3);
     assert!(is_open(&harness));
 }
+
+#[test]
+fn the_chats_keys_are_free_in_the_editors_command_list() {
+    use egui::{Key, KeyboardShortcut, Modifiers};
+    use moshionly_app::commands::CommandId;
+    let command = Modifiers::COMMAND;
+    let mut chat_keys = vec![
+        KeyboardShortcut::new(command, Key::L),
+        KeyboardShortcut::new(command | Modifiers::SHIFT, Key::M),
+        KeyboardShortcut::new(command | Modifiers::SHIFT, Key::F),
+        KeyboardShortcut::new(command, Key::Enter),
+    ];
+    for key in [
+        Key::Num1,
+        Key::Num2,
+        Key::Num3,
+        Key::Num4,
+        Key::Num5,
+        Key::Num6,
+        Key::Num7,
+        Key::Num8,
+        Key::Num9,
+    ] {
+        chat_keys.push(KeyboardShortcut::new(command, key));
+    }
+    for id in CommandId::ALL {
+        let taken = id
+            .shortcut()
+            .into_iter()
+            .chain(id.alternate_shortcuts().iter().copied());
+        for shortcut in taken {
+            assert!(
+                !chat_keys.contains(&shortcut),
+                "{} uses a key the chat needs",
+                id.name()
+            );
+        }
+    }
+}
+
+#[test]
+fn tab_goes_from_the_search_to_the_rest_of_the_sheet_and_the_rows_are_not_stops() {
+    // Every AI the sheet lists as not ready has a button of its own, which
+    // is a stop too: with all of them ready the footer is the next one.
+    let all = [
+        "claude-code",
+        "cursor-agent",
+        "codex",
+        "gemini-cli",
+        "anthropic",
+    ];
+    let mut source = ScriptedSource::new(statuses(&all));
+    for id in all {
+        source = source.with_provider(ScriptedProvider::new(id, Vec::new()));
+    }
+    let (mut harness, _) = chat(source, "tab");
+    press_chip(&mut harness);
+    settle(&mut harness, |state| {
+        matches!(
+            state.chat.controller().models("anthropic"),
+            Some(ModelList::Loaded(_))
+        )
+    });
+    harness.run_steps(3);
+    assert!(harness.get_by_label("Search models").is_focused());
+    harness.key_press(Key::Tab);
+    harness.run_steps(2);
+    // Not a model row, a pill or a star: the next stop is the footer.
+    assert!(harness.get_by_label("AI settings…").is_focused());
+    harness.key_press_modifiers(Modifiers::SHIFT, Key::Tab);
+    harness.run_steps(2);
+    assert!(harness.get_by_label("Search models").is_focused());
+}
+
+#[test]
+fn enter_with_the_sheet_open_picks_and_never_sends_the_draft() {
+    let claude = claude();
+    let source = ScriptedSource::new(statuses(&["claude-code"])).with_provider(claude.clone());
+    let (mut harness, _) = chat(source, "enter-sheet");
+    type_message(&mut harness, "a draft that must wait");
+    press_chip(&mut harness);
+    assert!(is_open(&harness));
+    harness.key_press(Key::Enter);
+    harness.run_steps(3);
+    assert!(claude.requests().is_empty(), "Enter was for the sheet");
+    assert!(!is_open(&harness));
+    assert_eq!(
+        harness.state_mut().chat.draft_mut().as_str(),
+        "a draft that must wait"
+    );
+    // With the box back and the keyboard in it, Enter sends as usual.
+    harness.key_press(Key::Enter);
+    settle(&mut harness, |state| {
+        idle(state) && !state.chat.controller().conversation().is_empty()
+    });
+    assert_eq!(claude.requests().len(), 1);
+}
