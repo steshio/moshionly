@@ -680,7 +680,7 @@ impl Shell {
 
         // Toasts stack upwards from just above the tool bar. Messages from
         // the engine name layers by id, for agents; people read names.
-        let toast_anchor = tool_bar::tool_bar_rect(layout.canvas, theme).center_top()
+        let toast_anchor = tool_bar::tool_bar_rect(layout.clear, theme).center_top()
             - egui::vec2(0.0, theme.space.lg);
         let document = self.editor.document();
         self.toasts

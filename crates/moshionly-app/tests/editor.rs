@@ -2309,6 +2309,28 @@ fn a_panel_resize_is_saved_once_when_it_ends() {
     );
 }
 
+#[test]
+fn the_tool_bar_sits_in_the_clear_part_of_the_canvas_not_under_the_timeline() {
+    let harness = harness();
+    let theme = theme::Theme::of_ctx(&harness.ctx);
+    let shell = harness.state();
+    let layout = moshionly_app::shell::ShellLayout::arrange(
+        harness.ctx.content_rect(),
+        &shell.settings().panels,
+        &theme.size,
+        shell.settings().layout,
+    );
+    // The canvas runs under the floating panels, so the bar is placed in
+    // what they leave clear, where it can be seen and clicked.
+    let bar = harness.get_by_label("Ask AI").rect();
+    assert!(
+        layout.clear.contains_rect(bar),
+        "{bar:?} is not in {:?}",
+        layout.clear
+    );
+    assert!(bar.bottom() <= layout.timeline.top());
+}
+
 /// Dialogs on a desktop with no file chooser: every question falls back
 /// to a typed path.
 struct NoChooser;
