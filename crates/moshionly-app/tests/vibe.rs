@@ -237,7 +237,7 @@ fn the_chat_that_is_not_set_up_says_so_under_vibe() {
     assert!(!chat_shown(&harness), "there is no message box");
     // The tabs stay, and the close button goes back.
     assert!(harness.query_by_label("Design").is_some());
-    harness.get_by_label("Close chat").click();
+    harness.get_by_label("Close Vibe").click();
     harness.run();
     assert!(!harness.state().is_vibe_showing());
 }
@@ -577,8 +577,16 @@ fn the_command_palette_still_finds_connect_an_agent_and_the_vibe_command() {
     harness.run();
     assert!(harness.state().is_connect_dialog_open());
 
-    // The chat command is named for Vibe now.
-    assert_eq!(CommandId::ToggleChat.name(), "Show or hide Vibe");
+    // The chat command is named for Vibe now, and the old word still
+    // finds it.
+    assert_eq!(CommandId::ToggleChat.name(), "Show or hide Vibe chat");
+    let registry = moshionly_app::commands::CommandRegistry::new();
+    for word in ["chat", "vibe"] {
+        assert!(
+            registry.search(word).contains(&CommandId::ToggleChat),
+            "searching for {word:?}"
+        );
+    }
 }
 
 #[test]
@@ -651,7 +659,26 @@ fn a_tiny_window_draws_in_both_layouts_with_either_tab() {
                 };
                 let (mut harness, _) = harness_in(settings, size, Vec::new());
                 harness.run_steps(2);
-                assert_eq!(harness.state().is_vibe_showing(), vibe);
+                let what = format!("{layout:?}, vibe {vibe}, {size:?}");
+                assert_eq!(harness.state().is_vibe_showing(), vibe, "{what}");
+                let l = layout_of(&harness);
+                for (name, rect) in [
+                    ("top bar", l.top_bar),
+                    ("layers", l.left),
+                    ("canvas", l.canvas),
+                    ("right", l.right),
+                    ("timeline", l.timeline),
+                    ("clear", l.clear),
+                ] {
+                    assert!(
+                        rect.width() >= 0.0 && rect.height() >= 0.0,
+                        "{name} is {rect:?} ({what})"
+                    );
+                }
+                // What was drawn is what the layout says.
+                if let Some(timeline) = harness.state().timeline_layout() {
+                    assert_eq!(timeline.rect, l.timeline, "{what}");
+                }
             }
         }
     }
@@ -725,16 +752,22 @@ fn switching_tabs_leaves_no_stale_focus() {
 }
 
 #[test]
-fn switching_to_vibe_ends_what_was_typed_into_a_field_as_one_step() {
+fn switching_to_vibe_ends_an_open_field_edit_as_one_step() {
     let mut harness = harness();
     select(&mut harness, "accent");
     harness.get_by_label("Width").click();
     harness.run();
-    harness.get_by_label("Width").type_text("123");
+    // An arrow key steps the value and leaves the edit open: the field has
+    // not been told the end of it.
+    harness.key_press(Key::ArrowUp);
     harness.run();
-    harness.key_press(Key::Enter);
-    harness.run();
+    assert!(
+        harness.state().editor().in_gesture(),
+        "the arrow key leaves an undo step open"
+    );
     cmd_j(&mut harness);
+    harness.run_steps(2);
+    assert!(harness.state().is_vibe_showing());
     assert!(!harness.state().editor().in_gesture());
     assert!(harness.state().editor().undo_label().is_some());
 }

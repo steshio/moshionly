@@ -170,7 +170,7 @@ pub struct Shell {
     pending: Option<FileAction>,
     /// The window may close: the person said so.
     closing: bool,
-    /// The AI chat in the chat panel, once the app set one.
+    /// The AI chat shown under the Vibe tab, once the app set one.
     chat: Option<Box<crate::chat::Chat>>,
     /// The agent tools over the open document, for the chat. The MCP
     /// server has tools of its own, whose work stops with the server.

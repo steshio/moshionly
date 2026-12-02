@@ -114,9 +114,9 @@ fn repaint(ctx: &Context) {
 fn not_set_up(ui: &mut Ui) -> bool {
     let theme = Theme::of(ui);
     let mut close = false;
-    section_header(ui, "Chat", None, |ui| {
+    section_header(ui, "Vibe", None, |ui| {
         close = ui
-            .add(IconButton::new(icons::X).dimmed(true).tooltip("Close chat"))
+            .add(IconButton::new(icons::X).dimmed(true).tooltip("Close Vibe"))
             .clicked();
     });
     divider(ui);
