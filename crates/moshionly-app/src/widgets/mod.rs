@@ -30,7 +30,7 @@ pub use modal::{ModalFrame, ModalFrameResponse, modal_footer};
 pub use numeric::{NumericField, NumericResponse};
 pub use property_row::{LABEL_WIDTH, control_row, pair, property_row};
 pub use section::{divider, padded, section, section_header};
-pub use segmented::{segmented, segmented_mixed, tabs};
+pub use segmented::{Segment, segmented, segmented_mixed, segmented_segments, tabs};
 pub use slider::{Slider, slider_value, slider_with_value, slider_with_value_mixed};
 pub use splitter::{Grow, resized, splitter};
 pub use text_field::{TextField, TextFieldResponse, search_field};

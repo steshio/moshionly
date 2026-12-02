@@ -54,6 +54,17 @@ fn controls_gallery(ui: &mut egui::Ui) {
             &[(Mode::Design, "Design"), (Mode::Animate, "Animate")],
         );
         ui.add_space(theme.space.md);
+        // With icons, as the right panel's tabs have them.
+        segmented_segments(
+            ui,
+            &mut mode,
+            &[
+                Segment::new(Mode::Design, "Design").icon(icons::PALETTE),
+                Segment::new(Mode::Animate, "Animate").icon(icons::WAVE_SINE),
+            ],
+            false,
+        );
+        ui.add_space(theme.space.md);
     });
 
     section(
