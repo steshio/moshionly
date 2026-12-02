@@ -44,6 +44,12 @@ pub const CANVAS_MIN: Vec2 = Vec2::new(280.0, 160.0);
 /// panel padding.
 pub const PANEL_GAP: f32 = 12.0;
 
+/// The least width the floating layout leaves clear between the side
+/// panels. The tool bar sits in that part of the canvas, so it is at least
+/// the tool bar's width (a test in `tool_bar.rs` keeps the two in step) and
+/// more than [`CANVAS_MIN`]'s width.
+pub const FLOATING_CLEAR_MIN_WIDTH: f32 = 336.0;
+
 /// The least height the floating layers panel and right panel keep when
 /// the timeline is dragged taller or the window gets short.
 ///
@@ -219,7 +225,7 @@ impl ShellLayout {
         let [left, right] = fit(
             [sizes.left, sizes.right_panel()],
             [size.panel_min; 2],
-            (room - CANVAS_MIN.x).max(0.0),
+            (room - FLOATING_CLEAR_MIN_WIDTH).max(0.0),
         );
         let left = left.min(room);
         let right = right.min(room - left);
@@ -313,7 +319,8 @@ impl ShellLayout {
 
     /// How far each splitter may be dragged in `window`, given the other
     /// panels at their current sizes. A panel can grow until the canvas is
-    /// down to [`CANVAS_MIN`].
+    /// down to [`CANVAS_MIN`] (docked) or the clear part of it is down to
+    /// [`FLOATING_CLEAR_MIN_WIDTH`] (floating).
     pub fn limits(window: Rect, sizes: &PanelSizes, size: &Size) -> PanelLimits {
         Self::limits_for(window, sizes, size, LayoutStyle::Docked)
     }
@@ -326,7 +333,11 @@ impl ShellLayout {
         style: LayoutStyle,
     ) -> PanelLimits {
         let layout = Self::arrange(window, sizes, size, style);
-        let spare = (layout.clear.width() - CANVAS_MIN.x).max(0.0);
+        let least = match style {
+            LayoutStyle::Docked => CANVAS_MIN.x,
+            LayoutStyle::Floating => FLOATING_CLEAR_MIN_WIDTH,
+        };
+        let spare = (layout.clear.width() - least).max(0.0);
         let width = |current: f32| {
             let max = (current + spare).clamp(size.panel_min, size.panel_max);
             size.panel_min..=max
@@ -594,7 +605,7 @@ mod tests {
             (LayoutStyle::Docked, 1000.0 - left - CANVAS_MIN.x),
             (
                 LayoutStyle::Floating,
-                1000.0 - 4.0 * PANEL_GAP - left - CANVAS_MIN.x,
+                1000.0 - 4.0 * PANEL_GAP - left - FLOATING_CLEAR_MIN_WIDTH,
             ),
         ] {
             for sizes in [PanelSizes::default(), vibe()] {
@@ -644,7 +655,7 @@ mod tests {
             assert_eq!(l.timeline.top() - l.left.bottom(), gap);
             assert_eq!(l.timeline.top() - l.right.bottom(), gap);
             assert_eq!(l.left.height(), l.right.height());
-            assert!(l.clear.width() >= CANVAS_MIN.x);
+            assert!(l.clear.width() >= FLOATING_CLEAR_MIN_WIDTH);
             assert!(l.clear.height() >= CANVAS_MIN.y);
         }
     }
@@ -742,11 +753,11 @@ mod tests {
             right: 400.0,
             ..PanelSizes::default()
         };
-        // Four gaps and the least canvas leave 632 for the two panels.
+        // Four gaps and the least clear width leave 576 for the two panels.
         let l = floating(window(960.0, 700.0), &sizes);
         assert_eq!(l.left.width(), 300.0);
-        assert_eq!(l.right.width(), 332.0);
-        assert_eq!(l.clear.width(), CANVAS_MIN.x);
+        assert_eq!(l.right.width(), 276.0);
+        assert_eq!(l.clear.width(), FLOATING_CLEAR_MIN_WIDTH);
         // Much narrower: both at their least, and the gap in the middle shrinks.
         let l = floating(window(700.0, 700.0), &sizes);
         assert_eq!(l.left.width(), size().panel_min);

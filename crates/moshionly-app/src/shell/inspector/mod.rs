@@ -295,8 +295,9 @@ fn end_stale_edit(state: &mut InspectorState, editor: &mut Editor, canvas_gestur
 }
 
 /// Ends the edit the inspector began and was never told the end of, as
-/// one undo step. Called as the inspector goes out of view, so that what
-/// was typed into a field does not stay open under the chat.
+/// one undo step: an arrow-key step in a field, a scrub or a colour drag
+/// still held. Called as the inspector goes out of view, so that the step
+/// does not stay open under the chat.
 pub(super) fn finish_edit(state: &mut InspectorState, editor: &mut Editor) {
     if state.editing.take().is_some() {
         state.began = None;

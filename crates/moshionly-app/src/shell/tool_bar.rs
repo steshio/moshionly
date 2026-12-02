@@ -371,6 +371,27 @@ fn ai_entry(ui: &mut Ui) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shell::layout::{FLOATING_CLEAR_MIN_WIDTH, PANEL_GAP};
+
+    #[test]
+    fn the_tool_bar_fits_in_the_least_clear_width_of_the_floating_layout() {
+        // The floating side panels are drawn over the canvas, so a bar wider
+        // than the clear part between them would have its ends covered.
+        for theme in [Theme::light(), Theme::dark()] {
+            let clear = Rect::from_min_size(
+                pos2(100.0, 50.0),
+                Vec2::new(FLOATING_CLEAR_MIN_WIDTH, 400.0),
+            );
+            let bar = tool_bar_rect(clear, theme);
+            assert!(
+                bar.left() >= clear.left() && bar.right() <= clear.right(),
+                "the bar ({} wide) is wider than the least clear width ({FLOATING_CLEAR_MIN_WIDTH})",
+                bar.width()
+            );
+            // And it still leaves a little air before the panels' gap.
+            assert!(clear.width() - bar.width() >= PANEL_GAP / 2.0);
+        }
+    }
 
     #[test]
     fn every_tool_has_a_command_with_an_icon_and_a_shortcut() {
