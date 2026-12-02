@@ -73,7 +73,7 @@ impl Shell {
                     light,
                     headline: &headline,
                 }),
-                keyboard_elsewhere: self.overlay_open(ctx),
+                keyboard_elsewhere: self.overlay_at_frame_start || self.overlay_open(ctx),
             },
         );
         self.chat = Some(chat);
@@ -94,7 +94,9 @@ impl Shell {
         let mcp_url = self.server.url();
         let dialogs = Some(self.dialogs.as_ref());
         let (light, headline) = self.agent_status();
-        let keyboard_elsewhere = self.overlay_open(&ctx);
+        // Escape may have closed a menu or ended a drag earlier in this
+        // frame; it was meant for that, not for stopping the AI.
+        let keyboard_elsewhere = self.overlay_at_frame_start || self.overlay_open(&ctx);
         let tools = &self.tools;
         let chat = self.chat.as_deref_mut();
         let rect = ui.available_rect_before_wrap();

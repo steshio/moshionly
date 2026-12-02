@@ -181,13 +181,16 @@ pub fn panel(
 ) -> Vec<PanelAction> {
     let mut actions = Vec::new();
     let panel_height = ui.available_height();
-    let busy = controller.is_busy() && !controller.is_stopping();
+    // Escape is the chat's while any answer is arriving, also one that is
+    // being stopped: a second press is spent here and asks for nothing more,
+    // rather than falling through to the editor and clearing the selection.
     if keys(
         ui,
         view.state,
         view.dialog_open || view.keyboard_elsewhere,
-        busy,
-    ) {
+        controller.is_busy(),
+    ) && !controller.is_stopping()
+    {
         actions.push(PanelAction::Stop);
     }
     header::header(
@@ -582,8 +585,8 @@ fn banner_text(controller: &Controller, view: &PanelView<'_>) -> Option<String> 
 ///
 /// `window_open` is true while a dialog, a menu or the command palette is
 /// open over the window: they have the keyboard, and none of these keys is
-/// the chat's. `answering` is true while an answer arrives that is not
-/// being stopped already.
+/// the chat's. `answering` is true while an answer arrives, also one that
+/// is being stopped already.
 fn keys(ui: &mut Ui, state: &mut PanelState, window_open: bool, answering: bool) -> bool {
     let box_id = composer::text_id(ui);
     let search_id = picker::search_id(ui);

@@ -116,6 +116,11 @@ pub struct Shell {
     /// frame. egui drops a field's focus as soon as Escape arrives, so on
     /// that frame this is what says the Escape cancelled typing.
     typed_last_frame: bool,
+    /// Whether a menu, the palette, a dialog or a drag was open as this
+    /// frame began. Escape closes such a thing in the frame it is pressed,
+    /// so by the time the chat is drawn it may already be gone: the chat
+    /// asks this as well, so the same Escape does not also stop the AI.
+    overlay_at_frame_start: bool,
     /// The open document and the editor's state around it.
     editor: Editor,
     /// The primitive shape last chosen, shown on the shape button while
@@ -304,6 +309,7 @@ impl Shell {
             fitted: false,
             title_inset: None,
             typed_last_frame: false,
+            overlay_at_frame_start: false,
             editor: Editor::new(session, renderer),
             shape: Tool::Rectangle,
             pictures,
@@ -540,6 +546,7 @@ impl Shell {
         // Escape closes an open menu or the palette, and ends a path or text
         // being edited, before it means anything else.
         let overlay_open = self.overlay_open(&ctx);
+        self.overlay_at_frame_start = overlay_open;
 
         self.now = ctx.input(|i| i.time);
         self.editor.attach(&ctx);

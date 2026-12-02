@@ -41,6 +41,9 @@ pub enum Step {
     Pause(Duration),
     /// Wait until the turn is stopped, then finish as cancelled.
     WaitForStop,
+    /// Wait until the turn is stopped, then take this much longer to
+    /// finish as cancelled, as an AI that is slow to stop does.
+    SlowStop(Duration),
 }
 
 impl Step {
@@ -253,6 +256,11 @@ impl ScriptedProvider {
                 }
                 Step::WaitForStop => {
                     cancel.cancelled().await;
+                    return Ok(self.stopped());
+                }
+                Step::SlowStop(linger) => {
+                    cancel.cancelled().await;
+                    tokio::time::sleep(*linger).await;
                     return Ok(self.stopped());
                 }
             }

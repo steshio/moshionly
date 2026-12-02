@@ -1062,6 +1062,108 @@ fn escape_stops_the_answer_while_vibe_shows_and_keeps_the_selection() {
     assert!(harness.state().editor().selection.ids().is_empty());
 }
 
+/// Sends a message from the Vibe tab with "accent" selected and waits
+/// until the answer has begun. The keyboard is then moved off the box.
+fn answer_running(script: Vec<Step>) -> (Harness<'static, Shell>, ScriptedProvider) {
+    let (mut harness, provider) = harness_in(Settings::default(), vec2(1440.0, 900.0), script);
+    select(&mut harness, "accent");
+    cmd_j(&mut harness);
+    harness.get_by_label("Message").click();
+    harness.run();
+    harness.get_by_label("Message").type_text("Fade in");
+    harness.run();
+    harness.key_press(Key::Enter);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while harness.query_by_label("On it.").is_none() {
+        assert!(Instant::now() < deadline, "the answer never came");
+        harness.step();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    harness.get_by_label_contains("Model: ").focus();
+    harness.run_steps(2);
+    (harness, provider)
+}
+
+fn answering(harness: &Harness<'_, Shell>) -> bool {
+    harness
+        .state()
+        .chat()
+        .is_some_and(|chat| chat.controller().is_busy())
+}
+
+#[test]
+fn escape_that_closes_a_menu_or_leaves_a_field_does_not_also_stop_the_ai() {
+    let (mut harness, provider) = answer_running(vec![Step::text("On it."), Step::WaitForStop]);
+
+    // A top-bar menu closes on Escape in the same frame it is pressed,
+    // before the chat is drawn. The Escape was the menu's.
+    // (Frames are stepped by hand: the answer keeps the window busy.)
+    let menu = harness.get_by_label_contains("Main menu:").rect().center();
+    harness.hover_at(menu);
+    harness.drag_at(menu);
+    harness.drop_at(menu);
+    harness.run_steps(3);
+    assert!(egui::Popup::is_any_open(&harness.ctx), "the menu is open");
+    harness.key_press(Key::Escape);
+    harness.run_steps(3);
+    assert!(!egui::Popup::is_any_open(&harness.ctx));
+    assert!(answering(&harness), "Escape closed the menu only");
+    assert!(!provider.was_stopped());
+
+    // A field drawn before the chat (the layer search) loses the keyboard
+    // on Escape before the chat asks who has it. The Escape was the field's.
+    harness.get_by_label("Search").click();
+    harness.run_steps(2);
+    harness.get_by_label("Search").type_text("acc");
+    harness.run_steps(2);
+    harness.key_press(Key::Escape);
+    harness.run_steps(3);
+    assert!(answering(&harness), "Escape left the field only");
+    assert!(!provider.was_stopped());
+    assert!(!harness.state().editor().selection.ids().is_empty());
+
+    // The next Escape is the chat's.
+    harness.key_press(Key::Escape);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while answering(&harness) {
+        assert!(Instant::now() < deadline, "Escape did not stop it");
+        harness.step();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(provider.was_stopped());
+}
+
+#[test]
+fn a_second_escape_while_the_ai_stops_is_spent_and_keeps_the_selection() {
+    let (mut harness, provider) = answer_running(vec![
+        Step::text("On it."),
+        Step::SlowStop(Duration::from_millis(600)),
+    ]);
+    harness.key_press(Key::Escape);
+    harness.run_steps(2);
+    let stopping = |harness: &Harness<'_, Shell>| {
+        harness
+            .state()
+            .chat()
+            .is_some_and(|chat| chat.controller().is_stopping())
+    };
+    assert!(stopping(&harness), "the first Escape asked it to stop");
+    // Pressed again because the answer has not ended yet: spent on the
+    // chat, so the editor does not take it to clear the selection.
+    harness.key_press(Key::Escape);
+    harness.run_steps(2);
+    assert!(stopping(&harness));
+    assert!(!harness.state().editor().selection.ids().is_empty());
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while answering(&harness) {
+        assert!(Instant::now() < deadline, "the answer never ended");
+        harness.step();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(provider.was_stopped());
+    assert!(!harness.state().editor().selection.ids().is_empty());
+}
+
 #[test]
 fn escape_in_the_box_leaves_the_field_and_keeps_the_selection() {
     let mut harness = harness();
