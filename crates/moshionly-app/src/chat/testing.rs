@@ -284,7 +284,16 @@ impl ChatProvider for ScriptedProvider {
         if let Some(message) = lock(&self.seen.models_failing).clone() {
             return Err(AiError::other(message));
         }
-        Ok(self.models.clone())
+        // Like the real providers, the model the person chose leads the
+        // list, so that the first one is the default when none is chosen.
+        let mut models = self.models.clone();
+        if let Some(chosen) = self.chosen_model.as_deref()
+            && let Some(at) = models.iter().position(|model| model.id == chosen)
+        {
+            let model = models.remove(at);
+            models.insert(0, model);
+        }
+        Ok(models)
     }
 
     async fn check_ready(&self) -> Readiness {

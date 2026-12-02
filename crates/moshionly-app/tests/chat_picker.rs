@@ -113,6 +113,13 @@ fn names(harness: &Harness<'static, State>) -> Vec<String> {
 #[test]
 fn the_chip_shows_the_ai_and_model_and_opens_the_sheet_on_the_first_frame() {
     let (mut harness, _) = chat(source(&["claude-code", "anthropic"]), "open");
+    // The list of the AI in use comes from the background.
+    settle(&mut harness, |state| {
+        matches!(
+            state.chat.controller().models("claude-code"),
+            Some(ModelList::Loaded(_))
+        )
+    });
     assert_eq!(model_chip(&harness), "Model: Claude Code Default. Change");
     assert!(harness.query_by_label("Search models").is_none());
     harness.get_by_label_contains("Model: ").click();
@@ -173,6 +180,7 @@ fn opening_asks_for_the_models_that_are_missing_and_only_those() {
         .with_provider(api.clone());
     let (mut harness, _) = chat(source, "load");
     // The AI in use was asked for at the start; the other not yet.
+    settle(&mut harness, |_| claude.model_listings() == 1);
     assert_eq!(claude.model_listings(), 1);
     assert_eq!(api.model_listings(), 0);
     press_chip(&mut harness);
@@ -815,8 +823,10 @@ fn where_the_level_is_not_offered_the_row_says_so_without_buttons() {
         ScriptedSource::new(ready)
             .with_provider(claude())
             .with_provider(
-                ScriptedProvider::new("anthropic", Vec::new())
-                    .with_models(vec![ModelInfo::new("claude-haiku-4-5", "Claude Haiku 4.5")]),
+                ScriptedProvider::new("anthropic", Vec::new()).with_models(vec![
+                    ModelInfo::new("claude-sonnet-5-5", "Claude Sonnet 5.5"),
+                    ModelInfo::new("claude-haiku-4-5", "Claude Haiku 4.5"),
+                ]),
             ),
         "level-old",
     );
@@ -827,12 +837,38 @@ fn where_the_level_is_not_offered_the_row_says_so_without_buttons() {
         .select("anthropic", Some("claude-haiku-4-5".into()));
     harness.run_steps(3);
     press_chip(&mut harness);
+    settle(&mut harness, |state| {
+        matches!(
+            state.chat.controller().models("anthropic"),
+            Some(ModelList::Loaded(_))
+        )
+    });
+    // The AI offers levels for other models, so it is this model that does
+    // not, and the note says which.
     assert!(
         harness
-            .query_by_label("Anthropic does not offer a thinking level.")
+            .query_by_label("Haiku 4.5 does not offer a thinking level.")
             .is_some()
     );
+    assert!(
+        harness
+            .query_by_label_contains("Anthropic does not offer")
+            .is_none()
+    );
     assert!(harness.query_by_label("Thinking level High").is_none());
+    // A model of the same AI that takes a level brings the choices back.
+    harness
+        .state_mut()
+        .chat
+        .controller_mut()
+        .select("anthropic", Some("claude-sonnet-5-5".into()));
+    harness.run_steps(3);
+    assert!(harness.query_by_label("Thinking level High").is_some());
+    assert!(
+        harness
+            .query_by_label_contains("does not offer a thinking level")
+            .is_none()
+    );
 
     // A command-line AI the app does not send a level to: a note, even if
     // its status claimed otherwise.
@@ -866,7 +902,12 @@ fn choosing_a_level_saves_it_keeps_the_sheet_open_and_shows_in_the_chip() {
         .chat
         .controller_mut()
         .select("anthropic", Some("claude-sonnet-5-5".into()));
-    harness.run_steps(3);
+    settle(&mut harness, |state| {
+        matches!(
+            state.chat.controller().models("anthropic"),
+            Some(ModelList::Loaded(_))
+        )
+    });
     assert_eq!(model_chip(&harness), "Model: Anthropic Sonnet 5.5. Change");
     press_chip(&mut harness);
     let listings = provider.model_listings();
@@ -909,6 +950,80 @@ fn choosing_a_level_saves_it_keeps_the_sheet_open_and_shows_in_the_chip() {
         None
     );
     assert_eq!(model_chip(&harness), "Model: Anthropic Sonnet 5.5. Change");
+}
+
+#[test]
+fn the_one_row_stepper_stops_at_the_ends_and_does_not_wrap() {
+    let ready = offering_effort(statuses(&["anthropic"]), &["anthropic"]);
+    let provider = ScriptedProvider::new("anthropic", Vec::new()).with_models(vec![
+        ModelInfo::new("claude-opus-5-5", "Claude Opus 5.5"),
+        ModelInfo::new("claude-sonnet-5-5", "Claude Sonnet 5.5"),
+    ]);
+    // A short tab: the levels take one row, with arrows.
+    let (mut harness, _) = open_chat(
+        ScriptedSource::new(ready).with_provider(provider),
+        "stepper",
+        vec2(320.0, 440.0),
+    );
+    harness
+        .state_mut()
+        .chat
+        .controller_mut()
+        .select("anthropic", Some("claude-sonnet-5-5".into()));
+    harness.run_steps(3);
+    press_chip(&mut harness);
+    settle(&mut harness, |state| {
+        matches!(
+            state.chat.controller().models("anthropic"),
+            Some(ModelList::Loaded(_))
+        )
+    });
+    assert!(
+        harness.query_by_label("Thinking level High").is_none(),
+        "the pills do not fit, the stepper shows"
+    );
+    let level = |harness: &Harness<'static, State>| {
+        harness
+            .state()
+            .chat
+            .controller()
+            .settings()
+            .provider("anthropic")
+            .effort
+    };
+    assert_eq!(level(&harness), None);
+
+    // Less thinking at Default stays at Default.
+    harness.get_by_label("Less thinking").click();
+    harness.run_steps(3);
+    assert_eq!(level(&harness), None, "it did not wrap round to Max");
+
+    // More thinking walks up through every level and stops at Max.
+    let mut seen = Vec::new();
+    for _ in 0..7 {
+        harness.get_by_label("More thinking").click();
+        harness.run_steps(3);
+        seen.push(level(&harness));
+    }
+    assert_eq!(
+        seen,
+        [
+            Some(Effort::Low),
+            Some(Effort::Medium),
+            Some(Effort::High),
+            Some(Effort::XHigh),
+            Some(Effort::Max),
+            Some(Effort::Max),
+            Some(Effort::Max),
+        ]
+    );
+    // And back down to Default.
+    for _ in 0..7 {
+        harness.get_by_label("Less thinking").click();
+        harness.run_steps(3);
+    }
+    assert_eq!(level(&harness), None);
+    assert!(is_open(&harness));
 }
 
 #[test]

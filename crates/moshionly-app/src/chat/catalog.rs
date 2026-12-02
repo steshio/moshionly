@@ -321,6 +321,8 @@ pub fn rows(catalog: &Catalog<'_>, query: Query<'_>) -> Vec<Row> {
     let ready = ready(catalog);
     let mut rows: Vec<Row> = Vec::new();
     let mut listed = 0;
+    // Some AI's models are on their way or could not be listed.
+    let mut unresolved = false;
 
     // The starred models first.
     if matches!(query.pill, Pill::All | Pill::Favourites) {
@@ -378,18 +380,21 @@ pub fn rows(catalog: &Catalog<'_>, query: Query<'_>) -> Vec<Row> {
                 note,
             };
             match list {
+                // A list that is on its way or failed stays in sight while
+                // searching: what it holds is not known, so nothing can be
+                // said about a search that finds nothing yet.
                 None | Some(ModelList::Loading) => {
-                    if !searching {
-                        rows.push(group(Some("Loading models…".to_owned())));
-                        rows.push(Row::Loading);
-                    }
+                    unresolved = true;
+                    rows.push(group(Some("Loading models…".to_owned())));
+                    rows.push(Row::Loading);
                 }
                 Some(ModelList::Failed(_)) => {
+                    unresolved = true;
+                    rows.push(group(group_note(status, list)));
+                    rows.push(Row::Failed {
+                        provider: id.to_owned(),
+                    });
                     if !searching {
-                        rows.push(group(group_note(status, list)));
-                        rows.push(Row::Failed {
-                            provider: id.to_owned(),
-                        });
                         rows.push(Row::DefaultStillWorks);
                         rows.extend(items(catalog, status).into_iter().take(1).map(Row::Model));
                     }
@@ -434,7 +439,7 @@ pub fn rows(catalog: &Catalog<'_>, query: Query<'_>) -> Vec<Row> {
     if searching && listed >= SEARCH_ROWS {
         rows.push(Row::KeepTyping);
     }
-    if searching && !rows.iter().any(|row| matches!(row, Row::Model(_))) {
+    if searching && !unresolved && !rows.iter().any(|row| matches!(row, Row::Model(_))) {
         rows.push(Row::NoMatch(query.search.trim().to_owned()));
     }
 
@@ -893,6 +898,63 @@ mod tests {
             (default.name.as_str(), default.model.clone()),
             ("Default", None)
         );
+    }
+
+    #[test]
+    fn a_search_never_says_nothing_matches_while_a_list_is_loading_or_failed() {
+        let loading = ScriptedProvider::new("claude-code", Vec::new());
+        loading.hold_models();
+        let broken = ScriptedProvider::new("anthropic", Vec::new());
+        broken.fail_models("no answer");
+        let source = ScriptedSource::new(statuses(&["claude-code", "anthropic"]))
+            .with_provider(loading.clone())
+            .with_provider(broken.clone());
+        let registry =
+            ProviderRegistry::new(AiSettings::default(), Arc::new(MemoryKeyStore::new()));
+        let mut controller = Controller::new(registry, Arc::new(source), None);
+        controller.ensure_checked();
+        while controller.statuses().is_none() {
+            controller.poll();
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        controller.ensure_models("anthropic");
+        // One list is on its way, the other could not be had.
+        let mut waiting = 0;
+        while waiting < 1000
+            && !matches!(controller.models("anthropic"), Some(ModelList::Failed(_)))
+        {
+            controller.poll();
+            std::thread::sleep(Duration::from_millis(2));
+            waiting += 1;
+        }
+        assert!(matches!(
+            controller.models("claude-code"),
+            Some(ModelList::Loading)
+        ));
+        assert!(matches!(
+            controller.models("anthropic"),
+            Some(ModelList::Failed(_))
+        ));
+        let rows = list(&controller, "zzz", &Pill::All);
+        assert!(
+            !rows.iter().any(|row| matches!(row, Row::NoMatch(_))),
+            "{:?}",
+            names(&rows)
+        );
+        // Both are drawn, with the way to try the failed one again, and
+        // neither offers its default row for the search to find.
+        assert!(rows.iter().any(|row| matches!(row, Row::Loading)));
+        assert!(rows.iter().any(|row| matches!(row, Row::Failed { .. })));
+        assert!(!rows.iter().any(|row| matches!(row, Row::DefaultStillWorks)));
+        assert!(!rows.iter().any(|row| matches!(row, Row::Model(_))));
+
+        // Once every list is known, a search with no match says so.
+        loading.release_models();
+        broken.heal_models();
+        controller.retry_models("anthropic");
+        assert!(controller.settle(Duration::from_secs(10)));
+        let rows = list(&controller, "zzz", &Pill::All);
+        assert_eq!(names(&rows), ["NoMatch"]);
     }
 
     #[test]

@@ -67,7 +67,8 @@ impl Waker {
 pub enum ModelList {
     /// The provider is being asked.
     Loading,
-    /// The models it offers; the first is its default.
+    /// The models it offers. The first is its default, unless a model was
+    /// chosen when they were asked for: that one leads then.
     Loaded(Vec<ModelInfo>),
     /// It could not say, for this reason.
     Failed(String),
@@ -79,6 +80,10 @@ struct Models {
     /// The number of the listing.
     listing: u64,
     list: ModelList,
+    /// The model that was chosen when the list was asked for. A provider
+    /// leads its list with the chosen model, so the list says which model
+    /// is the default only when none was chosen then.
+    led_by: Option<String>,
 }
 
 /// The outcome of the latest key change for a provider, for the settings.
@@ -318,6 +323,21 @@ impl Controller {
         self.models.get(id).map(|models| &models.list)
     }
 
+    /// The model a provider uses when none is chosen, as its list names it.
+    /// Known only when the list was asked for with no model chosen: a list
+    /// asked for with one leads with it and does not say which is the
+    /// default.
+    pub fn default_model(&self, id: &str) -> Option<&ModelInfo> {
+        let models = self
+            .models
+            .get(id)
+            .filter(|models| models.led_by.is_none())?;
+        match &models.list {
+            ModelList::Loaded(list) => list.first(),
+            _ => None,
+        }
+    }
+
     /// The outcome of the latest key change for a provider.
     pub fn key_note(&self, id: &str) -> Option<&KeyNote> {
         self.keys.get(id)
@@ -380,11 +400,19 @@ impl Controller {
         }
         self.listings += 1;
         let listing = self.listings;
+        let led_by = self
+            .registry
+            .settings()
+            .provider(id)
+            .model()
+            .filter(|model| *model != "default")
+            .map(str::to_owned);
         self.models.insert(
             id.to_owned(),
             Models {
                 listing,
                 list: ModelList::Loading,
+                led_by,
             },
         );
         let (registry, source, id) = (

@@ -16,7 +16,7 @@ use egui::{
 use moshionly_ai::{Effort, ProviderStatus, offers_effort};
 
 use super::catalog::{self, Catalog, ModelRow, Pill, Query, Row};
-use super::controller::{Controller, ModelList};
+use super::controller::Controller;
 use super::panel::PanelAction;
 use crate::theme::{Theme, Tone, corner, icons};
 use crate::widgets::{ButtonKind, TextButton, paint, tooltip};
@@ -226,15 +226,14 @@ pub fn chip_label(controller: &Controller) -> ChipLabel {
     let list = controller.models(id);
     let name = match chosen.filter(|model| *model != "default") {
         Some(model) => catalog::model_name(list, model).unwrap_or_else(|| model.to_owned()),
-        None => match list {
-            // The first model an API lists is the one it uses by default;
-            // a command-line AI's first entry says "Default".
-            Some(ModelList::Loaded(models)) => models.first().map_or_else(
-                || "Default".to_owned(),
-                |model| catalog::short_name(&model.name),
-            ),
-            _ => "Default".to_owned(),
-        },
+        // The first model an API lists is the one it uses by default, and a
+        // command-line AI's first entry says "Default". That holds only
+        // for a list asked for with no model chosen; with any other the
+        // chip says "Default" and no more.
+        None => controller.default_model(id).map_or_else(
+            || "Default".to_owned(),
+            |model| catalog::short_name(&model.name),
+        ),
     };
     let level = controller
         .settings()
@@ -1576,6 +1575,24 @@ fn levels() -> [Option<Effort>; 6] {
     ]
 }
 
+/// What the note says where there is no thinking level to choose. Where the
+/// AI offers one for other models, it is this model that does not; where it
+/// offers none at all, it is the AI.
+fn no_thinking_note(controller: &Controller, status: &ProviderStatus) -> String {
+    let id = status.info.id.as_str();
+    let model = controller.settings().provider(id).model();
+    let name = match model {
+        Some(model) if offers_effort(status, None) => Some(
+            catalog::model_name(controller.models(id), model).unwrap_or_else(|| model.to_owned()),
+        ),
+        _ => None,
+    };
+    format!(
+        "{} does not offer a thinking level.",
+        name.as_deref().unwrap_or(&status.info.name)
+    )
+}
+
 /// The thinking level: a choice where the AI can honour it, a note where
 /// it cannot.
 fn thinking_section(
@@ -1596,7 +1613,7 @@ fn thinking_section(
         .hline(band.x_range(), band.top(), Stroke::new(1.0, c.border));
     let pad = theme.space.lg;
     if layout == Thinking::Note || !offered {
-        let note = format!("{} does not offer a thinking level.", status.info.name);
+        let note = no_thinking_note(controller, status);
         let response = ui.interact(
             band,
             ui.make_persistent_id("chat-no-thinking"),
@@ -1649,31 +1666,34 @@ fn thinking_section(
             c.text,
         );
         let tip = level_help(current);
-        if ui
-            .put(
-                prev,
-                crate::widgets::IconButton::new(icons::CARET_LEFT)
-                    .size(24.0)
-                    .dimmed(true)
-                    .tooltip("Less thinking"),
-            )
-            .on_hover_text(tip)
-            .clicked()
-        {
-            choose = Some(all[(at + all.len() - 1) % all.len()]);
+        // The steps stop at the ends: Default, then Low up to Max.
+        let less = at.checked_sub(1).map(|at| all[at]);
+        let more = all.get(at + 1).copied();
+        let step = |ui: &mut Ui,
+                    rect: Rect,
+                    icon: &'static str,
+                    tooltip: &'static str,
+                    to: Option<Option<Effort>>| {
+            ui.add_enabled_ui(to.is_some(), |ui| {
+                ui.put(
+                    rect,
+                    crate::widgets::IconButton::new(icon)
+                        .size(24.0)
+                        .dimmed(true)
+                        .tooltip(tooltip),
+                )
+                .on_hover_text(tip)
+                .clicked()
+            })
+            .inner
+            .then_some(to)
+            .flatten()
+        };
+        if let Some(level) = step(ui, prev, icons::CARET_LEFT, "Less thinking", less) {
+            choose = Some(level);
         }
-        if ui
-            .put(
-                next,
-                crate::widgets::IconButton::new(icons::CARET_RIGHT)
-                    .size(24.0)
-                    .dimmed(true)
-                    .tooltip("More thinking"),
-            )
-            .on_hover_text(tip)
-            .clicked()
-        {
-            choose = Some(all[(at + 1) % all.len()]);
+        if let Some(level) = step(ui, next, icons::CARET_RIGHT, "More thinking", more) {
+            choose = Some(level);
         }
     } else {
         let name = controller
@@ -1793,6 +1813,10 @@ mod tests {
     use crate::chat::testing::{ScriptedProvider, ScriptedSource, offering_effort, statuses};
 
     fn controller() -> Controller {
+        controller_with(AiSettings::default())
+    }
+
+    fn controller_with(settings: AiSettings) -> Controller {
         let ready = offering_effort(statuses(&["claude-code", "anthropic"]), &["anthropic"]);
         let source = ScriptedSource::new(ready)
             .with_provider(
@@ -1808,8 +1832,7 @@ mod tests {
                     ModelInfo::new("claude-haiku-4-5", "Claude Haiku 4.5"),
                 ]),
             );
-        let registry =
-            ProviderRegistry::new(AiSettings::default(), Arc::new(MemoryKeyStore::new()));
+        let registry = ProviderRegistry::new(settings, Arc::new(MemoryKeyStore::new()));
         let mut controller = Controller::new(registry, Arc::new(source), None);
         controller.ensure_checked();
         assert!(controller.settle(Duration::from_secs(10)));
@@ -1846,6 +1869,38 @@ mod tests {
         controller.select("claude-code", None);
         controller.set_effort("claude-code", Some(Effort::Max));
         assert_eq!(chip_label(&controller).level, None);
+    }
+
+    #[test]
+    fn the_chip_never_names_a_model_that_is_not_the_default() {
+        let settle =
+            |controller: &mut Controller| assert!(controller.settle(Duration::from_secs(10)));
+        // A list asked for with no model chosen says which model is the
+        // default: the first it lists.
+        let mut fresh = controller();
+        fresh.select("anthropic", None);
+        settle(&mut fresh);
+        assert_eq!(chip_label(&fresh).name, "Opus 5.5");
+
+        // With a model saved (the normal second launch) each AI leads its
+        // list with that model, which says nothing about the default.
+        let mut saved = AiSettings::default();
+        saved.provider_mut("anthropic").model = Some("claude-sonnet-5-5".into());
+        saved.provider_mut("claude-code").model = Some("opus".into());
+        let mut controller = controller_with(saved);
+        controller.select("anthropic", Some("claude-sonnet-5-5".into()));
+        settle(&mut controller);
+        assert_eq!(chip_label(&controller).name, "Sonnet 5.5");
+        // Back to the default: the chip says "Default", not the model that
+        // led the list.
+        controller.select("anthropic", None);
+        assert_eq!(chip_label(&controller).name, "Default");
+        // The same for a command-line AI.
+        controller.select("claude-code", Some("opus".into()));
+        settle(&mut controller);
+        assert_eq!(chip_label(&controller).name, "Opus");
+        controller.select("claude-code", None);
+        assert_eq!(chip_label(&controller).name, "Default");
     }
 
     #[test]
