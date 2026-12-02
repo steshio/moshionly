@@ -781,11 +781,7 @@ fn error_card(ui: &mut Ui, card: ErrorCard<'_>) -> Option<ListAction> {
     let c = &theme.color;
     let tone = c.tone(Tone::Rose);
     let help = help::help(error.kind, provider_id, provider_name);
-    let mut remedies = help.remedies.clone();
-    if needs_connection {
-        remedies.insert(0, Remedy::TurnOn);
-    }
-    remedies.truncate(2);
+    let remedies = help::card_remedies(&help, error.kind, needs_connection);
     let width = ui.available_width();
     let pad = theme.space.lg;
     let text_left = pad + theme.size.icon + theme.space.md;

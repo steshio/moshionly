@@ -11,6 +11,7 @@ use egui_kittest::{
     kittest::{NodeT as _, Queryable as _},
 };
 use moshionly_ai::{ChatEvent, ErrorKind};
+use moshionly_app::chat::AgentLight;
 use moshionly_app::chat::testing::{ScriptedProvider, Step};
 
 use chat_support::{State, harness_sized, idle, ready, settle, type_message};
@@ -254,6 +255,39 @@ fn failing(kind: ErrorKind, message: &str) -> ScriptedProvider {
             kind,
         })],
     )
+}
+
+#[test]
+fn an_error_card_keeps_its_own_buttons_when_the_agent_connection_is_off() {
+    // Claude Code with the agent connection off: the banner offers to turn
+    // it on, and the card's buttons are still the ones for the failure.
+    let failing = ScriptedProvider::new(
+        "claude-code",
+        vec![Step::Event(ChatEvent::Error {
+            message: "529 overloaded_error".into(),
+            kind: ErrorKind::Overloaded,
+        })],
+    );
+    let mut harness = harness_sized(
+        ready(&["claude-code"]).with_provider(failing),
+        Arc::default(),
+        vec2(320.0, 700.0),
+    );
+    harness.state_mut().agents = Some((AgentLight::Off, "Agents cannot connect".to_owned()));
+    harness.run_steps(2);
+    say(&mut harness, "Fade it");
+    assert!(
+        harness
+            .query_by_label_contains("is busy right now")
+            .is_some()
+    );
+    assert_eq!(harness.query_all_by_label("Try again").count(), 1);
+    assert_eq!(
+        harness.query_all_by_label("Choose another model").count(),
+        1
+    );
+    // The one place to turn it on is the banner, not the card.
+    assert_eq!(harness.query_all_by_label("Turn on…").count(), 1);
 }
 
 #[test]

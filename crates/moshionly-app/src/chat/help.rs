@@ -119,6 +119,24 @@ pub fn help(kind: ErrorKind, provider_id: &str, provider_name: &str) -> Help {
     }
 }
 
+/// The buttons under an error card, at most two: the remedies for the
+/// failure, most useful first.
+///
+/// When the AI in use edits only through the agent connection and that is
+/// off (`needs_connection`), a failure of no known kind is the one that can
+/// come from it, because a connection that did not come up is reported as
+/// that. Then turning it on leads, ahead of the first remedy. Every other
+/// failure keeps its own remedies: the banner above the box already offers
+/// the connection, and it is no way out of a busy server or a sign-in.
+pub fn card_remedies(help: &Help, kind: ErrorKind, needs_connection: bool) -> Vec<Remedy> {
+    let mut remedies = help.remedies.clone();
+    if needs_connection && kind == ErrorKind::Other {
+        remedies.insert(0, Remedy::TurnOn);
+    }
+    remedies.truncate(2);
+    remedies
+}
+
 /// The button text for a remedy.
 pub fn remedy_label(remedy: Remedy) -> &'static str {
     match remedy {
@@ -162,6 +180,48 @@ mod tests {
             "{}",
             help.advice
         );
+    }
+
+    #[test]
+    fn turning_on_the_connection_never_pushes_out_the_remedy_for_the_failure() {
+        use Remedy::{ChooseModel, OpenSettings, Reconnect, TryAgain, TurnOn};
+        let remedies = |kind: ErrorKind, needs_connection: bool| {
+            card_remedies(
+                &help(kind, "claude-code", "Claude Code"),
+                kind,
+                needs_connection,
+            )
+        };
+        // A busy server, a limit, a sign-in or the network: the connection is
+        // not the way out, so the buttons are the ones for the failure.
+        assert_eq!(
+            remedies(ErrorKind::Overloaded, true),
+            [TryAgain, ChooseModel]
+        );
+        assert_eq!(
+            remedies(ErrorKind::RateLimited, true),
+            [TryAgain, ChooseModel]
+        );
+        assert_eq!(
+            remedies(ErrorKind::NotSignedIn, true),
+            [Reconnect, TryAgain]
+        );
+        assert_eq!(remedies(ErrorKind::Network, true), [TryAgain, OpenSettings]);
+        assert_eq!(
+            remedies(ErrorKind::ModelUnavailable, true),
+            [ChooseModel, OpenSettings]
+        );
+        for kind in [
+            ErrorKind::Overloaded,
+            ErrorKind::NotSignedIn,
+            ErrorKind::Network,
+        ] {
+            assert_eq!(remedies(kind, true), remedies(kind, false));
+        }
+        // A failure of no known kind can be the connection that did not
+        // come up: turning it on leads, and the first remedy follows.
+        assert_eq!(remedies(ErrorKind::Other, true), [TurnOn, TryAgain]);
+        assert_eq!(remedies(ErrorKind::Other, false), [TryAgain, OpenSettings]);
     }
 
     #[test]
