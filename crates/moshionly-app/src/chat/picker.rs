@@ -10,14 +10,15 @@
 use std::collections::BTreeSet;
 
 use egui::{
-    Align, Align2, Color32, Key, Layout, Modifiers, Pos2, Rect, ScrollArea, Sense, Shape, Stroke,
-    TextEdit, Ui, UiBuilder, Vec2, pos2,
+    Align, Align2, Color32, Key, KeyboardShortcut, Layout, Modifiers, Pos2, Rect, ScrollArea,
+    Sense, Shape, Stroke, TextEdit, Ui, UiBuilder, Vec2, pos2,
 };
 use moshionly_ai::{Effort, ProviderStatus, offers_effort};
 
 use super::catalog::{self, Catalog, ModelRow, Pill, Query, Row};
 use super::controller::Controller;
 use super::panel::PanelAction;
+use crate::commands::shortcut_text;
 use crate::theme::{Theme, Tone, corner, icons};
 use crate::widgets::{ButtonKind, TextButton, paint, tooltip};
 
@@ -99,6 +100,36 @@ impl PickerState {
         *self = Self::default();
         origin
     }
+}
+
+/// The number keys that pick the first nine rows, with the command key.
+const NUMBER_KEYS: [Key; 9] = [
+    Key::Num1,
+    Key::Num2,
+    Key::Num3,
+    Key::Num4,
+    Key::Num5,
+    Key::Num6,
+    Key::Num7,
+    Key::Num8,
+    Key::Num9,
+];
+
+/// A key of the sheet as the platform writes it, as the rest of the editor
+/// does: `⇧⌘M` on a Mac, `Ctrl+Shift+M` elsewhere.
+fn key_hint(modifiers: Modifiers, key: Key) -> String {
+    key_hint_for(cfg!(target_os = "macos"), modifiers, key)
+}
+
+/// [`key_hint`] for a Mac (`mac`) or another system.
+fn key_hint_for(mac: bool, modifiers: Modifiers, key: Key) -> String {
+    shortcut_text(&KeyboardShortcut::new(modifiers, key), mac)
+}
+
+/// How a screen reader says the command key: Command on a Mac, Control on
+/// the other systems.
+const fn command_word(mac: bool) -> &'static str {
+    if mac { "Command" } else { "Control" }
 }
 
 /// The id of the model chip. It is the same wherever it is asked for.
@@ -368,7 +399,11 @@ pub fn chip(
         caret_w,
         c.text_secondary,
     );
-    tooltip(response, &label.tip, Some("⇧⌘M"))
+    tooltip(
+        response,
+        &label.tip,
+        Some(&key_hint(Modifiers::COMMAND | Modifiers::SHIFT, Key::M)),
+    )
 }
 
 /// Something the person did in the sheet.
@@ -624,19 +659,8 @@ fn keys(
             _ => {}
         }
     }
-    // ⌘1 to ⌘9 pick the numbered rows.
-    let numbered = [
-        Key::Num1,
-        Key::Num2,
-        Key::Num3,
-        Key::Num4,
-        Key::Num5,
-        Key::Num6,
-        Key::Num7,
-        Key::Num8,
-        Key::Num9,
-    ];
-    for (index, key) in numbered.into_iter().enumerate() {
+    // The command key and 1 to 9 pick the numbered rows.
+    for (index, key) in NUMBER_KEYS.into_iter().enumerate() {
         if ui.input_mut(|input| input.consume_key(Modifiers::COMMAND, key)) {
             let number = index as u8 + 1;
             if let Some(Row::Model(model)) = rows
@@ -647,7 +671,7 @@ fn keys(
             }
         }
     }
-    // ⇧⌘F stars or unstars the row the keys are on.
+    // The command key, Shift and F star or unstar the row the keys are on.
     if ui.input_mut(|input| input.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::F))
         && let Some(Row::Model(model)) = selectable.get(state.highlight)
     {
@@ -993,8 +1017,13 @@ fn fade_bottom(ui: &Ui, rect: Rect, fill: Color32) {
 }
 
 /// The accessible name of a model row, such as "Sonnet 5.5, current,
-/// favourite, Command 1".
+/// favourite, Command 1" (Control 1 off the Mac).
 pub fn row_name(row: &ModelRow) -> String {
+    row_name_for(cfg!(target_os = "macos"), row)
+}
+
+/// [`row_name`] for a Mac (`mac`) or another system.
+fn row_name_for(mac: bool, row: &ModelRow) -> String {
     let mut name = if row.provider_name.is_empty() {
         row.name.clone()
     } else {
@@ -1007,7 +1036,7 @@ pub fn row_name(row: &ModelRow) -> String {
         name.push_str(", favourite");
     }
     if let Some(number) = row.number {
-        name.push_str(&format!(", Command {number}"));
+        name.push_str(&format!(", {} {number}", command_word(mac)));
     }
     name
 }
@@ -1364,8 +1393,17 @@ fn model_row(
         response.scroll_to_me(Some(Align::Center));
     }
 
-    // The star, at the right of the number.
-    let number_w = model.number.map_or(0.0, |_| 30.0);
+    // The star, at the right of the number key's name.
+    let number_key = model
+        .number
+        .and_then(|number| NUMBER_KEYS.get(usize::from(number).checked_sub(1)?))
+        .map(|key| key_hint(Modifiers::COMMAND, *key));
+    let number_w = number_key.as_ref().map_or(0.0, |text| {
+        paint::line(ui, text, theme.caption(), Color32::PLACEHOLDER)
+            .size()
+            .x
+            + 10.0
+    });
     let star_rect = Rect::from_center_size(
         pos2(rect.right() - pad - number_w - 12.0, rect.center().y),
         Vec2::splat(24.0),
@@ -1382,15 +1420,15 @@ fn model_row(
     } else if highlighted || response.hovered() || star.hovered() {
         star_icon(ui, star_rect.center(), 13.0, c.text_secondary);
     }
-    if let Some(number) = model.number {
+    if let Some(text) = &number_key {
         paint::text_in(
             ui,
             Rect::from_min_max(
-                pos2(rect.right() - pad - 28.0, rect.top()),
+                pos2(rect.right() - pad - number_w, rect.top()),
                 pos2(rect.right() - pad, rect.bottom()),
             ),
             Align2::RIGHT_CENTER,
-            &format!("⌘{number}"),
+            text,
             theme.caption(),
             c.text_secondary,
         );
@@ -1473,7 +1511,11 @@ fn model_row(
         events.push(Event::Pick(model.clone()));
     }
     if star.hovered() {
-        tooltip(star, "Favourite", Some("⇧⌘F"));
+        tooltip(
+            star,
+            "Favourite",
+            Some(&key_hint(Modifiers::COMMAND | Modifiers::SHIFT, Key::F)),
+        );
     }
 }
 
@@ -1901,6 +1943,56 @@ mod tests {
         assert_eq!(chip_label(&controller).name, "Opus");
         controller.select("claude-code", None);
         assert_eq!(chip_label(&controller).name, "Default");
+    }
+
+    #[test]
+    fn key_hints_are_written_as_the_platform_writes_them() {
+        let model_keys = Modifiers::COMMAND | Modifiers::SHIFT;
+        // A Mac: symbols, in Apple's order.
+        assert_eq!(key_hint_for(true, model_keys, Key::M), "⇧⌘M");
+        assert_eq!(key_hint_for(true, model_keys, Key::F), "⇧⌘F");
+        assert_eq!(key_hint_for(true, Modifiers::COMMAND, Key::Num1), "⌘1");
+        // Everywhere else the words, and no Mac symbol at all.
+        assert_eq!(key_hint_for(false, model_keys, Key::M), "Ctrl+Shift+M");
+        assert_eq!(key_hint_for(false, model_keys, Key::F), "Ctrl+Shift+F");
+        for (index, key) in NUMBER_KEYS.into_iter().enumerate() {
+            let hint = key_hint_for(false, Modifiers::COMMAND, key);
+            assert_eq!(hint, format!("Ctrl+{}", index + 1));
+            assert!(!hint.contains(['⌘', '⇧', '⌥']), "{hint}");
+        }
+        // The number's label is measured, so "Ctrl+9" is never cut short.
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let theme = Theme::of(ui);
+            let wide = paint::line(ui, "Ctrl+9", theme.caption(), Color32::PLACEHOLDER);
+            let narrow = paint::line(ui, "⌘9", theme.caption(), Color32::PLACEHOLDER);
+            assert!(wide.size().x > 28.0 && narrow.size().x < wide.size().x);
+        });
+        output.shapes.clear();
+        output.drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn a_row_name_says_the_modifier_the_system_has() {
+        let row = ModelRow {
+            provider: "anthropic".into(),
+            provider_name: "Anthropic".into(),
+            model: Some("claude-opus-5-5".into()),
+            name: "Opus 5.5".into(),
+            tag: None,
+            current: true,
+            favourite: false,
+            in_favourites: false,
+            number: Some(3),
+        };
+        assert_eq!(
+            row_name_for(true, &row),
+            "Opus 5.5, Anthropic, current, Command 3"
+        );
+        let elsewhere = row_name_for(false, &row);
+        assert_eq!(elsewhere, "Opus 5.5, Anthropic, current, Control 3");
+        assert!(!elsewhere.contains("Command"));
     }
 
     #[test]

@@ -21,6 +21,19 @@ use moshionly_app::chat::{AnswerState, Chat, ModelList};
 
 use chat_support::{State, harness_with, idle, press_command, settle, type_message};
 
+/// What a model row's name calls the modifier of its number key: the Mac's
+/// Command key, the Control key everywhere else.
+const KEY: &str = if cfg!(target_os = "macos") {
+    "Command"
+} else {
+    "Control"
+};
+
+/// `row` with the number key's words, as a row's name ends.
+fn numbered(row: &str, number: u8) -> String {
+    format!("{row}, {KEY} {number}")
+}
+
 /// A settings file of this test's own.
 fn settings_path(name: &str) -> std::path::PathBuf {
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("chat-picker");
@@ -95,7 +108,7 @@ fn model_rows(harness: &Harness<'static, State>) -> Vec<(f32, String)> {
         .filter_map(|node| {
             let label = node.accesskit_node().label()?;
             label
-                .contains("Command ")
+                .contains(&format!("{KEY} "))
                 .then(|| (node.rect().top(), label))
         })
         .collect();
@@ -228,19 +241,22 @@ fn the_list_has_the_ai_in_use_first_a_check_and_numbers() {
         )
     });
     let names = names(&harness);
-    assert_eq!(
-        names,
-        [
-            "Sonnet 5.5, Anthropic, favourite, Command 1",
-            "Default, Claude Code, current, Command 2",
-            "Opus, Claude Code, Command 3",
-            "Sonnet, Claude Code, Command 4",
-            "Default, Anthropic, Command 5",
-            "Opus 5.5, Anthropic, Command 6",
-            "Sonnet 5.5, Anthropic, favourite, Command 7",
-            "Haiku 5.5, Anthropic, Command 8",
-        ]
-    );
+    let rows = [
+        "Sonnet 5.5, Anthropic, favourite",
+        "Default, Claude Code, current",
+        "Opus, Claude Code",
+        "Sonnet, Claude Code",
+        "Default, Anthropic",
+        "Opus 5.5, Anthropic",
+        "Sonnet 5.5, Anthropic, favourite",
+        "Haiku 5.5, Anthropic",
+    ];
+    let expected: Vec<String> = rows
+        .iter()
+        .zip(1..)
+        .map(|(row, number)| numbered(row, number))
+        .collect();
+    assert_eq!(names, expected);
     // One default row for the command-line AI, not two.
     assert_eq!(
         names
@@ -266,8 +282,8 @@ fn a_search_narrows_the_list_across_the_ais_and_escape_clears_before_it_closes()
     assert_eq!(
         names(&harness),
         [
-            "Sonnet, Claude Code, Command 1",
-            "Sonnet 5.5, Anthropic, Command 2"
+            numbered("Sonnet, Claude Code", 1),
+            numbered("Sonnet 5.5, Anthropic", 2)
         ]
     );
     // Numbers follow the filter.
@@ -386,7 +402,7 @@ fn a_star_keeps_the_sheet_open_and_is_saved_and_listed_first() {
     assert!(saved.is_favorite("anthropic", Some("claude-opus-5-5")));
     assert_eq!(
         names(&harness)[0],
-        "Opus 5.5, Anthropic, favourite, Command 1"
+        numbered("Opus 5.5, Anthropic, favourite", 1)
     );
     assert_eq!(
         harness.query_all_by_label("Favourites").count(),
@@ -449,7 +465,7 @@ fn a_list_that_could_not_be_loaded_says_so_and_default_still_works() {
         )
     });
     harness
-        .get_by_label("Default, Anthropic, Command 4")
+        .get_by_label(&numbered("Default, Anthropic", 4))
         .click();
     harness.run_steps(3);
     assert_eq!(
@@ -580,7 +596,7 @@ fn while_an_answer_arrives_the_sheet_opens_and_a_pick_applies_from_the_next_mess
     // until it is asked to stop.
     assert!(harness.query_by_label("Stop").is_some());
     harness
-        .get_by_label("Opus 5.5, Anthropic, Command 4")
+        .get_by_label(&numbered("Opus 5.5, Anthropic", 4))
         .click();
     harness.run_steps(3);
     assert!(!is_open(&harness));
