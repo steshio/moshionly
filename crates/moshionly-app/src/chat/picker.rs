@@ -939,6 +939,8 @@ fn list(ui: &mut Ui, rect: Rect, rows: &[Row], state: &mut PickerState, events: 
     let c = &theme.color;
     let mut child = ui.new_child(UiBuilder::new().max_rect(rect));
     child.set_clip_rect(rect.intersect(ui.clip_rect()));
+    // The sheet draws its own fade, in its own colour.
+    child.style_mut().spacing.scroll.fade.strength = 0.0;
     let scroll_to = std::mem::take(&mut state.scroll_to_highlight);
     let output = ScrollArea::vertical()
         .id_salt("chat-picker-list")

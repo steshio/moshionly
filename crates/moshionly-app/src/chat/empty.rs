@@ -75,8 +75,9 @@ fn hero(ui: &mut Ui, icon: &str, title: &str, body: &str) {
         Sense::hover(),
     );
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, body));
+    // The text is centred on the position it is painted at.
     ui.painter().galley(
-        paint::snap(pos2(rect.center().x - body_galley.size().x / 2.0, y)),
+        paint::snap(pos2(rect.center().x, y)),
         body_galley,
         c.text_secondary,
     );

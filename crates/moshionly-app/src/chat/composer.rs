@@ -284,6 +284,9 @@ pub fn draw_box(
     let mut stop = false;
     {
         let mut child = ui.new_child(UiBuilder::new().max_rect(text_rect));
+        // The area's own fade is painted in the panel's colour, not the
+        // box's: the box draws its own, in its own.
+        child.style_mut().spacing.scroll.fade.strength = 0.0;
         // Every line is `ROW_H` high, whatever the font's own height is.
         let font_row = child.fonts_mut(|f| f.row_height(&theme.body()));
         child.spacing_mut().extra_text_line_spacing = (ROW_H - font_row).max(0.0);

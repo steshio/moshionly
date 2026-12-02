@@ -402,6 +402,76 @@ fn chat_agents_unavailable_at_280() {
 }
 
 #[test]
+fn chat_busy_with_a_message_waiting_and_a_long_answer_above() {
+    render("chat-busy-queue", PANEL, || {
+        let first = vec![
+            Step::text("I'll fade the card in first."),
+            Step::call("c1", "get_overview", json!({})),
+            Step::text("Now the slide."),
+            Step::WaitForStop,
+        ];
+        let provider = ScriptedProvider::new("anthropic", first);
+        let mut chat = chat(ScriptedSource::new(statuses(&["anthropic"])).with_provider(provider));
+        let (tools, artboard, _) = document();
+        send(
+            &mut chat,
+            &tools,
+            &artboard,
+            "Fade the launch card in, then slide it up",
+        );
+        wait_until(&mut chat, |chat| {
+            chat.controller()
+                .conversation()
+                .messages()
+                .last()
+                .is_some_and(|answer| answer.text().contains("Now the slide"))
+        });
+        chat.hold_message("Then make the dot pop in after it");
+        (chat, tools, artboard)
+    });
+}
+
+#[test]
+fn chat_picker_with_a_list_loading_one_failed_and_an_ai_not_ready() {
+    render("chat-picker-states", vec2(320.0, 640.0), || {
+        let loading = ScriptedProvider::new("openrouter", Vec::new());
+        loading.hold_models();
+        let broken = ScriptedProvider::new("anthropic", Vec::new());
+        broken.fail_models("no answer");
+        let mut ready = statuses(&["anthropic", "openrouter"]);
+        ready
+            .iter_mut()
+            .for_each(|s| s.key_stored = s.capabilities.needs_api_key);
+        for status in &mut ready {
+            if status.info.id == "codex" {
+                status.readiness =
+                    moshionly_ai::Readiness::not_ready(ReadyState::NotSignedIn, "Sign in first.");
+            }
+        }
+        let source = ScriptedSource::new(ready)
+            .with_provider(broken)
+            .with_provider(loading);
+        let registry =
+            ProviderRegistry::new(AiSettings::default(), Arc::new(MemoryKeyStore::new()));
+        let mut chat = Chat::with_source(registry, Arc::new(source), None);
+        chat.controller_mut().ensure_checked();
+        while chat.controller().statuses().is_none() {
+            chat.controller_mut().poll();
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        chat.controller_mut().ensure_models("anthropic");
+        chat.controller_mut().ensure_models("openrouter");
+        for _ in 0..200 {
+            chat.controller_mut().poll();
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        chat.open_model_picker();
+        let (tools, artboard, _) = document();
+        (chat, tools, artboard)
+    });
+}
+
+#[test]
 fn chat_picker_320() {
     render("chat-picker-320", vec2(320.0, 640.0), || picker_chat(false));
 }
@@ -467,7 +537,10 @@ fn chat_no_provider_ready() {
                         time_ms: None,
                     },
                     dialogs: None,
-                    agents: None,
+                    agents: Some(AgentStatus {
+                        light: AgentLight::Off,
+                        headline: "Agents cannot connect: turned off",
+                    }),
                 },
             );
             if chat.is_settings_open() {

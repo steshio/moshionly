@@ -62,8 +62,13 @@
 //! - [`controller`]: runs turns and provider checks in the background.
 //! - [`format`]: the bit of formatting answers may use.
 //! - [`help`]: the way forward after each kind of failure.
-//! - The panel itself (`panel`, `messages`), the AI settings dialog
-//!   (`settings_view`) and the picture cache (`images`).
+//! - The panel itself: `panel` (its frame and keys), `header` (title, the
+//!   agents light, new chat and a menu), `messages` (the conversation),
+//!   `composer` (the message box), `picker` and `catalog` (the model button
+//!   and its sheet, and the rows it lists), and `empty` (the welcome, the
+//!   screen for connecting an AI, the wait).
+//! - The AI settings dialog (`settings_view`) and the picture cache
+//!   (`images`).
 
 mod catalog;
 mod composer;
@@ -273,6 +278,16 @@ impl Chat {
     /// The text in the composer.
     pub fn draft_mut(&mut self) -> &mut String {
         &mut self.draft
+    }
+
+    /// Holds `text` back as the message that goes when the answer arriving
+    /// ends, as pressing Enter in the box does while the AI works. For
+    /// pictures of the chat and for tests.
+    pub fn hold_message(&mut self, text: impl Into<String>) {
+        self.queued = Some(Queued {
+            text: text.into(),
+            images: Vec::new(),
+        });
     }
 
     /// Opens the model picker, as pressing the model button does.
