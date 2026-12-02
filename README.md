@@ -57,7 +57,7 @@ claude mcp add moshionly -- /Applications/Moshionly.app/Contents/MacOS/moshionly
 /Applications/Moshionly.app/Contents/MacOS/moshionly export project.moshi --out project.mp4
 ```
 
-The agents button in the app shows the same command, with the full path.
+The Connect an agent window in the app shows the same command, with the full path.
 
 ## Getting started
 
@@ -77,6 +77,7 @@ cargo run --release -- crates/moshionly-core/examples/demo.moshi
 
 In the editor:
 
+- **Layout**: the layers panel on the left and the right panel (Design, Animate and Vibe) float over the canvas, and the timeline runs across the whole width at the bottom. View, Layout: docked panels tiles them edge to edge instead.
 - **Design** in the Design tab: draw shapes and text, style them in the inspector, arrange layers.
 - **Select** on the canvas: a click on a layer inside a group selects the whole group. ⌘-click (Ctrl-click on Linux and Windows) picks the layer inside instead, and Shift-click adds a layer to the selection or takes it away, so ⌘⇧-click (Ctrl+Shift-click) adds a layer from inside a group. The Layers panel reaches every layer too.
 - **Animate** in the Animate tab (press M): pick a layer, choose "Add action", then drag its bar on the timeline. Space plays. The Add action menu groups actions under In, Out, Change, Show and hide, and Text; Change has Move, Rotate, Scale, Opacity, Resize, Fill, Stroke, Corner radius, Blur, Shadow, Glow, Noise and Directional blur.
@@ -84,8 +85,8 @@ In the editor:
 - **Design** in the Design tab: draw shapes and text, style them in the inspector, arrange layers. In a scene that has layers, dragging an empty spot draws a selection box. To move the scene, drag its name above it, or select the scene and then drag anywhere inside it. A scene with no layers yet moves when you drag it.
 - **Animate** in the Animate tab (press M): pick a layer, choose "Add action", then drag its bar on the timeline. Space plays.
 - **Export** with the Export button or ⌘E: PNG, PNG sequence, GIF, MP4, WebM, ProRes or Lottie.
-- **Chat** with the chat button in the top bar. Its settings let you pick a subscription you already have (Claude Code and other command-line agents) or an API key.
-- **Connect an agent** with the agents button in the top bar. It shows the exact setup for Claude Code, Cursor, VS Code and other MCP clients, which then work in the open file while you watch, and every change they make can be undone.
+- **Chat** in the Vibe tab, the third tab of the right panel next to Design and Animate. ⌘J (Ctrl+J on Linux and Windows) shows it, and pressing it again goes back to the tab you were on. Its settings let you pick a subscription you already have (Claude Code and other command-line agents) or an API key.
+- **Connect an agent** from the main menu (the project name at the top left, under Tools) or the command palette (⌘K). It shows the exact setup for Claude Code, Cursor, VS Code and other MCP clients, which then work in the open file while you watch, and every change they make can be undone.
 - **Bring a design in from Figma** with the plugin, loaded in Figma's desktop app as [plugins/figma/README.md](plugins/figma/README.md) explains. A design sent from Figma, or pasted after the plugin's Copy button, is added at once as one step you can undo; sending it again later updates it and keeps its animations.
 
 The same `moshionly` command also works without a window:
@@ -100,7 +101,7 @@ cargo run --release -- mcp --save crates/moshionly-core/examples/demo.moshi
 
 `moshionly --help`, `moshionly export --help` and `moshionly mcp --help` list every option.
 
-An agent that starts `moshionly mcp --save path/to/project.moshi` itself needs the program's full path, because a build from source is not on your `PATH`: `cargo build --release` puts it at `target/release/moshionly` in the repository, so write it out in full, as in `/home/you/moshionly/target/release/moshionly mcp --save /path/to/project.moshi`. For the Mac app the program is `/Applications/Moshionly.app/Contents/MacOS/moshionly`. Use the bare `moshionly` only if it is on your `PATH`. The agents button in the editor shows the exact command for the program you are running.
+An agent that starts `moshionly mcp --save path/to/project.moshi` itself needs the program's full path, because a build from source is not on your `PATH`: `cargo build --release` puts it at `target/release/moshionly` in the repository, so write it out in full, as in `/home/you/moshionly/target/release/moshionly mcp --save /path/to/project.moshi`. For the Mac app the program is `/Applications/Moshionly.app/Contents/MacOS/moshionly`. Use the bare `moshionly` only if it is on your `PATH`. The Connect an agent window in the editor shows the exact command for the program you are running.
 
 Optional: install [ffmpeg](https://ffmpeg.org) (`brew install ffmpeg`, version 5.1 or newer) to unlock video and sound layers, sound in exports, and ProRes and WebM export. Without it everything else works, and the app says where ffmpeg is needed.
 
@@ -203,7 +204,7 @@ Done:
 - [x] The editor on real files: open, save, layers, canvas editing, Design inspector, undo
 - [x] Animate tab, editable timeline and playback
 - [x] Export: PNG, PNG sequence, GIF, MP4, WebM and ProRes (with ffmpeg), and Lottie
-- [x] Chat panel and AI settings in the editor
+- [x] Chat (the Vibe tab) and AI settings in the editor
 - [x] Connect an agent to the open file, take in designs from Figma, and the `moshionly export` and `moshionly mcp` commands
 - [x] The Mac app: `Moshionly.app` and a `.dmg` from one command, which can also sign, notarize and staple them
 
