@@ -1,0 +1,640 @@
+//! The message box: its size, the text area that grows and scrolls, and
+//! the row of buttons under it.
+//!
+//! The size of the box is worked out once a frame, in [`ComposerLayout`],
+//! and the same numbers size it and draw it. The text is measured with the
+//! very function the text field lays itself out with, so the box is exactly
+//! as tall as the wrapped text needs, up to a cap, and then the text
+//! scrolls inside it with the line being typed in view.
+
+use std::sync::Arc;
+
+use egui::{
+    Color32, Event, Frame, Galley, ImeEvent, InputState, Key, Margin, Rect, RichText, ScrollArea,
+    Sense, Stroke, TextBuffer, TextEdit, Ui, UiBuilder, Vec2, pos2, text::LayoutJob,
+};
+use moshionly_ai::ImageData;
+
+use super::images::ImageCache;
+use super::panel::PanelAction;
+use crate::theme::{Theme, icons};
+use crate::widgets::{IconButton, paint, tooltip};
+
+/// The height of one line of text in the box, in points.
+pub const ROW_H: f32 = 20.0;
+/// The fewest lines the box shows.
+pub const MIN_ROWS: usize = 2;
+/// The most lines the box grows to before it scrolls.
+pub const MAX_ROWS: usize = 8;
+/// The height of the row of buttons under the text.
+pub const TOOLBAR_H: f32 = 40.0;
+/// The space between the context row (or the top edge) and the text.
+pub const TEXT_GAP: f32 = 8.0;
+/// The space between the box and the panel's edges, above and below it.
+pub const MARGIN: f32 = 12.0;
+/// The side of a button in the row under the text.
+pub const BUTTON: f32 = 28.0;
+
+/// The line at the edge of the box.
+const BORDER: f32 = 1.0;
+/// Space left of the text.
+const PAD_LEFT: f32 = 12.0;
+/// Space right of the text, before the scroll bar's lane.
+const PAD_RIGHT: f32 = 4.0;
+/// The lane the scroll bar uses at the right of the text.
+const GUTTER: f32 = 8.0;
+/// The side of an attached picture's thumbnail.
+pub const TILE: f32 = 40.0;
+/// The space between thumbnails.
+const TILE_GAP: f32 = 6.0;
+
+/// Everything about the box's size, worked out once a frame.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ComposerLayout {
+    /// The height of one line of text.
+    pub row_h: f32,
+    /// The width the text wraps at.
+    pub text_w: f32,
+    /// How tall the whole draft is when wrapped at `text_w`.
+    pub wrapped_h: f32,
+    /// The most lines the box shows before it scrolls.
+    pub max_rows: usize,
+    /// The lines the box shows now.
+    pub rows: usize,
+    /// The height of the text area: `rows` lines.
+    pub text_h: f32,
+    /// The height of what sits above the text: the selection chip and
+    /// the thumbnails. Nothing when there are none.
+    pub ctx_h: f32,
+    /// The height of the whole box.
+    pub total_h: f32,
+}
+
+impl ComposerLayout {
+    /// The width the text wraps at in a box `box_w` wide.
+    pub fn text_width(box_w: f32) -> f32 {
+        (box_w - BORDER * 2.0 - PAD_LEFT - PAD_RIGHT - GUTTER).max(24.0)
+    }
+
+    /// The most lines the box may show in a panel `panel_h` tall with
+    /// `ctx_h` above the text: 40 % of the panel, between three and eight
+    /// lines.
+    pub fn max_rows_for(panel_h: f32, ctx_h: f32, row_h: f32) -> usize {
+        let room = 0.4 * panel_h - TOOLBAR_H - ctx_h - TEXT_GAP;
+        let room = room.clamp(3.0 * row_h, MAX_ROWS as f32 * row_h);
+        ((room / row_h).floor() as usize).clamp(3, MAX_ROWS)
+    }
+
+    /// The layout for a draft that wraps to `wrapped_h` in a box `box_w`
+    /// wide in a panel `panel_h` tall.
+    pub fn from_wrapped(box_w: f32, panel_h: f32, wrapped_h: f32, ctx_h: f32) -> Self {
+        let row_h = ROW_H;
+        let max_rows = Self::max_rows_for(panel_h, ctx_h, row_h);
+        // A little under a whole line counts as that line, so that rounding
+        // never adds one.
+        let wanted = ((wrapped_h / row_h) - 0.001).ceil().max(0.0) as usize;
+        let rows = wanted.clamp(MIN_ROWS, max_rows);
+        let text_h = rows as f32 * row_h;
+        Self {
+            row_h,
+            text_w: Self::text_width(box_w),
+            wrapped_h,
+            max_rows,
+            rows,
+            text_h,
+            ctx_h,
+            total_h: ctx_h + TEXT_GAP + text_h + TOOLBAR_H,
+        }
+    }
+
+    /// The layout of `draft` in a box `box_w` wide in a panel `panel_h`
+    /// tall, measured with the font the text field uses.
+    pub fn compute(ui: &Ui, box_w: f32, panel_h: f32, draft: &str, ctx_h: f32) -> Self {
+        let text_w = Self::text_width(box_w);
+        let wrapped_h = galley(ui, draft, text_w).size().y;
+        Self::from_wrapped(box_w, panel_h, wrapped_h, ctx_h)
+    }
+}
+
+/// The text of the box laid out at `wrap_width`. The text field uses this
+/// to draw itself and [`ComposerLayout`] uses it to measure, so the two
+/// always agree.
+fn galley(ui: &Ui, text: &str, wrap_width: f32) -> Arc<Galley> {
+    let theme = Theme::of(ui);
+    let mut job = LayoutJob::simple(
+        text.to_owned(),
+        theme.body(),
+        Color32::PLACEHOLDER,
+        wrap_width,
+    );
+    // The caret can sit after a space at the end of a line.
+    job.keep_trailing_whitespace = true;
+    for section in &mut job.sections {
+        section.format.line_height = Some(ROW_H);
+    }
+    ui.fonts_mut(|fonts| fonts.layout_job(job))
+}
+
+/// What the box did last frame, for tests and for finding out why it looks
+/// the way it does.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ComposerReport {
+    /// The size the box was given.
+    pub layout: Option<ComposerLayout>,
+    /// The lines the text field itself laid the draft out in.
+    pub galley_rows: usize,
+    /// How far the text is scrolled.
+    pub scroll_offset: f32,
+    /// How tall the part of the text that shows is.
+    pub viewport_h: f32,
+    /// How tall all the text is.
+    pub content_h: f32,
+    /// Whether the line with the caret is inside the part that shows.
+    pub caret_in_view: bool,
+    /// Where the caret is on screen.
+    pub caret: Option<Rect>,
+    /// Where the part of the text that shows is on screen.
+    pub viewport: Rect,
+    /// Whether the box has the keyboard.
+    pub focused: bool,
+}
+
+/// The id of the text field.
+pub fn text_id(ui: &Ui) -> egui::Id {
+    ui.make_persistent_id("chat-composer")
+}
+
+impl Default for ComposerReport {
+    fn default() -> Self {
+        Self {
+            layout: None,
+            galley_rows: 0,
+            scroll_offset: 0.0,
+            viewport_h: 0.0,
+            content_h: 0.0,
+            caret_in_view: true,
+            caret: None,
+            viewport: Rect::NOTHING,
+            focused: false,
+        }
+    }
+}
+
+/// What the person did in the box this frame.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BoxEvents {
+    /// Enter (or ⌘Enter) was pressed in the box.
+    pub enter: bool,
+    /// The box has the keyboard.
+    pub focused: bool,
+}
+
+/// What the box needs from the panel.
+pub struct BoxInputs<'a> {
+    /// The text being written.
+    pub draft: &'a mut String,
+    /// What the field says while it is empty.
+    pub hint: &'a str,
+    /// Pictures waiting to be sent.
+    pub attachments: &'a [ImageData],
+    /// Whether the keyboard is taken by the box's text field when Enter is
+    /// pressed.
+    pub accept_enter: bool,
+    /// Whether the box is disabled and cannot be typed in.
+    pub disabled: bool,
+}
+
+/// Draws the box in `rect` (its exact size, from `layout`) and returns
+/// what happened in it. `report` is filled in.
+pub fn draw_box(
+    ui: &mut Ui,
+    rect: Rect,
+    layout: &ComposerLayout,
+    inputs: BoxInputs<'_>,
+    images: &mut ImageCache,
+    actions: &mut Vec<PanelAction>,
+    report: &mut ComposerReport,
+) -> BoxEvents {
+    let theme = Theme::of(ui);
+    let c = &theme.color;
+    let id = text_id(ui);
+    let focused = ui.memory(|m| m.has_focus(id));
+    let radius = theme.radius.md;
+
+    paint::panel(
+        ui.painter(),
+        rect,
+        radius,
+        c.well,
+        Stroke::new(
+            BORDER,
+            if focused {
+                c.focus_ring
+            } else {
+                c.border_strong
+            },
+        ),
+    );
+    if focused {
+        // The ring is one line thicker than the box.
+        ui.painter().rect_stroke(
+            rect.expand(1.0),
+            crate::theme::corner(radius + 1.0),
+            Stroke::new(1.0, c.focus_ring.gamma_multiply(0.35)),
+            egui::StrokeKind::Inside,
+        );
+    }
+
+    let left = rect.left() + BORDER + PAD_LEFT;
+    if !inputs.attachments.is_empty() {
+        let width = rect.width() - BORDER * 2.0 - PAD_LEFT * 2.0;
+        let strip = Rect::from_min_size(
+            pos2(left, rect.top() + theme.space.xs),
+            Vec2::new(width, strip_height(inputs.attachments.len(), width)),
+        );
+        attachment_strip(ui, strip, inputs.attachments, images, actions);
+    }
+
+    // The text, in an area that grows with it and scrolls past its cap.
+    let text_rect = Rect::from_min_size(
+        pos2(left, rect.top() + layout.ctx_h + TEXT_GAP),
+        Vec2::new(layout.text_w + GUTTER, layout.text_h),
+    );
+    let mut enter = false;
+    {
+        let mut child = ui.new_child(UiBuilder::new().max_rect(text_rect));
+        // Every line is `ROW_H` high, whatever the font's own height is.
+        let font_row = child.fonts_mut(|f| f.row_height(&theme.body()));
+        child.spacing_mut().extra_text_line_spacing = (ROW_H - font_row).max(0.0);
+        // An input method that is composing owns Enter, in this frame and
+        // the next ones, until it commits.
+        let composing_id = id.with("composing");
+        let was_composing = child
+            .data(|d| d.get_temp::<bool>(composing_id))
+            .unwrap_or(false);
+        if focused {
+            let (found, composing) = child.input_mut(|input| take_enter(input, was_composing));
+            child.data_mut(|d| d.insert_temp(composing_id, composing));
+            enter = found && inputs.accept_enter;
+        }
+        let mut layouter =
+            |ui: &Ui, text: &dyn TextBuffer, wrap_width: f32| galley(ui, text.as_str(), wrap_width);
+        let ink = if inputs.disabled {
+            c.text_tertiary
+        } else {
+            c.text
+        };
+        let scrolled = ScrollArea::vertical()
+            .id_salt("chat-composer-scroll")
+            .max_height(layout.text_h)
+            // Without this the area believes it is at least 64 points tall,
+            // sees text that fits in that, and never scrolls.
+            .min_scrolled_height(0.0)
+            .auto_shrink([false, false])
+            .show(&mut child, |ui| {
+                let edit = TextEdit::multiline(inputs.draft)
+                    .id(id)
+                    .hint_text(RichText::new(inputs.hint).color(c.text_secondary))
+                    .frame(Frame::NONE)
+                    .margin(Margin::ZERO)
+                    .font(theme.body())
+                    .text_color(ink)
+                    .background_color(Color32::TRANSPARENT)
+                    .desired_width(layout.text_w)
+                    .desired_rows(layout.rows)
+                    .interactive(!inputs.disabled)
+                    .layouter(&mut layouter);
+                let output = edit.show(ui);
+                let response = output.response.response.clone();
+                response.clone().accessible_name("Message");
+                // The text field sizes itself before it takes in this
+                // frame's keys, so a frame that changes the text or the
+                // caret scrolls to the caret in the next one, when the area
+                // is as big as the text.
+                let pending_id = id.with("scroll-to-caret");
+                let rows_id = id.with("rows");
+                let pending = ui.data(|d| d.get_temp::<bool>(pending_id)).unwrap_or(false);
+                let last_rows = ui.data(|d| d.get_temp::<usize>(rows_id));
+                if pending
+                    && !inputs.disabled
+                    && ui.memory(|m| m.has_focus(id))
+                    && let Some(range) = output.cursor_range
+                {
+                    let caret = output
+                        .galley
+                        .pos_from_cursor(range.primary)
+                        .translate(output.galley_pos.to_vec2());
+                    ui.scroll_to_rect(caret.expand2(Vec2::new(0.0, 1.0)), None);
+                }
+                let again = response.changed() || last_rows.is_some_and(|rows| rows != layout.rows);
+                ui.data_mut(|d| {
+                    d.insert_temp(pending_id, again);
+                    d.insert_temp(rows_id, layout.rows);
+                });
+                if again {
+                    ui.ctx().request_repaint();
+                }
+                output
+            });
+        let output = scrolled.inner;
+        let caret = output.cursor_range.map(|range| {
+            output
+                .galley
+                .pos_from_cursor(range.primary)
+                .translate(output.galley_pos.to_vec2())
+        });
+        *report = ComposerReport {
+            layout: Some(*layout),
+            galley_rows: output.galley.rows.len(),
+            scroll_offset: scrolled.state.clamped_offset().y,
+            viewport_h: scrolled.inner_rect.height(),
+            content_h: scrolled.content_size.y,
+            caret,
+            viewport: scrolled.inner_rect,
+            caret_in_view: caret.is_none_or(|caret| {
+                caret.top() >= scrolled.inner_rect.top() - 1.0
+                    && caret.bottom() <= scrolled.inner_rect.bottom() + 1.0
+            }),
+            focused,
+        };
+        // A fade shows that there is more text above.
+        if scrolled.state.clamped_offset().y > 0.5 {
+            fade_top(ui, scrolled.inner_rect, c.well);
+        }
+    }
+    BoxEvents { enter, focused }
+}
+
+/// Paints a short fade from `fill` to nothing at the top of `rect`.
+fn fade_top(ui: &Ui, rect: Rect, fill: Color32) {
+    let height = 14.0_f32.min(rect.height() / 2.0);
+    let mut mesh = egui::Mesh::default();
+    let clear = Color32::TRANSPARENT;
+    let top = Rect::from_min_size(rect.min, Vec2::new(rect.width(), height));
+    mesh.colored_vertex(top.left_top(), fill);
+    mesh.colored_vertex(top.right_top(), fill);
+    mesh.colored_vertex(top.right_bottom(), clear);
+    mesh.colored_vertex(top.left_bottom(), clear);
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(0, 2, 3);
+    ui.painter().add(egui::Shape::mesh(mesh));
+}
+
+/// Removes an Enter press that sends from this frame's input and says
+/// whether there was one, and whether an input method is composing text
+/// at the end of the frame (`composing` says whether it was at the start).
+///
+/// Enter alone sends, and so does Enter with ⌘ or Ctrl. Enter with Shift
+/// (or Alt) is left for the text, which starts a new line. While an input
+/// method is composing, its Enter belongs to it: nothing is sent and no
+/// line is started.
+pub fn take_enter(input: &mut InputState, mut composing: bool) -> (bool, bool) {
+    let mut found = false;
+    input.events.retain(|event| {
+        match event {
+            Event::Ime(ImeEvent::Preedit { text, .. }) => composing = !text.is_empty(),
+            Event::Ime(ImeEvent::Commit(_)) => composing = false,
+            Event::Key {
+                key: Key::Enter,
+                pressed: true,
+                modifiers,
+                ..
+            } if !modifiers.shift && !modifiers.alt => {
+                found |= !composing;
+                return false;
+            }
+            _ => {}
+        }
+        true
+    });
+    (found, composing)
+}
+
+/// How many thumbnails fit side by side in a strip `width` wide: at least
+/// one.
+pub fn strip_columns(width: f32) -> usize {
+    (((width + TILE_GAP) / (TILE + TILE_GAP)).floor() as usize).max(1)
+}
+
+/// How tall the strip of `count` attached pictures is when it is `width`
+/// wide: as many rows as they need, so every one is in sight.
+pub fn strip_height(count: usize, width: f32) -> f32 {
+    let rows = count.div_ceil(strip_columns(width));
+    rows as f32 * (TILE + TILE_GAP) - if rows > 0 { TILE_GAP } else { 0.0 }
+}
+
+/// How tall the part above the text is for `pictures` attached pictures in
+/// a box `box_w` wide.
+pub fn context_height(box_w: f32, pictures: usize) -> f32 {
+    if pictures == 0 {
+        return 0.0;
+    }
+    let theme_gap = 4.0;
+    let width = box_w - BORDER * 2.0 - PAD_LEFT * 2.0;
+    theme_gap + strip_height(pictures, width)
+}
+
+/// The pictures waiting to be sent, each with a remove button, in rows
+/// that fill `rect`.
+fn attachment_strip(
+    ui: &mut Ui,
+    rect: Rect,
+    attachments: &[ImageData],
+    images: &mut ImageCache,
+    actions: &mut Vec<PanelAction>,
+) {
+    let theme = Theme::of(ui);
+    let c = &theme.color;
+    let columns = strip_columns(rect.width());
+    for (index, picture) in attachments.iter().enumerate() {
+        let (row, column) = (index / columns, index % columns);
+        let cell = Rect::from_min_size(
+            rect.min + Vec2::new(column as f32, row as f32) * (TILE + TILE_GAP),
+            Vec2::splat(TILE),
+        );
+        ui.painter().rect_filled(cell, theme.radius.sm, c.surface);
+        match images.texture(ui.ctx(), picture) {
+            Some(texture) => {
+                let size = texture.size_vec2();
+                let scale = (TILE / size.x).max(TILE / size.y);
+                let uv = Rect::from_center_size(
+                    pos2(0.5, 0.5),
+                    Vec2::new(TILE / (size.x * scale), TILE / (size.y * scale)),
+                );
+                ui.painter().add(
+                    egui::epaint::RectShape::filled(
+                        cell,
+                        crate::theme::corner(theme.radius.sm),
+                        Color32::WHITE,
+                    )
+                    .with_texture(texture.id(), uv),
+                );
+            }
+            None => icons::paint(
+                ui.painter(),
+                cell.center(),
+                icons::IMAGE,
+                18.0,
+                c.text_secondary,
+            ),
+        }
+        // A 24 point target over the corner, a small circle inside it.
+        let target =
+            Rect::from_center_size(cell.right_top() + Vec2::new(-10.0, 10.0), Vec2::splat(24.0));
+        let response = ui.interact(
+            target,
+            ui.make_persistent_id(("chat-remove", index)),
+            Sense::click(),
+        );
+        response
+            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Remove picture"));
+        let dot = Rect::from_center_size(target.center(), Vec2::splat(14.0));
+        ui.painter().circle_filled(dot.center(), 7.0, c.raised);
+        ui.painter()
+            .circle_stroke(dot.center(), 7.0, Stroke::new(1.0, c.border_strong));
+        icons::paint(ui.painter(), dot.center(), icons::X, 9.0, c.text);
+        if response.has_focus() {
+            paint::focus_ring(ui.painter(), dot, 7.0, c.focus_ring);
+        }
+        if response.clicked() {
+            actions.push(PanelAction::RemoveAttachment(index));
+        }
+    }
+}
+
+/// The paperclip, `BUTTON` wide, in `rect`. True when it was pressed.
+pub fn attach_button(ui: &mut Ui, rect: Rect, enabled: bool, tip: &str) -> bool {
+    let button = IconButton::new(icons::PAPERCLIP)
+        .size(BUTTON)
+        .dimmed(true)
+        .tooltip(tip);
+    ui.add_enabled_ui(enabled, |ui| ui.put(rect, button))
+        .inner
+        .clicked()
+}
+
+/// The send button: solid accent when there is something to send.
+pub fn send_button(ui: &mut Ui, rect: Rect, ready: bool) -> bool {
+    let theme = Theme::of(ui);
+    let c = &theme.color;
+    let response = ui.interact(rect, ui.make_persistent_id("chat-send"), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ready, "Send"));
+    let (fill, ink) = if !ready {
+        (c.well_hover, c.text_secondary)
+    } else if response.is_pointer_button_down_on() {
+        (c.accent_pressed, c.text_on_accent)
+    } else if response.hovered() {
+        (c.accent_hover, c.text_on_accent)
+    } else {
+        (c.accent, c.text_on_accent)
+    };
+    ui.painter().rect_filled(rect, theme.radius.sm, fill);
+    if response.has_focus() {
+        paint::focus_ring(ui.painter(), rect, theme.radius.sm, c.focus_ring);
+    }
+    icons::paint(ui.painter(), rect.center(), icons::ARROW_UP, 14.0, ink);
+    let clicked = ready && response.clicked();
+    tooltip(response, "Send", Some("↵"));
+    clicked
+}
+
+/// The stop button shown while an answer arrives.
+pub fn stop_button(ui: &mut Ui, rect: Rect, stopping: bool) -> bool {
+    let theme = Theme::of(ui);
+    let c = &theme.color;
+    let response = ui.interact(rect, ui.make_persistent_id("chat-stop"), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !stopping, "Stop"));
+    let fill = if stopping {
+        c.well_hover
+    } else if response.is_pointer_button_down_on() {
+        c.text.gamma_multiply(0.75)
+    } else if response.hovered() {
+        c.text.gamma_multiply(0.9)
+    } else {
+        c.text
+    };
+    ui.painter().rect_filled(rect, theme.radius.sm, fill);
+    if response.has_focus() {
+        paint::focus_ring(ui.painter(), rect, theme.radius.sm, c.focus_ring);
+    }
+    if stopping {
+        let spinner = Rect::from_center_size(rect.center(), Vec2::splat(12.0));
+        ui.place(
+            spinner,
+            egui::Spinner::new().size(12.0).color(c.text_secondary),
+        );
+    } else {
+        ui.painter().rect_filled(
+            Rect::from_center_size(rect.center(), Vec2::splat(9.0)),
+            2.0,
+            c.surface,
+        );
+    }
+    let clicked = !stopping && response.clicked();
+    tooltip(
+        response,
+        if stopping { "Stopping…" } else { "Stop" },
+        Some("Esc"),
+    );
+    clicked
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_text_is_as_wide_as_the_box_leaves_it() {
+        // 296 wide at the panel's usual width: 270 for the text.
+        assert_eq!(ComposerLayout::text_width(296.0), 270.0);
+        assert_eq!(ComposerLayout::text_width(256.0), 230.0);
+        assert_eq!(ComposerLayout::text_width(456.0), 430.0);
+    }
+
+    #[test]
+    fn the_box_grows_with_the_wrapped_text_between_two_rows_and_its_cap() {
+        let layout = |wrapped_h: f32, panel_h: f32| {
+            ComposerLayout::from_wrapped(296.0, panel_h, wrapped_h, 0.0)
+        };
+        // Nothing, or one line, still shows two.
+        assert_eq!(layout(0.0, 700.0).rows, 2);
+        assert_eq!(layout(20.0, 700.0).rows, 2);
+        assert_eq!(layout(40.0, 700.0).rows, 2);
+        assert_eq!(layout(41.0, 700.0).rows, 3);
+        assert_eq!(layout(100.0, 700.0).rows, 5);
+        // Past eight lines it stops growing: 160 points.
+        let tall = layout(2000.0, 700.0);
+        assert_eq!((tall.rows, tall.text_h), (8, 160.0));
+        assert_eq!(tall.total_h, 8.0 + 160.0 + 40.0);
+    }
+
+    #[test]
+    fn a_short_panel_keeps_the_conversation_in_sight() {
+        // 380 tall with a chip above the text: three lines at most.
+        let short = ComposerLayout::from_wrapped(256.0, 380.0, 2000.0, 30.0);
+        assert_eq!(short.max_rows, 3);
+        assert_eq!(short.rows, 3);
+        // The same panel without anything above the text has room for more.
+        assert_eq!(ComposerLayout::max_rows_for(380.0, 0.0, ROW_H), 5);
+        assert_eq!(ComposerLayout::max_rows_for(380.0, 30.0, ROW_H), 3);
+        assert_eq!(ComposerLayout::max_rows_for(500.0, 0.0, ROW_H), 7);
+        assert_eq!(ComposerLayout::max_rows_for(700.0, 0.0, ROW_H), 8);
+        // Never fewer than three, however short the panel.
+        assert_eq!(ComposerLayout::max_rows_for(200.0, 30.0, ROW_H), 3);
+    }
+
+    #[test]
+    fn attached_pictures_wrap_onto_as_many_rows_as_they_need() {
+        // 40 point pictures with 6 point gaps: six fit in 270 points.
+        assert_eq!(strip_columns(270.0), 6);
+        assert_eq!(strip_height(0, 270.0), 0.0);
+        assert_eq!(strip_height(6, 270.0), 40.0);
+        assert_eq!(strip_height(7, 270.0), 86.0);
+        assert_eq!(strip_height(12, 270.0), 86.0);
+        // Too narrow for even one still shows them, one per row.
+        assert_eq!(strip_columns(20.0), 1);
+        assert_eq!(strip_height(2, 20.0), 86.0);
+        assert_eq!(context_height(296.0, 0), 0.0);
+        assert_eq!(context_height(296.0, 3), 44.0);
+    }
+}

@@ -62,6 +62,7 @@
 //! - The panel itself (`panel`, `messages`), the AI settings dialog
 //!   (`settings_view`) and the picture cache (`images`).
 
+mod composer;
 pub mod controller;
 pub mod conversation;
 pub mod executor;
@@ -81,6 +82,7 @@ use std::sync::Arc;
 use moshionly_agent::{ToolBridge, Tools};
 use moshionly_ai::{AiSettings, ImageData, ProviderRegistry};
 
+pub use composer::{ComposerLayout, ComposerReport};
 pub use controller::{Controller, KeyNote, MCP_SERVER_NAME, ModelList, Polled, SendError};
 pub use conversation::{
     AnswerState, Author, ChatError, Conversation, Message, Part, ProviderSession, ToolCall,
@@ -92,7 +94,7 @@ pub use moshionly_agent::guide::Focus;
 pub use source::{ProviderSource, RegistrySource};
 
 use crate::dialogs::{DialogAnswer, Dialogs};
-use panel::{PanelAction, PanelView};
+use panel::{PanelAction, PanelState, PanelView};
 use settings_view::SettingsView;
 
 /// What the chat needs from the editor, every frame.
@@ -141,6 +143,8 @@ pub struct Chat {
     /// The settings were opened by themselves once, because no AI was
     /// ready. They are not opened by themselves again.
     offered_settings: bool,
+    /// What the panel keeps between frames.
+    panel: PanelState,
 }
 
 impl Default for Chat {
@@ -191,6 +195,7 @@ impl Chat {
             settings: SettingsView::default(),
             settings_open: false,
             offered_settings: false,
+            panel: PanelState::default(),
         }
     }
 
@@ -208,6 +213,13 @@ impl Chat {
     /// The text in the composer.
     pub fn draft_mut(&mut self) -> &mut String {
         &mut self.draft
+    }
+
+    /// What the message box did in the last frame drawn: how many lines it
+    /// showed, how far its text was scrolled and whether the caret was in
+    /// view. For tests and for finding out why the box looks as it does.
+    pub fn composer_report(&self) -> ComposerReport {
+        self.panel.composer
     }
 
     /// Starts over with an empty conversation, stopping an answer that is
@@ -278,6 +290,7 @@ impl Chat {
         }
 
         let view = PanelView {
+            state: &mut self.panel,
             draft: &mut self.draft,
             attachments: &self.attachments,
             can_attach: inputs.dialogs.is_some(),

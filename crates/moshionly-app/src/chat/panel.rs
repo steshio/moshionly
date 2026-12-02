@@ -6,12 +6,12 @@
 //! frame is drawn.
 
 use egui::{
-    Align, Align2, Color32, Event, Frame, InputState, Key, Layout, Margin, Popup,
-    PopupCloseBehavior, Rect, RichText, ScrollArea, Sense, Stroke, TextEdit, Ui, UiBuilder, Vec2,
-    pos2,
+    Align, Align2, Color32, Event, Layout, Popup, PopupCloseBehavior, Rect, ScrollArea, Sense, Ui,
+    UiBuilder, Vec2, pos2,
 };
 use moshionly_ai::{ImageData, ProviderStatus, ToolTransport};
 
+use super::composer::{self, ComposerLayout, ComposerReport};
 use super::controller::{Controller, ModelList};
 use super::images::ImageCache;
 use super::messages::{self, ListAction};
@@ -46,8 +46,18 @@ pub enum PanelAction {
     RemoveAttachment(usize),
 }
 
+/// What the panel remembers from frame to frame, apart from the text and
+/// the conversation.
+#[derive(Debug, Default)]
+pub struct PanelState {
+    /// What the message box did last frame.
+    pub composer: ComposerReport,
+}
+
 /// What the panel needs to know beyond the controller.
 pub struct PanelView<'a> {
+    /// What the panel remembers between frames.
+    pub state: &'a mut PanelState,
     /// The text being written.
     pub draft: &'a mut String,
     /// Pictures attached to the next message.
@@ -65,13 +75,6 @@ pub struct PanelView<'a> {
     pub dialog_open: bool,
 }
 
-/// The side of an attached picture's thumbnail in the composer.
-const ATTACHMENT_SIDE: f32 = 48.0;
-/// The fewest lines the composer shows.
-const COMPOSER_MIN_ROWS: usize = 2;
-/// The most lines the composer grows to before it scrolls.
-const COMPOSER_MAX_ROWS: usize = 8;
-
 /// Draws the whole panel into `ui`'s available rectangle.
 pub fn panel(
     ui: &mut Ui,
@@ -80,11 +83,18 @@ pub fn panel(
     images: &mut ImageCache,
 ) -> Vec<PanelAction> {
     let mut actions = Vec::new();
+    let panel_height = ui.available_height();
     header(ui, controller, &mut actions);
     divider(ui);
 
     let rest = ui.available_rect_before_wrap();
-    let composer_height = composer_height(ui, rest.width(), view.draft, &view);
+    let box_w = (rest.width() - composer::MARGIN * 2.0).max(40.0);
+    let context = composer::context_height(box_w, view.attachments.len());
+    let layout = ComposerLayout::compute(ui, box_w, panel_height, view.draft, context);
+    let mut composer_height = composer::MARGIN * 2.0 + layout.total_h;
+    if view.notice.is_some() {
+        composer_height += theme_control(ui);
+    }
     let composer_top = (rest.bottom() - composer_height).max(rest.top());
     let body = Rect::from_min_max(rest.min, pos2(rest.right(), composer_top));
     let composer = Rect::from_min_max(pos2(rest.left(), composer_top), rest.max);
@@ -98,11 +108,24 @@ pub fn panel(
             .max_rect(composer)
             .id_salt("chat-composer-area"),
         |ui| {
-            composer_box(ui, composer, controller, view, images, &mut actions);
+            composer_area(
+                ui,
+                composer,
+                &layout,
+                controller,
+                view,
+                images,
+                &mut actions,
+            );
         },
     );
     ui.allocate_rect(rest, Sense::hover());
     actions
+}
+
+/// The height of a control, for lines in the panel.
+fn theme_control(ui: &Ui) -> f32 {
+    Theme::of(ui).size.control
 }
 
 /// The header: the AI picker on the left, new chat, settings and close on
@@ -454,34 +477,12 @@ pub fn suggestions(has_selection: bool) -> [&'static str; 3] {
     }
 }
 
-/// How tall the composer is in a panel `width` wide for `draft`: two lines
-/// at least, eight at most, and the attached pictures above them.
-fn composer_height(ui: &Ui, width: f32, draft: &str, view: &PanelView<'_>) -> f32 {
-    let theme = Theme::of(ui);
-    let line = theme.type_scale.body * 1.4;
-    // A trailing line break counts: the caret sits on the new, empty line.
-    let rows = draft
-        .split('\n')
-        .count()
-        .clamp(COMPOSER_MIN_ROWS, COMPOSER_MAX_ROWS) as f32;
-    let mut height =
-        theme.space.lg * 2.0 + theme.space.md * 2.0 + rows * line + 24.0 + theme.space.xs;
-    if !view.attachments.is_empty() {
-        let strip_width = width - theme.space.lg * 2.0 - theme.space.md * 2.0;
-        height +=
-            strip_height(view.attachments.len(), strip_width, theme.space.sm) + theme.space.sm;
-    }
-    if view.notice.is_some() {
-        height += theme.size.control;
-    }
-    height
-}
-
-/// The message box: pictures to send, the text, and the attach and send
-/// (or stop) buttons.
-fn composer_box(
+/// The part of the panel under the conversation: the box and what hangs
+/// on it.
+fn composer_area(
     ui: &mut Ui,
-    rect: Rect,
+    area: Rect,
+    layout: &ComposerLayout,
     controller: &Controller,
     view: PanelView<'_>,
     images: &mut ImageCache,
@@ -491,9 +492,8 @@ fn composer_box(
     let c = &theme.color;
     let busy = controller.is_busy();
     let selected = controller.selected();
-    let mut frame = rect.shrink2(Vec2::new(theme.space.lg, theme.space.lg));
-    frame.min.y = rect.top() + theme.space.xs;
-    frame.max.y = rect.bottom() - theme.space.lg;
+    let mut top = area.top() + composer::MARGIN;
+    let box_w = area.width() - composer::MARGIN * 2.0;
 
     // An agent CLI reaches the tools only through the app's MCP server.
     let mcp_note = selected.and_then(|status| {
@@ -506,124 +506,103 @@ fn composer_box(
     });
     // A note above the box, such as a picture that could not be attached.
     if let Some(note) = view.notice {
-        let line = Rect::from_min_size(frame.min, Vec2::new(frame.width(), theme.size.control));
+        let line = Rect::from_min_size(
+            pos2(area.left() + composer::MARGIN, top),
+            Vec2::new(box_w, theme.size.control),
+        );
         notice(ui, line, note);
-        frame.min.y += theme.size.control;
+        top += theme.size.control;
     }
 
-    let id = ui.make_persistent_id("chat-composer");
-    keep_typing(ui, id, rect, busy, view.dialog_open);
-    let focused = ui.memory(|m| m.has_focus(id));
-    paint::panel(
-        ui.painter(),
-        frame,
-        theme.radius.md,
-        c.surface,
-        Stroke::new(
-            1.0,
-            if focused {
-                c.focus_ring
-            } else {
-                c.border_strong
-            },
-        ),
-    );
-    let mut inner = frame.shrink(theme.space.md);
-
-    if !view.attachments.is_empty() {
-        let height = strip_height(view.attachments.len(), inner.width(), theme.space.sm);
-        let strip = Rect::from_min_size(inner.min, Vec2::new(inner.width(), height));
-        attachment_strip(ui, strip, view.attachments, busy, images, actions);
-        inner.min.y += height + theme.space.sm;
-    }
-
-    let buttons = Rect::from_min_max(pos2(inner.left(), inner.bottom() - 24.0), inner.max);
-    let text = Rect::from_min_max(
-        pos2(inner.left() + theme.space.xs, inner.top() + theme.space.xxs),
-        pos2(
-            inner.right() - theme.space.xs,
-            buttons.top() - theme.space.xs,
-        ),
+    let id = composer::text_id(ui);
+    keep_typing(ui, id, area, busy, view.dialog_open);
+    let rect = Rect::from_min_size(
+        pos2(area.left() + composer::MARGIN, top),
+        Vec2::new(box_w, layout.total_h),
     );
 
     // Enter sends; Shift+Enter starts a new line.
     let can_send = !busy && selected.is_some();
-    let enter = focused && can_send && ui.input_mut(take_plain_enter);
     let hint = match (selected, busy) {
         (_, true) => "Wait for the answer, or stop it".to_owned(),
         (Some(status), false) => format!("Ask {} to change the design…", status.info.name),
         (None, false) => "Set up an AI to start".to_owned(),
     };
-    ui.scope_builder(UiBuilder::new().max_rect(text), |ui| {
-        ui.set_clip_rect(text.intersect(ui.clip_rect()));
-        ScrollArea::vertical()
-            .id_salt("chat-composer-scroll")
-            .auto_shrink([false, false])
-            .max_height(text.height())
-            .show(ui, |ui| {
-                ui.add_enabled(
-                    !busy,
-                    TextEdit::multiline(view.draft)
-                        .id(id)
-                        .hint_text(RichText::new(hint).color(c.text_tertiary))
-                        .frame(Frame::NONE)
-                        .margin(Margin::ZERO)
-                        .font(theme.body())
-                        .text_color(c.text)
-                        .background_color(Color32::TRANSPARENT)
-                        .desired_width(text.width())
-                        .desired_rows(COMPOSER_MIN_ROWS),
-                )
-                .accessible_name("Message");
-            });
-    });
-
-    let mut send_clicked = false;
-    ui.scope_builder(
-        UiBuilder::new()
-            .max_rect(buttons)
-            .layout(Layout::left_to_right(Align::Center)),
-        |ui| {
-            ui.spacing_mut().item_spacing.x = theme.space.xxs;
-            if view.can_attach {
-                let images_ok = selected.is_none_or(|status| status.capabilities.images);
-                let tip = match selected {
-                    Some(status) if !images_ok => {
-                        format!("{} cannot be sent pictures", status.info.name)
-                    }
-                    _ => "Attach a picture".to_owned(),
-                };
-                let attach = ui.add_enabled(
-                    !busy && images_ok,
-                    IconButton::new(icons::PAPERCLIP).dimmed(true).tooltip(&tip),
-                );
-                if attach.clicked() {
-                    actions.push(PanelAction::Attach);
-                }
-            }
-            if let Some(note) = &mcp_note {
-                let (rect, response) =
-                    ui.allocate_exact_size(Vec2::splat(theme.size.control), Sense::hover());
-                icons::paint(ui.painter(), rect.center(), icons::WARNING, 14.0, c.warning);
-                tooltip(response, note, None);
-            }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if busy {
-                    if stop_button(ui, controller.is_stopping()) {
-                        actions.push(PanelAction::Stop);
-                    }
-                } else {
-                    let ready =
-                        can_send && (!view.draft.trim().is_empty() || !view.attachments.is_empty());
-                    send_clicked = send_button(ui, ready);
-                }
-            });
+    let events = composer::draw_box(
+        ui,
+        rect,
+        layout,
+        composer::BoxInputs {
+            draft: view.draft,
+            hint: &hint,
+            attachments: view.attachments,
+            accept_enter: can_send,
+            disabled: busy,
         },
+        images,
+        actions,
+        &mut view.state.composer,
     );
 
+    // The row of buttons under the text.
+    let toolbar = Rect::from_min_max(
+        pos2(rect.left(), rect.bottom() - composer::TOOLBAR_H),
+        rect.max,
+    );
+    let button_rect = |x: f32| {
+        Rect::from_min_size(
+            pos2(x, toolbar.center().y - composer::BUTTON / 2.0),
+            Vec2::splat(composer::BUTTON),
+        )
+    };
+    if view.can_attach {
+        let images_ok = selected.is_none_or(|status| status.capabilities.images);
+        let tip = match selected {
+            Some(status) if !images_ok => {
+                format!("{} cannot be sent pictures", status.info.name)
+            }
+            _ => "Attach a picture".to_owned(),
+        };
+        if composer::attach_button(ui, button_rect(rect.left() + 4.0), !busy && images_ok, &tip) {
+            actions.push(PanelAction::Attach);
+        }
+    }
+    if let Some(note) = &mcp_note {
+        let warning = Rect::from_center_size(
+            pos2(
+                rect.left() + 4.0 + composer::BUTTON * 1.5 + 2.0,
+                toolbar.center().y,
+            ),
+            Vec2::splat(theme.size.control),
+        );
+        let response = ui.interact(
+            warning,
+            ui.make_persistent_id("chat-mcp-note"),
+            Sense::hover(),
+        );
+        icons::paint(
+            ui.painter(),
+            warning.center(),
+            icons::WARNING,
+            14.0,
+            c.warning,
+        );
+        tooltip(response, note, None);
+    }
+    let send_rect = button_rect(rect.right() - 6.0 - composer::BUTTON);
+    let mut send_clicked = false;
+    if busy {
+        if composer::stop_button(ui, send_rect, controller.is_stopping()) {
+            actions.push(PanelAction::Stop);
+        }
+    } else {
+        let ready = can_send && (!view.draft.trim().is_empty() || !view.attachments.is_empty());
+        send_clicked = composer::send_button(ui, send_rect, ready);
+    }
+
     let has_content = !view.draft.trim().is_empty() || !view.attachments.is_empty();
-    if (enter || send_clicked) && can_send && has_content {
-        if focused {
+    if (events.enter || send_clicked) && can_send && has_content {
+        if events.focused {
             ui.data_mut(|d| d.insert_temp(refocus_key(id), true));
         }
         actions.push(PanelAction::Send(
@@ -676,23 +655,6 @@ fn keep_typing(ui: &Ui, composer: egui::Id, area: Rect, busy: bool, dialog_open:
     }
 }
 
-/// Removes a plain Enter press from this frame's input and says whether
-/// there was one. Enter with Shift (or another modifier) is left for the
-/// text box, which starts a new line.
-fn take_plain_enter(input: &mut InputState) -> bool {
-    let mut found = false;
-    input.events.retain(|event| {
-        let plain_enter = matches!(
-            event,
-            Event::Key { key: Key::Enter, pressed: true, modifiers, .. }
-                if !modifiers.shift && !modifiers.alt && !modifiers.ctrl && !modifiers.command
-        );
-        found |= plain_enter;
-        !plain_enter
-    });
-    found
-}
-
 /// A quiet line with a warning icon.
 fn notice(ui: &mut Ui, rect: Rect, text: &str) {
     let theme = Theme::of(ui);
@@ -712,152 +674,9 @@ fn notice(ui: &mut Ui, rect: Rect, text: &str) {
     tooltip(response, text, None);
 }
 
-/// How many thumbnails fit side by side in a strip `width` wide, with
-/// `gap` between them: at least one.
-fn strip_columns(width: f32, gap: f32) -> usize {
-    (((width + gap) / (ATTACHMENT_SIDE + gap)).floor() as usize).max(1)
-}
-
-/// How tall the strip of `count` attached pictures is when it is `width`
-/// wide: as many rows as they need, so every one is in sight.
-fn strip_height(count: usize, width: f32, gap: f32) -> f32 {
-    let rows = count.div_ceil(strip_columns(width, gap));
-    rows as f32 * (ATTACHMENT_SIDE + gap) - if rows > 0 { gap } else { 0.0 }
-}
-
-/// The pictures waiting to be sent, each with a remove button, in rows
-/// that fill `rect`.
-fn attachment_strip(
-    ui: &mut Ui,
-    rect: Rect,
-    attachments: &[ImageData],
-    busy: bool,
-    images: &mut ImageCache,
-    actions: &mut Vec<PanelAction>,
-) {
-    let theme = Theme::of(ui);
-    let c = &theme.color;
-    let (side, gap) = (ATTACHMENT_SIDE, theme.space.sm);
-    let columns = strip_columns(rect.width(), gap);
-    for (index, picture) in attachments.iter().enumerate() {
-        let (row, column) = (index / columns, index % columns);
-        let cell = Rect::from_min_size(
-            rect.min + Vec2::new(column as f32, row as f32) * (side + gap),
-            Vec2::splat(side),
-        );
-        ui.painter().rect_filled(cell, theme.radius.sm, c.well);
-        match images.texture(ui.ctx(), picture) {
-            Some(texture) => {
-                let size = texture.size_vec2();
-                let scale = (side / size.x).max(side / size.y);
-                let uv = Rect::from_center_size(
-                    pos2(0.5, 0.5),
-                    Vec2::new(side / (size.x * scale), side / (size.y * scale)),
-                );
-                ui.painter().add(
-                    egui::epaint::RectShape::filled(
-                        cell,
-                        crate::theme::corner(theme.radius.sm),
-                        Color32::WHITE,
-                    )
-                    .with_texture(texture.id(), uv),
-                );
-            }
-            None => icons::paint(
-                ui.painter(),
-                cell.center(),
-                icons::IMAGE,
-                18.0,
-                c.text_tertiary,
-            ),
-        }
-        if !busy {
-            let remove =
-                Rect::from_center_size(cell.right_top() + Vec2::new(-8.0, 8.0), Vec2::splat(14.0));
-            let response = ui.interact(
-                remove,
-                ui.make_persistent_id(("chat-remove", index)),
-                Sense::click(),
-            );
-            response.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::Role::Button, true, "Remove picture")
-            });
-            ui.painter().circle_filled(remove.center(), 7.0, c.raised);
-            ui.painter()
-                .circle_stroke(remove.center(), 7.0, Stroke::new(1.0, c.border_strong));
-            icons::paint(ui.painter(), remove.center(), icons::X, 9.0, c.text);
-            if response.clicked() {
-                actions.push(PanelAction::RemoveAttachment(index));
-            }
-        }
-    }
-}
-
-/// The send button: solid accent when there is something to send.
-fn send_button(ui: &mut Ui, ready: bool) -> bool {
-    let theme = Theme::of(ui);
-    let c = &theme.color;
-    let (rect, response) = ui.allocate_exact_size(Vec2::splat(theme.size.control), Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ready, "Send"));
-    let (fill, ink) = if !ready {
-        (c.well, c.text_tertiary)
-    } else if response.is_pointer_button_down_on() {
-        (c.accent_pressed, c.text_on_accent)
-    } else if response.hovered() {
-        (c.accent_hover, c.text_on_accent)
-    } else {
-        (c.accent, c.text_on_accent)
-    };
-    ui.painter().rect_filled(rect, theme.radius.sm, fill);
-    icons::paint(ui.painter(), rect.center(), icons::ARROW_UP, 14.0, ink);
-    let clicked = ready && response.clicked();
-    tooltip(response, "Send", Some("↵"));
-    clicked
-}
-
-/// The stop button shown while an answer arrives.
-fn stop_button(ui: &mut Ui, stopping: bool) -> bool {
-    let theme = Theme::of(ui);
-    let c = &theme.color;
-    let (rect, response) = ui.allocate_exact_size(Vec2::splat(theme.size.control), Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !stopping, "Stop"));
-    let fill = if stopping {
-        c.well
-    } else if response.is_pointer_button_down_on() {
-        c.well_pressed
-    } else if response.hovered() {
-        c.well_hover
-    } else {
-        c.well
-    };
-    ui.painter().rect_filled(rect, theme.radius.sm, fill);
-    let ink = if stopping { c.text_tertiary } else { c.text };
-    ui.painter().rect_filled(
-        Rect::from_center_size(rect.center(), Vec2::splat(9.0)),
-        2.0,
-        ink,
-    );
-    let clicked = !stopping && response.clicked();
-    tooltip(response, if stopping { "Stopping…" } else { "Stop" }, None);
-    clicked
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn attached_pictures_wrap_onto_as_many_rows_as_they_need() {
-        // Four 48 pt pictures with 8 pt gaps fit in 264 pt; a fifth wraps.
-        assert_eq!(strip_columns(264.0, 8.0), 4);
-        assert_eq!(strip_height(0, 264.0, 8.0), 0.0);
-        assert_eq!(strip_height(4, 264.0, 8.0), 48.0);
-        assert_eq!(strip_height(5, 264.0, 8.0), 104.0);
-        assert_eq!(strip_height(8, 264.0, 8.0), 104.0);
-        // Too narrow for even one still shows them, one per row.
-        assert_eq!(strip_columns(20.0, 8.0), 1);
-        assert_eq!(strip_height(2, 20.0, 8.0), 104.0);
-    }
 
     #[test]
     fn suggestions_follow_the_selection() {
