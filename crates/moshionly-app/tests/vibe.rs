@@ -538,6 +538,63 @@ fn settings_saved_with_the_chat_open_open_on_vibe() {
 }
 
 #[test]
+fn the_top_bar_has_no_chat_or_agent_buttons_and_the_menu_still_connects() {
+    let mut harness = harness();
+    for gone in ["Show chat", "Hide chat"] {
+        assert!(harness.query_by_label(gone).is_none(), "{gone}");
+    }
+    assert!(
+        harness
+            .query_by_label_contains("Connect an agent")
+            .is_none(),
+        "no agents button"
+    );
+    // The other buttons are where they were: Play is on the top bar and
+    // on the timeline.
+    assert_eq!(harness.query_all_by_label("Play").count(), 2);
+
+    // The main menu lists it under Tools.
+    let menu = harness.get_by_label_contains("Main menu:").rect().center();
+    click(&mut harness, menu);
+    let tools = harness.get_by_label("Tools").rect().center();
+    harness.hover_at(tools);
+    harness.run();
+    let item = harness.get_by_label("Connect an agent…").rect().center();
+    click(&mut harness, item);
+    assert!(harness.state().is_connect_dialog_open());
+}
+
+#[test]
+fn the_command_palette_still_finds_connect_an_agent_and_the_vibe_command() {
+    let mut harness = harness();
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::K);
+    harness.run();
+    harness
+        .get_by_label("Search commands")
+        .type_text("connect an agent");
+    harness.run();
+    harness.key_press(Key::Enter);
+    harness.run();
+    assert!(harness.state().is_connect_dialog_open());
+
+    // The chat command is named for Vibe now.
+    assert_eq!(CommandId::ToggleChat.name(), "Show or hide Vibe");
+}
+
+#[test]
+fn the_agents_light_is_still_worked_out_for_the_chat() {
+    use moshionly_app::shell::AgentLight;
+    let mut harness = harness();
+    let (light, words) = harness.state().agent_status();
+    assert_eq!(light, AgentLight::Off);
+    assert_eq!(words, "Agents cannot connect: turned off");
+    harness.state_mut().serve_agents(0);
+    let (light, words) = harness.state().agent_status();
+    assert_eq!(light, AgentLight::Running);
+    assert_eq!(words, "Agents can connect");
+}
+
+#[test]
 fn the_timeline_runs_the_whole_width_and_the_side_panels_stop_above_it() {
     let harness = harness();
     let layout = layout_of(&harness);

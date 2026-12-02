@@ -38,7 +38,8 @@ pub const MAX_IMPORT_BYTES_PER_WINDOW: usize = 32 * 1024 * 1024;
 /// See [`MAX_IMPORTS_PER_WINDOW`].
 pub const IMPORT_WINDOW: Duration = Duration::from_secs(60);
 
-/// How the status item in the top bar looks.
+/// The light that says whether agents can connect: next to the server's
+/// address in the "Connect an agent" window, and for the chat to show.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AgentLight {
     /// Turned off: no light.
@@ -102,6 +103,14 @@ impl Shell {
     /// The MCP server and whether agents can connect.
     pub fn agent_server(&self) -> &AgentServer {
         &self.server
+    }
+
+    /// Whether agents can connect, as a light and in a few words ("Agents
+    /// can connect"). The top bar used to show the light on its agents
+    /// button; the chat will show it where it offers to connect one.
+    pub fn agent_status(&self) -> (AgentLight, String) {
+        let status = self.server.status();
+        (AgentLight::of(status), status.headline())
     }
 
     /// The agent tools over the open document, with the app's renderer,

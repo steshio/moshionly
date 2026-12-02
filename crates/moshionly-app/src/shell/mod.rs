@@ -585,16 +585,12 @@ impl Shell {
         let fullscreen = ctx.input(|i| i.viewport().fullscreen == Some(true));
         let project_name = self.project_name();
         let recent = self.settings.recent.clone();
-        let agents_status = self.server.status().headline();
         let bar = TopBar {
             project_name: &project_name,
             recent: &recent,
             unsaved: self.editor.has_unsaved_changes(),
             zoom: self.camera.zoom,
             playing: self.playback.is_playing(),
-            chat_open: self.settings.panels.chat_open,
-            agents: AgentLight::of(self.server.status()),
-            agents_status: &agents_status,
             theme_mode: self.settings.theme,
             system_theme_hint: (!theme::system_theme_known(&ctx))
                 .then_some(theme::SYSTEM_THEME_UNKNOWN),
