@@ -16,7 +16,9 @@ use serde::{Deserialize, Serialize};
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
-use crate::api::anthropic::{ANTHROPIC_API_URL, ANTHROPIC_ID, Anthropic, AnthropicOptions};
+use crate::api::anthropic::{
+    ANTHROPIC_API_URL, ANTHROPIC_ID, Anthropic, AnthropicOptions, model_takes_effort,
+};
 use crate::api::openai::presets::{OPENAI_PRESETS, openai_preset};
 use crate::api::openai::{OpenAiCompatible, OpenAiCompatibleOptions};
 use crate::chat::ChatRequest;
@@ -106,6 +108,22 @@ impl ProviderStatus {
     pub fn is_usable(&self) -> bool {
         self.enabled && self.readiness.is_ready()
     }
+}
+
+/// Whether the chat can offer a thinking level for `model` (`None` for the
+/// one used when none is chosen) of the provider in `status`.
+///
+/// An agent CLI offers it when its help lists the flag, which its readiness
+/// check found out. The Anthropic API offers it for the models that take
+/// one. No other provider is asked for a level: nothing is sent to it, so
+/// nothing is offered.
+pub fn offers_effort(status: &ProviderStatus, model: Option<&str>) -> bool {
+    status.readiness.effort
+        && match status.info.id.as_str() {
+            ANTHROPIC_ID => model_takes_effort(model),
+            CLAUDE_CODE_ID => true,
+            _ => false,
+        }
 }
 
 /// Picks the provider the chat should open with: the user's default when it
@@ -436,6 +454,7 @@ fn build(
                 isolate_settings: settings
                     .isolate_settings
                     .unwrap_or(defaults.isolate_settings),
+                effort: settings.effort,
             }))
         }
         CURSOR_AGENT_ID => {
@@ -1034,6 +1053,37 @@ mod tests {
             enabled,
             key_stored: false,
             readiness: Readiness::not_ready(state, "test"),
+        }
+    }
+
+    #[test]
+    fn a_thinking_level_is_offered_only_where_something_can_honour_it() {
+        let ready = |id: &str, effort: bool| {
+            let mut status = status(id, true, ReadyState::Ready);
+            status.readiness = Readiness::ready("test").with_effort(effort);
+            status
+        };
+        // Claude Code, when its help listed the flag.
+        assert!(offers_effort(&ready("claude-code", true), None));
+        assert!(offers_effort(&ready("claude-code", true), Some("sonnet")));
+        assert!(!offers_effort(&ready("claude-code", false), None));
+        // The Anthropic API, for the models that take a level.
+        let api = ready("anthropic", true);
+        assert!(offers_effort(&api, None));
+        assert!(offers_effort(&api, Some("claude-opus-5-5")));
+        assert!(!offers_effort(&api, Some("claude-haiku-4-5")));
+        assert!(!offers_effort(&ready("anthropic", false), None));
+        // Nothing else is sent a level, so nothing else offers one, even if
+        // a status claimed it.
+        for id in [
+            "codex",
+            "cursor-agent",
+            "gemini-cli",
+            "openai",
+            "ollama",
+            "custom",
+        ] {
+            assert!(!offers_effort(&ready(id, true), None), "{id}");
         }
     }
 

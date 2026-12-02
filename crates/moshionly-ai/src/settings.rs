@@ -93,7 +93,9 @@ pub struct ProviderSettings {
     /// Let the agent read files. Off by default. `cursor-agent`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub allow_file_reads: Option<bool>,
-    /// How thorough the model is. `anthropic`.
+    /// How much the model thinks: the thinking level. `anthropic`, for the
+    /// models that take one, and `claude-code`, when its CLI lists the flag.
+    /// Absent means the AI's own default: nothing is sent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub effort: Option<Effort>,
     /// The most the model may write in one request. `anthropic`.
@@ -159,6 +161,22 @@ impl ProviderSettings {
     }
 }
 
+/// The most models the user can star.
+pub const MAX_FAVORITE_MODELS: usize = 20;
+
+/// A model the user starred, to find it first in the chat's model list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FavoriteModel {
+    /// The id of the provider that offers it.
+    pub provider: String,
+    /// The model's id, or `None` for the provider's own default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// The name it is shown under, kept so that it can be listed before
+    /// the provider's models are known.
+    pub name: String,
+}
+
 /// Everything the user chose about AI providers.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -171,6 +189,9 @@ pub struct AiSettings {
     /// is enabled and uses its defaults.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub providers: BTreeMap<String, ProviderSettings>,
+    /// The models the user starred, in the order they were starred.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub favorite_models: Vec<FavoriteModel>,
 }
 
 impl AiSettings {
@@ -188,6 +209,37 @@ impl AiSettings {
     /// Whether the provider is offered in the chat.
     pub fn is_enabled(&self, id: &str) -> bool {
         self.provider(id).enabled
+    }
+
+    /// Whether `model` of `provider` (`None` for its default) is starred.
+    pub fn is_favorite(&self, provider: &str, model: Option<&str>) -> bool {
+        self.favorite_models
+            .iter()
+            .any(|favorite| favorite.provider == provider && favorite.model.as_deref() == model)
+    }
+
+    /// Stars `model` of `provider` (`None` for its default) under `name`,
+    /// or takes the star away. Returns whether it is starred now. At
+    /// [`MAX_FAVORITE_MODELS`] the oldest star makes room.
+    pub fn toggle_favorite(&mut self, provider: &str, model: Option<&str>, name: &str) -> bool {
+        let before = self.favorite_models.len();
+        self.favorite_models.retain(|favorite| {
+            !(favorite.provider == provider && favorite.model.as_deref() == model)
+        });
+        if self.favorite_models.len() < before {
+            return false;
+        }
+        self.favorite_models.push(FavoriteModel {
+            provider: provider.to_owned(),
+            model: model.map(str::to_owned),
+            name: name.to_owned(),
+        });
+        let extra = self
+            .favorite_models
+            .len()
+            .saturating_sub(MAX_FAVORITE_MODELS);
+        self.favorite_models.drain(..extra);
+        true
     }
 
     /// The id of the provider the chat opens with, when one is set.
@@ -367,6 +419,44 @@ mod tests {
                 }
             })
         );
+    }
+
+    #[test]
+    fn starred_models_are_kept_in_order_and_old_files_load_without_them() {
+        let mut settings = AiSettings::default();
+        assert!(settings.toggle_favorite("anthropic", Some("claude-opus-5-5"), "Opus 5.5"));
+        assert!(settings.toggle_favorite("claude-code", None, "Default"));
+        assert!(settings.is_favorite("anthropic", Some("claude-opus-5-5")));
+        assert!(settings.is_favorite("claude-code", None));
+        assert!(!settings.is_favorite("claude-code", Some("opus")));
+        assert_eq!(
+            serde_json::to_value(&settings).unwrap(),
+            json!({ "favorite_models": [
+                { "provider": "anthropic", "model": "claude-opus-5-5", "name": "Opus 5.5" },
+                { "provider": "claude-code", "name": "Default" },
+            ]})
+        );
+        let back: AiSettings =
+            serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
+        assert_eq!(back, settings);
+        // A second press takes the star away.
+        assert!(!settings.toggle_favorite("claude-code", None, "Default"));
+        assert!(!settings.is_favorite("claude-code", None));
+        // A file from before stars loads, with none.
+        let old: AiSettings =
+            serde_json::from_value(json!({ "default_provider": "codex" })).unwrap();
+        assert!(old.favorite_models.is_empty());
+    }
+
+    #[test]
+    fn at_most_twenty_models_are_starred_the_oldest_makes_room() {
+        let mut settings = AiSettings::default();
+        for n in 0..(MAX_FAVORITE_MODELS + 5) {
+            settings.toggle_favorite("openrouter", Some(&format!("model-{n}")), "m");
+        }
+        assert_eq!(settings.favorite_models.len(), MAX_FAVORITE_MODELS);
+        assert!(!settings.is_favorite("openrouter", Some("model-0")));
+        assert!(settings.is_favorite("openrouter", Some("model-24")));
     }
 
     #[test]

@@ -11,7 +11,10 @@
 
 mod stream;
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex, PoisonError};
+use std::time::SystemTime;
 
 use async_trait::async_trait;
 use serde_json::{Value, json};
@@ -22,6 +25,7 @@ use super::discover::{PROBE_TIMEOUT, command_for, find_binary, read_version};
 use super::process::{CliCommand, run_streaming, run_to_string};
 use super::prompt::{cli_prompt, last_user_message, prepare_working_dir, validate_mcp_name};
 use super::stopped;
+use crate::api::anthropic::Effort;
 use crate::chat::ChatRequest;
 use crate::error::AiError;
 use crate::event::{EventSender, StopReason};
@@ -50,6 +54,9 @@ pub struct ClaudeCodeOptions {
     /// `apiKeyHelper`, or environment variables for a cloud provider), at the
     /// price of the user's coding setup leaking into the design chat.
     pub isolate_settings: bool,
+    /// How much thinking to ask for, as `--effort <level>`. `None` leaves
+    /// it to the CLI. It is only passed to a CLI whose help lists the flag.
+    pub effort: Option<Effort>,
 }
 
 impl Default for ClaudeCodeOptions {
@@ -57,6 +64,7 @@ impl Default for ClaudeCodeOptions {
         Self {
             binary: None,
             isolate_settings: true,
+            effort: None,
         }
     }
 }
@@ -94,7 +102,12 @@ impl ClaudeCode {
     ) -> Result<StopReason, AiError> {
         let binary = self.binary()?;
         let working_dir = prepare_working_dir(request)?;
-        let command = build_command(&binary, request, &self.options, &working_dir)?;
+        // An older CLI without the flag would refuse the whole command.
+        let mut options = self.options.clone();
+        if options.effort.is_some() && !lists_effort_flag(&binary).await {
+            options.effort = None;
+        }
+        let command = build_command(&binary, request, &options, &working_dir)?;
         let mut stream = ClaudeStream::new(request.mcp.as_ref().map(|mcp| mcp.name.as_str()));
         let exit = run_streaming(command, stopped(cancel, events), |line| {
             stream.push_line(line, events)
@@ -168,9 +181,16 @@ impl ChatProvider for ClaudeCode {
                 "{label} is installed. Its sign-in state could not be checked."
             )),
         };
-        match version {
+        let readiness = match version {
             Some(version) => readiness.with_version(version),
             None => readiness,
+        };
+        // Only a CLI that is ready is asked what it can do.
+        if readiness.is_ready() {
+            let effort = lists_effort_flag(&binary).await;
+            readiness.with_effort(effort)
+        } else {
+            readiness
         }
     }
 
@@ -186,6 +206,53 @@ async fn signed_in(binary: &Path) -> Option<bool> {
     let command = command_for(binary).args(["auth", "status"]);
     let (_, stdout, _) = run_to_string(command, PROBE_TIMEOUT).await.ok()?;
     parse_signed_in(&stdout)
+}
+
+/// What was learned from each CLI's help: whether it lists `--effort`.
+/// Keyed by the file and when it last changed, so that an update is looked
+/// at again and nothing else is.
+static EFFORT_FLAG: LazyLock<Mutex<HashMap<CliBuild, bool>>> = LazyLock::new(Mutex::default);
+
+/// One installed copy of the CLI: where it is and when it last changed.
+type CliBuild = (PathBuf, Option<SystemTime>);
+
+/// Whether the CLI lists the `--effort` flag in its help. The help is read
+/// once for each installed version and the answer kept; reading it sends
+/// nothing and costs nothing.
+async fn lists_effort_flag(binary: &Path) -> bool {
+    let modified = std::fs::metadata(binary)
+        .and_then(|meta| meta.modified())
+        .ok();
+    let key = (binary.to_path_buf(), modified);
+    if let Some(&known) = EFFORT_FLAG
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(&key)
+    {
+        return known;
+    }
+    let command = command_for(binary).arg("--help");
+    let listed = match run_to_string(command, PROBE_TIMEOUT).await {
+        Ok((_, stdout, stderr)) => help_lists_effort(&stdout) || help_lists_effort(&stderr),
+        // A CLI that did not answer is not asked again for the flag, nor
+        // sent it: nothing is known, so nothing is promised.
+        Err(_) => false,
+    };
+    EFFORT_FLAG
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(key, listed);
+    listed
+}
+
+/// Whether the text of `--help` lists the `--effort` flag, as a line that
+/// starts with it.
+fn help_lists_effort(help: &str) -> bool {
+    help.lines().any(|line| {
+        let flag = line.trim_start();
+        flag.strip_prefix("--effort")
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with([' ', ',', '=']))
+    })
 }
 
 fn parse_signed_in(auth_status_output: &str) -> Option<bool> {
@@ -247,6 +314,9 @@ fn build_command(
         && model != DEFAULT_MODEL
     {
         command = command.args(["--model", model]);
+    }
+    if let Some(effort) = options.effort {
+        command = command.args(["--effort", effort.as_str()]);
     }
     if let Some(session_id) = request.session_id.as_deref() {
         command = command.args(["--resume", session_id]);
@@ -446,6 +516,154 @@ mod tests {
             json!({ "type": "image", "source": {
                 "type": "base64", "media_type": "image/png", "data": "AQID" } })
         );
+    }
+
+    #[test]
+    fn a_thinking_level_is_passed_as_effort_and_default_passes_nothing() {
+        let request = ChatRequest::from_prompt("hi");
+        let with = |effort: Option<Effort>| {
+            let options = ClaudeCodeOptions {
+                effort,
+                ..ClaudeCodeOptions::default()
+            };
+            build_command(
+                Path::new("/usr/local/bin/claude"),
+                &request,
+                &options,
+                Path::new("/tmp/workspace"),
+            )
+            .unwrap()
+            .args_lossy()
+        };
+        let args = with(Some(Effort::High));
+        assert_eq!(value_of(&args, "--effort").unwrap(), "high");
+        for (level, spelled) in [
+            (Effort::Low, "low"),
+            (Effort::Medium, "medium"),
+            (Effort::XHigh, "xhigh"),
+            (Effort::Max, "max"),
+        ] {
+            assert_eq!(value_of(&with(Some(level)), "--effort").unwrap(), spelled);
+        }
+        // The AI's own default: no flag at all.
+        assert!(!with(None).contains(&"--effort".to_owned()));
+        assert!(
+            !command(&request)
+                .args_lossy()
+                .contains(&"--effort".to_owned())
+        );
+    }
+
+    #[test]
+    fn the_flag_is_found_only_when_help_lists_it() {
+        let listed = "Options:\n  --disable-slash-commands              Disable all skills\n  \
+                      --effort <level>                      Effort level for the current session\n\
+                      \x20                                       (low, medium, high, xhigh, max)\n";
+        assert!(help_lists_effort(listed));
+        assert!(help_lists_effort("  --effort=<level>  Effort"));
+        assert!(help_lists_effort("--effort"));
+        // Not listed: other flags that start the same way, or a mention.
+        let older = "Options:\n  --effort-mode <m>   Something else\n  --model <model>\n  \
+                     Use --effort in a settings file\n";
+        assert!(!help_lists_effort(older));
+        assert!(!help_lists_effort(""));
+    }
+
+    #[cfg(unix)]
+    mod thinking_level_with_a_stand_in_cli {
+        use super::*;
+        use crate::cli::test_support::{collect_events, fake_agent, fixture_path};
+
+        /// A stand-in `claude` that answers `--help` with `help`, counts how
+        /// often it is asked, and records the arguments of a turn.
+        fn stand_in(dir: &Path, help: &str) -> PathBuf {
+            let script = format!(
+                "case \"$1\" in\n\
+                 --version) echo '2.1.333 (Claude Code)';;\n\
+                 auth) echo '{{\"loggedIn\": true}}';;\n\
+                 --help) echo x >> \"$0.helps\"; cat <<'HELP'\n{help}\nHELP\n;;\n\
+                 *) cat > /dev/null; echo \"$@\" > \"$0.args\"; cat {};;\n\
+                 esac",
+                fixture_path("claude-code/tool_call.jsonl")
+            );
+            fake_agent(dir, "claude", &script)
+        }
+
+        fn provider(binary: &Path, effort: Option<Effort>) -> ClaudeCode {
+            ClaudeCode::with_options(ClaudeCodeOptions {
+                binary: Some(binary.to_path_buf()),
+                effort,
+                ..ClaudeCodeOptions::default()
+            })
+        }
+
+        const LISTED: &str = "  --effort <level>   Effort level (low, medium, high, xhigh, max)";
+        const OLDER: &str = "  --model <model>   The model";
+
+        #[tokio::test]
+        async fn the_check_offers_the_level_when_the_help_lists_the_flag() {
+            let dir = tempfile::tempdir().unwrap();
+            let binary = stand_in(dir.path(), LISTED);
+            let readiness = provider(&binary, None).check_ready().await;
+            assert!(readiness.is_ready());
+            assert!(readiness.effort);
+        }
+
+        #[tokio::test]
+        async fn a_cli_without_the_flag_offers_no_level() {
+            let dir = tempfile::tempdir().unwrap();
+            let binary = stand_in(dir.path(), OLDER);
+            let readiness = provider(&binary, None).check_ready().await;
+            assert!(readiness.is_ready());
+            assert!(!readiness.effort);
+        }
+
+        #[tokio::test]
+        async fn the_help_is_read_once() {
+            let dir = tempfile::tempdir().unwrap();
+            let binary = stand_in(dir.path(), LISTED);
+            let claude = provider(&binary, Some(Effort::High));
+            for _ in 0..3 {
+                assert!(claude.check_ready().await.effort);
+            }
+            let events = collect_events(&claude, ChatRequest::from_prompt("hi")).await;
+            assert!(!events.is_empty());
+            let asked = std::fs::read_to_string(format!("{}.helps", binary.display())).unwrap();
+            assert_eq!(asked.lines().count(), 1, "the help was read again");
+        }
+
+        #[tokio::test]
+        async fn a_turn_passes_the_level_only_to_a_cli_that_lists_the_flag() {
+            let dir = tempfile::tempdir().unwrap();
+            let binary = stand_in(dir.path(), LISTED);
+            collect_events(
+                &provider(&binary, Some(Effort::XHigh)),
+                ChatRequest::from_prompt("hi"),
+            )
+            .await;
+            let args = std::fs::read_to_string(format!("{}.args", binary.display())).unwrap();
+            assert!(args.contains("--effort xhigh"), "{args}");
+
+            // The default passes nothing, and the help is not even read.
+            let dir = tempfile::tempdir().unwrap();
+            let binary = stand_in(dir.path(), LISTED);
+            collect_events(&provider(&binary, None), ChatRequest::from_prompt("hi")).await;
+            let args = std::fs::read_to_string(format!("{}.args", binary.display())).unwrap();
+            assert!(!args.contains("--effort"), "{args}");
+            assert!(!Path::new(&format!("{}.helps", binary.display())).exists());
+
+            // An older CLI that is asked for a level would fail on the flag:
+            // it is left out.
+            let dir = tempfile::tempdir().unwrap();
+            let binary = stand_in(dir.path(), OLDER);
+            collect_events(
+                &provider(&binary, Some(Effort::High)),
+                ChatRequest::from_prompt("hi"),
+            )
+            .await;
+            let args = std::fs::read_to_string(format!("{}.args", binary.display())).unwrap();
+            assert!(!args.contains("--effort"), "{args}");
+        }
     }
 
     #[test]

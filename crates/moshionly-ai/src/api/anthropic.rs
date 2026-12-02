@@ -71,7 +71,12 @@ pub enum Effort {
 }
 
 impl Effort {
-    fn as_str(self) -> &'static str {
+    /// Every level, from the least thinking to the most.
+    pub const ALL: [Self; 5] = [Self::Low, Self::Medium, Self::High, Self::XHigh, Self::Max];
+
+    /// The level's name as the services and the agent CLIs spell it, such
+    /// as `high` or `xhigh`.
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::Low => "low",
             Self::Medium => "medium",
@@ -80,6 +85,13 @@ impl Effort {
             Self::Max => "max",
         }
     }
+}
+
+/// Whether `model` (`None` for the one used when none is chosen) takes a
+/// thinking level. Older families answer without extended thinking and are
+/// sent none; see the request builder.
+pub fn model_takes_effort(model: Option<&str>) -> bool {
+    request::supports_adaptive_thinking(model.unwrap_or(ANTHROPIC_DEFAULT_MODEL))
 }
 
 /// Settings for the Anthropic provider.
@@ -422,7 +434,7 @@ impl ChatProvider for Anthropic {
         let request = self.get(&client, key, "v1/models").query(&[("limit", "1")]);
         match http::fetch(request, Some(key)).await {
             Ok(fetched) if fetched.status == 200 => {
-                Readiness::ready("The Anthropic API key works.")
+                Readiness::ready("The Anthropic API key works.").with_effort(true)
             }
             Ok(fetched) => Readiness::from_error(
                 &error_response(fetched.status, &fetched.headers, &fetched.body, key).error,
