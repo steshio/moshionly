@@ -2,23 +2,27 @@
 //!
 //! Floating is the default: panels sit over a full-bleed canvas with a 12px
 //! gap from the window edges and from each other. The timeline spans the
-//! whole width at the bottom, and the layers panel, the inspector and the
-//! chat panel (when it is open) stop above it. Docked is the older tiling,
-//! kept so the layout can switch back without rewriting the panels.
+//! whole width at the bottom, and the layers panel and the right panel stop
+//! above it. Docked is the older tiling, kept so the layout can switch back
+//! without rewriting the panels.
 //!
 //! ```text
 //! floating                          docked
 //! +--------------------------------+  +------------------------------+
 //! | top bar                        |  | top bar                      |
-//! |  +------+            +------+  |  +------+-------------+---------+
-//! |  |layers|   canvas   |insp. |  |  |layers|   canvas    |insp.|chat|
-//! |  |      |            |      |  |  +------+-------------+---------+
-//! |  +------+------------+------+  |  | timeline                     |
-//! |  +--------------------------+  |  +------------------------------+
-//! |  | timeline                 |  |
+//! |  +------+            +------+  |  +------+-------------+-------+
+//! |  |layers|   canvas   |right |  |  |layers|   canvas    | right |
+//! |  |      |            |panel |  |  |      |             | panel |
+//! |  +------+------------+------+  |  +------+-------------+-------+
+//! |  +--------------------------+  |  | timeline                     |
+//! |  | timeline                 |  |  +------------------------------+
 //! |  +--------------------------+  |
 //! +--------------------------------+
 //! ```
+//!
+//! The right panel holds the Design, Animate and Vibe tabs. It has two
+//! widths, one for Design and Animate and one for Vibe (the chat), and the
+//! one for the tab showing is used.
 //!
 //! [`PanelSizes`] is what the user chose by dragging the splitters; it is
 //! saved with the settings. [`ShellLayout::arrange`] turns it into rectangles
@@ -40,13 +44,14 @@ pub const CANVAS_MIN: Vec2 = Vec2::new(280.0, 160.0);
 /// panel padding.
 pub const PANEL_GAP: f32 = 12.0;
 
-/// The least height the floating layers panel, inspector and chat panel
-/// keep when the timeline is dragged taller or the window gets short.
+/// The least height the floating layers panel and right panel keep when
+/// the timeline is dragged taller or the window gets short.
 ///
 /// 240 is enough for the layers panel to show its tabs, the search box and
-/// a handful of rows, and for the inspector to show its tabs and the first
-/// section. It is also more than [`CANVAS_MIN`]'s height, so the gap in the
-/// middle of the window stays usable too.
+/// a handful of rows, and for the right panel to show its tab strip and the
+/// first section of the inspector or the chat's composer with a few lines
+/// above it. It is also more than [`CANVAS_MIN`]'s height, so the gap in
+/// the middle of the window stays usable too.
 pub const SIDE_PANEL_MIN_HEIGHT: f32 = 240.0;
 
 /// Whether panels tile the window or float over the canvas.
@@ -79,13 +84,16 @@ impl LayoutStyle {
 pub struct PanelSizes {
     /// Width of the layers panel.
     pub left: f32,
-    /// Width of the inspector.
+    /// Width of the right panel while its Design or Animate tab shows.
     pub right: f32,
-    /// Width of the chat panel.
+    /// Width of the right panel while its Vibe tab shows: a chat needs more
+    /// room than the inspector.
     pub chat: f32,
     /// Height of the timeline.
     pub timeline: f32,
-    /// Whether the chat panel is showing.
+    /// Whether the right panel was showing its Vibe tab. The name is the
+    /// one from when the chat had a panel of its own, so that settings
+    /// saved then still load.
     pub chat_open: bool,
 }
 
@@ -126,6 +134,25 @@ impl PanelSizes {
             chat_open: self.chat_open,
         }
     }
+
+    /// The width the right panel is meant to have now: the one remembered
+    /// for the tab showing.
+    pub fn right_panel(&self) -> f32 {
+        if self.chat_open {
+            self.chat
+        } else {
+            self.right
+        }
+    }
+
+    /// The remembered width of the right panel's showing tab, to change.
+    pub fn right_panel_mut(&mut self) -> &mut f32 {
+        if self.chat_open {
+            &mut self.chat
+        } else {
+            &mut self.right
+        }
+    }
 }
 
 /// The rectangle of every part of the window.
@@ -137,12 +164,10 @@ pub struct ShellLayout {
     pub left: Rect,
     /// The canvas.
     pub canvas: Rect,
-    /// The inspector.
+    /// The right panel: Design, Animate or Vibe.
     pub right: Rect,
     /// The timeline.
     pub timeline: Rect,
-    /// The chat panel, when it is open.
-    pub chat: Option<Rect>,
     /// The part of the canvas that is not covered by panels. Zoom-to-fit
     /// uses this so a scene opens in the gap, not under a panel.
     pub clear: Rect,
@@ -153,10 +178,8 @@ pub struct ShellLayout {
 pub struct PanelLimits {
     /// Allowed widths of the layers panel.
     pub left: RangeInclusive<f32>,
-    /// Allowed widths of the inspector.
+    /// Allowed widths of the right panel, for the tab showing.
     pub right: RangeInclusive<f32>,
-    /// Allowed widths of the chat panel.
-    pub chat: RangeInclusive<f32>,
     /// Allowed heights of the timeline.
     pub timeline: RangeInclusive<f32>,
 }
@@ -177,8 +200,9 @@ impl ShellLayout {
     }
 
     /// Panels float over a full-bleed canvas. The timeline runs the whole
-    /// width at the bottom; the side panels stop above it. Every panel keeps
-    /// [`PANEL_GAP`] from the window and from the others.
+    /// width at the bottom; the layers panel and the right panel stop above
+    /// it. Every panel keeps [`PANEL_GAP`] from the window and from the
+    /// others.
     ///
     /// When the window is too small for the gaps, the gaps shrink with it,
     /// so that the panels and the gaps always add up to the window and no
@@ -188,21 +212,17 @@ impl ShellLayout {
         let top_bar = Rect::from_min_max(window.min, pos2(window.right(), window.top() + top));
         let body = Rect::from_min_max(pos2(window.left(), top_bar.bottom()), window.max);
 
-        // Across: a gap before each panel and after the last, and one for
-        // the canvas between the layers panel and the next.
-        let chat_wanted = if sizes.chat_open { sizes.chat } else { 0.0 };
-        let chat_min = if sizes.chat_open { size.panel_min } else { 0.0 };
-        let gaps = if sizes.chat_open { 5.0 } else { 4.0 };
-        let across = PANEL_GAP.min(body.width() / gaps);
-        let room = (body.width() - gaps * across).max(0.0);
-        let [left, right, chat] = fit(
-            [sizes.left, sizes.right, chat_wanted],
-            [size.panel_min, size.panel_min, chat_min],
+        // Across: a gap, the layers panel, a gap, the canvas, a gap, the
+        // right panel, a gap.
+        let across = PANEL_GAP.min(body.width() / 4.0);
+        let room = (body.width() - 4.0 * across).max(0.0);
+        let [left, right] = fit(
+            [sizes.left, sizes.right_panel()],
+            [size.panel_min; 2],
             (room - CANVAS_MIN.x).max(0.0),
         );
         let left = left.min(room);
-        let chat = chat.min(room - left);
-        let right = right.min(room - left - chat);
+        let right = right.min(room - left);
 
         // Down: a gap, the side panels, a gap, the timeline, a gap.
         let down = PANEL_GAP.min(body.height() / 3.0);
@@ -221,15 +241,8 @@ impl ShellLayout {
             pos2(body.left() + across, side_top),
             Vec2::new(left, side_height),
         );
-        let chat_rect = sizes.chat_open.then(|| {
-            Rect::from_min_size(
-                pos2(body.right() - across - chat, side_top),
-                Vec2::new(chat, side_height),
-            )
-        });
-        let right_edge = chat_rect.map_or(body.right() - across, |chat| chat.left() - across);
         let right_rect = Rect::from_min_size(
-            pos2(right_edge - right, side_top),
+            pos2(body.right() - across - right, side_top),
             Vec2::new(right, side_height),
         );
         let timeline = Rect::from_min_max(
@@ -247,7 +260,6 @@ impl ShellLayout {
             canvas: body,
             right: right_rect,
             timeline,
-            chat: chat_rect,
             clear,
         }
     }
@@ -255,38 +267,30 @@ impl ShellLayout {
     /// Lays out `window` for the given panel sizes.
     ///
     /// When the window is too narrow for the panels at their chosen widths,
-    /// the chat panel gives way first, then the inspector, then the layers
-    /// panel, each down to the minimum panel width; after that the canvas
-    /// shrinks. The stored sizes are not changed, so the panels return to
-    /// their widths when the window grows again.
+    /// the right panel gives way first, then the layers panel, each down to
+    /// the minimum panel width; after that the canvas shrinks. The stored
+    /// sizes are not changed, so the panels return to their widths when the
+    /// window grows again.
+    ///
+    /// The timeline runs edge to edge under both panels and the canvas.
     fn docked(window: Rect, sizes: &PanelSizes, size: &Size) -> Self {
         let top = size.top_bar.min(window.height());
         let top_bar = Rect::from_min_max(window.min, pos2(window.right(), window.top() + top));
         let body = Rect::from_min_max(pos2(window.left(), top_bar.bottom()), window.max);
 
-        let chat_wanted = if sizes.chat_open { sizes.chat } else { 0.0 };
-        let chat_min = if sizes.chat_open { size.panel_min } else { 0.0 };
-        let [left, right, chat] = fit(
-            [sizes.left, sizes.right, chat_wanted],
-            [size.panel_min, size.panel_min, chat_min],
+        let [left, right] = fit(
+            [sizes.left, sizes.right_panel()],
+            [size.panel_min; 2],
             (body.width() - CANVAS_MIN.x).max(0.0),
         );
 
-        let chat = chat.min(body.width());
-        let columns = Rect::from_min_max(body.min, pos2(body.right() - chat, body.bottom()));
-        let chat = sizes
-            .chat_open
-            .then(|| Rect::from_min_max(pos2(columns.right(), body.top()), body.max));
-
         let timeline_height = sizes
             .timeline
-            .min((columns.height() - CANVAS_MIN.y).max(size.timeline_min))
-            .min(columns.height());
-        let timeline = Rect::from_min_max(
-            pos2(columns.left(), columns.bottom() - timeline_height),
-            columns.max,
-        );
-        let upper = Rect::from_min_max(columns.min, pos2(columns.right(), timeline.top()));
+            .min((body.height() - CANVAS_MIN.y).max(size.timeline_min))
+            .min(body.height());
+        let timeline =
+            Rect::from_min_max(pos2(body.left(), body.bottom() - timeline_height), body.max);
+        let upper = Rect::from_min_max(body.min, pos2(body.right(), timeline.top()));
 
         let left = left.min(upper.width());
         let right = right.min(upper.width() - left);
@@ -303,7 +307,6 @@ impl ShellLayout {
             canvas,
             right: right_rect,
             timeline,
-            chat,
             clear: canvas,
         }
     }
@@ -342,7 +345,6 @@ impl ShellLayout {
         PanelLimits {
             left: width(layout.left.width()),
             right: width(layout.right.width()),
-            chat: width(layout.chat.map_or(sizes.chat, |r| r.width())),
             timeline,
         }
     }
@@ -405,7 +407,11 @@ mod tests {
         ShellLayout::arrange(w, sizes, size(), LayoutStyle::Floating)
     }
 
-    fn with_chat() -> PanelSizes {
+    fn docked(w: Rect, sizes: &PanelSizes) -> ShellLayout {
+        ShellLayout::arrange(w, sizes, size(), LayoutStyle::Docked)
+    }
+
+    fn vibe() -> PanelSizes {
         PanelSizes {
             chat_open: true,
             ..PanelSizes::default()
@@ -426,40 +432,71 @@ mod tests {
             };
             let w = window(1440.0, 900.0);
             let l = ShellLayout::compute(w, &sizes, size());
-            let total = area(l.top_bar)
-                + area(l.left)
-                + area(l.canvas)
-                + area(l.right)
-                + area(l.timeline)
-                + l.chat.map_or(0.0, area);
+            let total =
+                area(l.top_bar) + area(l.left) + area(l.canvas) + area(l.right) + area(l.timeline);
             assert!((total - area(w)).abs() < 0.5, "chat_open={chat_open}");
-            assert_eq!(l.chat.is_some(), chat_open);
             assert_eq!(l.top_bar.height(), size().top_bar);
             assert_eq!(l.left.width(), sizes.left);
-            assert_eq!(l.right.width(), sizes.right);
+            assert_eq!(l.right.width(), sizes.right_panel());
             assert_eq!(l.timeline.height(), sizes.timeline);
             assert_eq!(l.canvas.left(), l.left.right());
             assert_eq!(l.canvas.right(), l.right.left());
             assert_eq!(l.canvas.bottom(), l.timeline.top());
+            assert_eq!(l.clear, l.canvas);
         }
     }
 
     #[test]
-    fn the_timeline_runs_under_the_three_columns_but_not_the_chat() {
+    fn the_right_panel_has_the_width_of_the_tab_showing() {
         let sizes = PanelSizes {
-            chat_open: true,
+            right: 260.0,
+            chat: 380.0,
             ..PanelSizes::default()
         };
-        let l = ShellLayout::compute(window(1600.0, 900.0), &sizes, size());
-        let chat = l.chat.unwrap();
-        assert_eq!(l.timeline.left(), 0.0);
-        assert_eq!(l.timeline.right(), chat.left());
-        assert_eq!(chat.top(), l.top_bar.bottom());
-        assert_eq!(chat.bottom(), 900.0);
+        let editing = PanelSizes {
+            chat_open: false,
+            ..sizes
+        };
+        let chatting = PanelSizes {
+            chat_open: true,
+            ..sizes
+        };
+        assert_eq!(editing.right_panel(), 260.0);
+        assert_eq!(chatting.right_panel(), 380.0);
+        for style in LayoutStyle::ALL {
+            let w = window(1600.0, 900.0);
+            let a = ShellLayout::arrange(w, &editing, size(), style);
+            let b = ShellLayout::arrange(w, &chatting, size(), style);
+            assert_eq!(a.right.width(), 260.0, "{style:?}");
+            assert_eq!(b.right.width(), 380.0, "{style:?}");
+            // The layers panel does not move to make room.
+            assert_eq!(a.left, b.left, "{style:?}");
+        }
+        let mut changed = chatting;
+        *changed.right_panel_mut() = 400.0;
+        assert_eq!((changed.right, changed.chat), (260.0, 400.0));
+        let mut changed = editing;
+        *changed.right_panel_mut() = 300.0;
+        assert_eq!((changed.right, changed.chat), (300.0, 380.0));
     }
 
     #[test]
-    fn a_narrow_window_squeezes_chat_first_and_keeps_the_canvas() {
+    fn docked_the_timeline_runs_edge_to_edge_under_the_three_columns() {
+        for sizes in [PanelSizes::default(), vibe()] {
+            let l = docked(window(1600.0, 900.0), &sizes);
+            assert_eq!(l.timeline.left(), 0.0);
+            assert_eq!(l.timeline.right(), 1600.0);
+            assert_eq!(l.timeline.bottom(), 900.0);
+            // Nothing sits beside it, and the columns end where it begins.
+            assert_eq!(l.left.bottom(), l.timeline.top());
+            assert_eq!(l.right.bottom(), l.timeline.top());
+            assert_eq!(l.right.right(), 1600.0);
+            assert_eq!(l.right.top(), l.top_bar.bottom());
+        }
+    }
+
+    #[test]
+    fn a_narrow_window_squeezes_the_right_panel_first_and_keeps_the_canvas() {
         let sizes = PanelSizes {
             left: 300.0,
             right: 300.0,
@@ -468,37 +505,53 @@ mod tests {
             ..PanelSizes::default()
         };
         // Room for everything but 100 points.
-        let l = ShellLayout::compute(window(1180.0, 800.0), &sizes, size());
-        assert_eq!(l.chat.unwrap().width(), 300.0);
-        assert_eq!(l.left.width(), 300.0);
+        let l = ShellLayout::compute(window(880.0, 800.0), &sizes, size());
         assert_eq!(l.right.width(), 300.0);
+        assert_eq!(l.left.width(), 300.0);
         assert_eq!(l.canvas.width(), CANVAS_MIN.x);
 
-        // Much narrower: every panel at its minimum, the canvas takes the rest.
-        let l = ShellLayout::compute(window(800.0, 800.0), &sizes, size());
-        assert_eq!(l.chat.unwrap().width(), size().panel_min);
-        assert_eq!(l.left.width(), size().panel_min);
+        // Narrower: the right panel is at its least and the layers panel
+        // gives the rest.
+        let l = ShellLayout::compute(window(700.0, 800.0), &sizes, size());
         assert_eq!(l.right.width(), size().panel_min);
+        assert_eq!(l.left.width(), 220.0);
+        assert_eq!(l.canvas.width(), CANVAS_MIN.x);
+
+        // Much narrower: both panels at their minimum, the canvas takes the rest.
+        let l = ShellLayout::compute(window(600.0, 800.0), &sizes, size());
+        assert_eq!(l.right.width(), size().panel_min);
+        assert_eq!(l.left.width(), size().panel_min);
         assert_eq!(l.canvas.width(), 200.0);
     }
 
     #[test]
-    fn a_tiny_window_never_produces_negative_rects() {
-        for (w, h) in [(0.0, 0.0), (50.0, 20.0), (300.0, 100.0), (500.0, 300.0)] {
-            let sizes = PanelSizes {
-                chat_open: true,
-                ..PanelSizes::default()
-            };
-            let l = ShellLayout::compute(window(w, h), &sizes, size());
-            for rect in [
-                l.top_bar,
-                l.left,
-                l.canvas,
-                l.right,
-                l.timeline,
-                l.chat.unwrap(),
-            ] {
-                assert!(rect.width() >= 0.0 && rect.height() >= 0.0, "{w}x{h}");
+    fn a_tiny_window_never_produces_negative_or_overlapping_rects() {
+        for style in LayoutStyle::ALL {
+            for sizes in [PanelSizes::default(), vibe()] {
+                for w in [0.0, 1.0, 20.0, 50.0, 300.0, 500.0, 960.0] {
+                    for h in [0.0, 1.0, 20.0, 50.0, 100.0, 300.0, 600.0] {
+                        let l = ShellLayout::arrange(window(w, h), &sizes, size(), style);
+                        let what = format!("{style:?} {w}x{h}");
+                        let all = [l.top_bar, l.left, l.canvas, l.right, l.timeline, l.clear];
+                        for rect in all {
+                            assert!(rect.width() >= 0.0 && rect.height() >= 0.0, "{what}");
+                            assert!(!rect.any_nan(), "{what}");
+                        }
+                        // The panels never overlap one another, or the bar.
+                        let panels = [l.top_bar, l.left, l.right, l.timeline];
+                        for (i, a) in panels.iter().enumerate() {
+                            for b in &panels[i + 1..] {
+                                assert!(!overlap(*a, *b), "{what}: {a:?} over {b:?}");
+                            }
+                        }
+                        // Everything stays inside the window and the canvas
+                        // holds the clear area.
+                        for rect in [l.left, l.right, l.timeline, l.clear] {
+                            assert!(window(w, h).expand(0.01).contains_rect(rect), "{what}");
+                        }
+                        assert!(l.canvas.expand(0.01).contains_rect(l.clear), "{what}");
+                    }
+                }
             }
         }
     }
@@ -532,6 +585,27 @@ mod tests {
     }
 
     #[test]
+    fn the_right_limits_follow_the_tab_showing() {
+        // Whichever tab shows, the panel may grow until the canvas is down
+        // to its least, so the widest it can be is the same for both.
+        let w = window(1000.0, 800.0);
+        let left = PanelSizes::default().left;
+        for (style, widest) in [
+            (LayoutStyle::Docked, 1000.0 - left - CANVAS_MIN.x),
+            (
+                LayoutStyle::Floating,
+                1000.0 - 4.0 * PANEL_GAP - left - CANVAS_MIN.x,
+            ),
+        ] {
+            for sizes in [PanelSizes::default(), vibe()] {
+                let limits = ShellLayout::limits_for(w, &sizes, size(), style);
+                assert_eq!(*limits.right.start(), size().panel_min, "{style:?}");
+                assert_eq!(*limits.right.end(), widest, "{style:?} {sizes:?}");
+            }
+        }
+    }
+
+    #[test]
     fn odd_saved_sizes_are_repaired() {
         let odd = PanelSizes {
             left: f32::NAN,
@@ -550,7 +624,7 @@ mod tests {
 
     #[test]
     fn floating_panels_keep_a_gap_and_the_canvas_is_full_bleed() {
-        for sizes in [PanelSizes::default(), with_chat()] {
+        for sizes in [PanelSizes::default(), vibe()] {
             let w = window(1440.0, 900.0);
             let l = floating(w, &sizes);
             let gap = PANEL_GAP;
@@ -562,18 +636,8 @@ mod tests {
             assert_eq!(l.left.left(), gap);
             assert_eq!(l.left.top(), size().top_bar + gap);
             assert_eq!(l.right.top(), size().top_bar + gap);
-            assert_eq!(w.right() - l.timeline.right(), gap);
+            assert_eq!(w.right() - l.right.right(), gap);
             assert_eq!(w.bottom() - l.timeline.bottom(), gap);
-            match l.chat {
-                Some(chat) => {
-                    assert!(sizes.chat_open);
-                    assert_eq!(w.right() - chat.right(), gap);
-                    assert_eq!(chat.left() - l.right.right(), gap);
-                    assert_eq!(chat.top(), l.left.top());
-                    assert_eq!(chat.bottom(), l.left.bottom());
-                }
-                None => assert_eq!(w.right() - l.right.right(), gap),
-            }
             // And between the panels: beside the canvas and above the timeline.
             assert_eq!(l.clear.left() - l.left.right(), gap);
             assert_eq!(l.right.left() - l.clear.right(), gap);
@@ -587,14 +651,14 @@ mod tests {
 
     #[test]
     fn the_floating_timeline_runs_the_whole_width() {
-        for sizes in [PanelSizes::default(), with_chat()] {
+        for sizes in [PanelSizes::default(), vibe()] {
             let w = window(1440.0, 900.0);
             let l = floating(w, &sizes);
-            // From the left gap to the right gap, under every side panel.
+            // From the left gap to the right gap, under both side panels.
             assert_eq!(l.timeline.left(), PANEL_GAP);
             assert_eq!(l.timeline.right(), w.right() - PANEL_GAP);
             assert_eq!(l.timeline.left(), l.left.left());
-            assert_eq!(l.timeline.right(), l.chat.unwrap_or(l.right).right());
+            assert_eq!(l.timeline.right(), l.right.right());
             assert_eq!(l.timeline.height(), sizes.timeline);
             assert!(l.timeline.width() > l.clear.width());
         }
@@ -602,20 +666,18 @@ mod tests {
 
     #[test]
     fn the_floating_side_panels_stop_above_the_timeline() {
-        for sizes in [PanelSizes::default(), with_chat()] {
-            let l = floating(window(1440.0, 900.0), &sizes);
-            for panel in [Some(l.left), Some(l.right), l.chat].into_iter().flatten() {
-                assert_eq!(panel.bottom(), l.left.bottom());
-                assert!(panel.bottom() < l.timeline.top());
-                assert!(!overlap(panel, l.timeline));
-            }
-            // The clear area is what is between them and above the timeline.
-            assert_eq!(l.clear.top(), l.left.top());
-            assert_eq!(l.clear.bottom(), l.left.bottom());
-            // The side panels got what the timeline did not take.
-            let shared = 900.0 - size().top_bar - 3.0 * PANEL_GAP;
-            assert_eq!(l.left.height(), shared - size().timeline);
-        }
+        let w = window(1440.0, 900.0);
+        let l = floating(w, &PanelSizes::default());
+        assert!(l.left.bottom() < l.timeline.top());
+        assert!(l.right.bottom() < l.timeline.top());
+        assert_eq!(l.left.bottom(), l.right.bottom());
+        // The clear area is what is between them and above the timeline.
+        assert_eq!(l.clear.top(), l.left.top());
+        assert_eq!(l.clear.bottom(), l.left.bottom());
+        assert!(!overlap(l.left, l.timeline) && !overlap(l.right, l.timeline));
+        // The side panels got what the timeline did not take.
+        let shared = 900.0 - size().top_bar - 3.0 * PANEL_GAP;
+        assert_eq!(l.left.height(), shared - size().timeline);
     }
 
     #[test]
@@ -653,46 +715,45 @@ mod tests {
         assert!(shared < SIDE_PANEL_MIN_HEIGHT + size().timeline_min);
         assert!((l.left.height() + l.timeline.height() - shared).abs() < 0.01);
         assert!(l.left.height() > 0.0 && l.timeline.height() > 0.0);
-        // No range may make the splitter's clamp panic, however short the
-        // window is.
+        let limits =
+            ShellLayout::limits_for(w, &PanelSizes::default(), size(), LayoutStyle::Floating);
+        assert!(limits.timeline.start() <= limits.timeline.end());
+        // Neither range may make the splitter's clamp panic, however short
+        // the window is.
         for h in [0.0, 10.0, 44.0, 100.0, 200.0, 300.0, 400.0, 600.0] {
             for style in LayoutStyle::ALL {
-                for sizes in [PanelSizes::default(), with_chat()] {
-                    let limits = ShellLayout::limits_for(window(900.0, h), &sizes, size(), style);
-                    assert!(limits.timeline.start() <= limits.timeline.end(), "{h}");
-                    assert!(limits.left.start() <= limits.left.end(), "{h}");
-                    assert!(limits.right.start() <= limits.right.end(), "{h}");
-                    assert!(limits.chat.start() <= limits.chat.end(), "{h}");
-                }
+                let limits = ShellLayout::limits_for(
+                    window(900.0, h),
+                    &PanelSizes::default(),
+                    size(),
+                    style,
+                );
+                assert!(limits.timeline.start() <= limits.timeline.end(), "{h}");
+                assert!(limits.left.start() <= limits.left.end(), "{h}");
+                assert!(limits.right.start() <= limits.right.end(), "{h}");
             }
         }
     }
 
     #[test]
-    fn a_narrow_floating_window_squeezes_chat_first() {
+    fn a_narrow_floating_window_squeezes_the_right_panel_first() {
         let sizes = PanelSizes {
             left: 300.0,
-            right: 300.0,
-            chat: 400.0,
-            chat_open: true,
+            right: 400.0,
             ..PanelSizes::default()
         };
-        // Five gaps and the least canvas leave 860 of 1200 for the three
-        // panels: the chat gives up the 140 that do not fit.
-        let l = floating(window(1200.0, 700.0), &sizes);
+        // Four gaps and the least canvas leave 632 for the two panels.
+        let l = floating(window(960.0, 700.0), &sizes);
         assert_eq!(l.left.width(), 300.0);
-        assert_eq!(l.right.width(), 300.0);
-        assert_eq!(l.chat.unwrap().width(), 260.0);
+        assert_eq!(l.right.width(), 332.0);
         assert_eq!(l.clear.width(), CANVAS_MIN.x);
-        // Narrower: the chat and the inspector are at their least, and the
-        // layers panel gives the rest.
-        let l = floating(window(1000.0, 700.0), &sizes);
-        assert_eq!(l.chat.unwrap().width(), size().panel_min);
+        // Much narrower: both at their least, and the gap in the middle shrinks.
+        let l = floating(window(700.0, 700.0), &sizes);
+        assert_eq!(l.left.width(), size().panel_min);
         assert_eq!(l.right.width(), size().panel_min);
-        assert_eq!(l.left.width(), 260.0);
-        assert_eq!(l.clear.width(), CANVAS_MIN.x);
+        assert_eq!(l.clear.width(), 700.0 - 4.0 * PANEL_GAP - 400.0);
         // The timeline still spans everything.
-        assert_eq!(l.timeline.width(), 1000.0 - 2.0 * PANEL_GAP);
+        assert_eq!(l.timeline.width(), 700.0 - 2.0 * PANEL_GAP);
     }
 
     #[test]
@@ -703,36 +764,6 @@ mod tests {
         let grab = size().splitter_grab;
         assert!(l.timeline.top() - grab / 2.0 >= l.left.bottom());
         assert!(l.timeline.top() - grab / 2.0 >= l.right.bottom());
-    }
-
-    #[test]
-    fn floating_rects_never_overlap_or_go_negative_in_a_small_window() {
-        for sizes in [PanelSizes::default(), with_chat()] {
-            for w in [0.0, 1.0, 20.0, 50.0, 300.0, 500.0, 960.0] {
-                for h in [0.0, 1.0, 20.0, 50.0, 100.0, 300.0, 600.0] {
-                    let l = floating(window(w, h), &sizes);
-                    let what = format!("{w}x{h}");
-                    let panels: Vec<Rect> = [Some(l.top_bar), Some(l.left), Some(l.right), l.chat]
-                        .into_iter()
-                        .flatten()
-                        .chain([l.timeline])
-                        .collect();
-                    for rect in panels.iter().copied().chain([l.canvas, l.clear]) {
-                        assert!(rect.width() >= 0.0 && rect.height() >= 0.0, "{what}");
-                        assert!(!rect.any_nan(), "{what}");
-                    }
-                    for (i, a) in panels.iter().enumerate() {
-                        for b in &panels[i + 1..] {
-                            assert!(!overlap(*a, *b), "{what}: {a:?} over {b:?}");
-                        }
-                    }
-                    for rect in &panels[1..] {
-                        assert!(window(w, h).expand(0.01).contains_rect(*rect), "{what}");
-                    }
-                    assert!(l.canvas.expand(0.01).contains_rect(l.clear), "{what}");
-                }
-            }
-        }
     }
 
     #[test]
@@ -749,5 +780,6 @@ mod tests {
             fit([300.0, 300.0, 0.0], [200.0, 200.0, 0.0], 100.0),
             [200.0, 200.0, 0.0]
         );
+        assert_eq!(fit([300.0, 400.0], [200.0; 2], 600.0), [300.0, 300.0]);
     }
 }

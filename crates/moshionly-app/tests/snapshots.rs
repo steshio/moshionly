@@ -503,8 +503,9 @@ fn narrow_inspector_with_a_gradient() {
     }
 }
 
-/// The window with the chat panel open and the Animate tab showing the
-/// card in the middle of its animation.
+/// The window with the right panel on its Vibe tab, the chat, and the
+/// canvas in the Animate mode that was last chosen, showing the card in the
+/// middle of its animation.
 #[test]
 fn shell_with_chat() {
     if !can_render() {

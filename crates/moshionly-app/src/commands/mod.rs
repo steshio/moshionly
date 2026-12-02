@@ -155,7 +155,7 @@ commands! {
     ZoomOut: View, "Zoom out", Some(icons::MAGNIFYING_GLASS_MINUS), cmd(Key::Minus);
     ZoomToFit: View, "Zoom to fit", Some(icons::ARROWS_IN_SIMPLE), shift(Key::Num1);
     ZoomTo100: View, "Zoom to 100%", None, cmd(Key::Num0);
-    ToggleChat: View, "Show or hide chat", Some(icons::CHAT_TEARDROP_TEXT), cmd(Key::J);
+    ToggleChat: View, "Show or hide Vibe", Some(icons::CHAT_TEARDROP_TEXT), cmd(Key::J);
     ThemeSystem: View, "Theme: follow the system", Some(icons::CIRCLE_HALF), None;
     ThemeLight: View, "Theme: light", Some(icons::SUN), None;
     ThemeDark: View, "Theme: dark", Some(icons::MOON), None;
