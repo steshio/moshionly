@@ -2331,6 +2331,35 @@ fn the_tool_bar_sits_in_the_clear_part_of_the_canvas_not_under_the_timeline() {
     assert!(bar.bottom() <= layout.timeline.top());
 }
 
+#[test]
+fn the_floating_timeline_runs_the_whole_width_under_the_side_panels() {
+    let harness = harness();
+    let theme = theme::Theme::of_ctx(&harness.ctx);
+    let shell = harness.state();
+    let layout = moshionly_app::shell::ShellLayout::arrange(
+        harness.ctx.content_rect(),
+        &shell.settings().panels,
+        &theme.size,
+        shell.settings().layout,
+    );
+    // What was drawn is what the layout says: from the left gap to the
+    // right gap.
+    let drawn = shell
+        .timeline_layout()
+        .expect("the timeline was drawn")
+        .rect;
+    assert_eq!(drawn, layout.timeline);
+    assert_eq!(drawn.left(), moshionly_app::shell::PANEL_GAP);
+    assert_eq!(drawn.right(), 1440.0 - moshionly_app::shell::PANEL_GAP);
+    // The layers panel and the inspector stop above it, a gap short.
+    for panel in [layout.left, layout.right] {
+        assert_eq!(
+            panel.bottom() + moshionly_app::shell::PANEL_GAP,
+            drawn.top()
+        );
+    }
+}
+
 /// Dialogs on a desktop with no file chooser: every question falls back
 /// to a typed path.
 struct NoChooser;

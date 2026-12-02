@@ -39,7 +39,10 @@ pub use self::{
     files::{Answer, FileAction, carry_on},
     inspector::{InspectorState, InspectorTab},
     layers_panel::LayersTab,
-    layout::{CANVAS_MIN, LayoutStyle, PanelLimits, PanelSizes, ShellLayout},
+    layout::{
+        CANVAS_MIN, LayoutStyle, PANEL_GAP, PanelLimits, PanelSizes, SIDE_PANEL_MIN_HEIGHT,
+        ShellLayout,
+    },
     tool_bar::Tool,
 };
 use crate::host::HostWork;

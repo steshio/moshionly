@@ -759,6 +759,10 @@ fn a_video_replaced_by_sound_alone_says_why_until_dismissed() {
         .selection
         .set(videos.clone());
     harness.run();
+    // The right panel stops above the timeline, so the button is further
+    // down than the panel shows: scroll to it, as a person would.
+    harness.get_by_label("Replace video…").scroll_to_me();
+    harness.run();
     harness.get_by_label("Replace video…").click();
     harness.run();
     let message = "tone.wav has no picture, so a video layer cannot show it.";
