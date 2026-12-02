@@ -73,7 +73,7 @@ impl Shell {
                     light,
                     headline: &headline,
                 }),
-                palette_open: self.palette.is_open(),
+                keyboard_elsewhere: self.overlay_open(ctx),
             },
         );
         self.chat = Some(chat);
@@ -94,7 +94,7 @@ impl Shell {
         let mcp_url = self.server.url();
         let dialogs = Some(self.dialogs.as_ref());
         let (light, headline) = self.agent_status();
-        let palette_open = self.palette.is_open();
+        let keyboard_elsewhere = self.overlay_open(&ctx);
         let tools = &self.tools;
         let chat = self.chat.as_deref_mut();
         let rect = ui.available_rect_before_wrap();
@@ -118,7 +118,7 @@ impl Shell {
                             light,
                             headline: &headline,
                         }),
-                        palette_open,
+                        keyboard_elsewhere,
                     },
                 );
                 if output.document_changed {

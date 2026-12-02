@@ -201,11 +201,8 @@ fn escape_in_the_box_stops_the_answer_and_never_sends_the_waiting_message() {
     assert!(harness.get_by_label("Message").is_focused());
 }
 
-#[test]
-fn escape_with_the_keyboard_elsewhere_does_not_stop_the_answer() {
-    let provider = hanging();
-    let mut harness = busy(&provider);
-    // A click on the blank part of the panel moves the keyboard away.
+/// A click on the blank part of the panel: the box loses the keyboard.
+fn click_blank(harness: &mut Harness<'static, State>) {
     let blank = harness.get_by_label("Working on it").rect().left_bottom() + vec2(0.0, 60.0);
     for pressed in [true, false] {
         harness.event(Event::PointerButton {
@@ -217,10 +214,43 @@ fn escape_with_the_keyboard_elsewhere_does_not_stop_the_answer() {
     }
     harness.run_steps(2);
     assert!(!harness.get_by_label("Message").is_focused());
+}
+
+#[test]
+fn escape_stops_the_answer_even_when_the_box_does_not_have_the_keyboard() {
+    let provider = hanging();
+    let mut harness = busy(&provider);
+    queue(&mut harness, "Then fade it out");
+    click_blank(&mut harness);
+    // The line under the box says Escape stops it, and it does.
+    harness.key_press(Key::Escape);
+    settle(&mut harness, idle);
+    harness.run_steps(3);
+    assert!(provider.was_stopped());
+    let answer = &harness.state().chat.controller().conversation().messages()[1];
+    assert_eq!(answer.state, AnswerState::Finished(StopReason::Cancelled));
+    assert_eq!(provider.requests().len(), 1, "the waiting message waits");
+    assert!(harness.state().chat.queued().is_some());
+}
+
+#[test]
+fn escape_leaves_the_answer_alone_while_something_else_has_the_keyboard() {
+    let provider = hanging();
+    let mut harness = busy(&provider);
+    click_blank(&mut harness);
+    // A menu, the command palette or a dialog is open: Escape is theirs.
+    harness.state_mut().keyboard_elsewhere = true;
+    harness.run_steps(2);
     harness.key_press(Key::Escape);
     harness.run_steps(3);
     assert!(harness.state().chat.controller().is_busy());
     assert!(!provider.was_stopped());
+    // With nothing else in the way the same key stops it.
+    harness.state_mut().keyboard_elsewhere = false;
+    harness.run_steps(2);
+    harness.key_press(Key::Escape);
+    settle(&mut harness, idle);
+    assert!(provider.was_stopped());
 }
 
 #[test]
@@ -319,10 +349,32 @@ fn pictures_travel_with_the_waiting_message() {
 }
 
 #[test]
-fn a_line_under_the_box_says_what_the_ai_is_editing() {
+fn the_line_under_the_box_says_working_until_the_ai_begins_to_change_the_file() {
+    // Talking, or only looking, is not editing.
     let provider = hanging();
     let mut harness = busy(&provider);
+    assert!(harness.query_by_label("Working…").is_some());
+    assert!(harness.query_by_label_contains("Editing").is_none());
+    harness.get_by_label("Stop").click();
+    settle(&mut harness, idle);
+    assert!(harness.query_by_label("Working…").is_none());
+
+    // Once an edit has begun it names the artboard.
+    let editing = ScriptedProvider::with_scripts(
+        "anthropic",
+        vec![vec![
+            Step::text("Working on it"),
+            Step::Event(ChatEvent::ToolCallStarted {
+                id: "c1".into(),
+                name: "apply_edits".into(),
+                input: serde_json::json!({}),
+            }),
+            Step::WaitForStop,
+        ]],
+    );
+    let mut harness = busy(&editing);
     assert!(harness.query_by_label("Editing “Launch”").is_some());
+    assert!(harness.query_by_label("Working…").is_none());
     harness.get_by_label("Stop").click();
     settle(&mut harness, idle);
     assert!(harness.query_by_label("Editing “Launch”").is_none());
@@ -365,7 +417,7 @@ fn a_short_panel_drops_the_line_under_the_box_before_the_conversation_shrinks() 
     settle(&mut harness, |state| state.chat.controller().is_busy());
     harness.run_steps(2);
     assert!(
-        harness.query_by_label("Editing “Launch”").is_none(),
+        harness.query_by_label("Working…").is_none(),
         "no room for it"
     );
 }
@@ -453,7 +505,7 @@ fn a_message_that_cannot_be_sent_goes_back_in_the_box_with_its_pictures() {
         },
         dialogs: None,
         agents: None,
-        palette_open: false,
+        keyboard_elsewhere: false,
     };
     assert_eq!(chat.send("Again", &inputs), Err(SendError::Busy));
     harness.run_steps(2);

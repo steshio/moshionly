@@ -1228,7 +1228,7 @@ fn the_sheets_keys_wait_while_the_palette_or_a_dialog_has_the_keyboard() {
 
     // The command palette is open over the window: it takes the arrows,
     // Enter, Escape and the numbers, and the sheet does nothing with them.
-    harness.state_mut().palette_open = true;
+    harness.state_mut().keyboard_elsewhere = true;
     harness.run_steps(2);
     harness.key_press(Key::ArrowDown);
     harness.key_press(Key::Escape);
@@ -1243,7 +1243,7 @@ fn the_sheets_keys_wait_while_the_palette_or_a_dialog_has_the_keyboard() {
     assert!(is_open(&harness), "nor was the key that closes it");
 
     // A dialog over the window is the same.
-    harness.state_mut().palette_open = false;
+    harness.state_mut().keyboard_elsewhere = false;
     harness.state_mut().chat.open_settings();
     harness.run_steps(6);
     harness.key_press(Key::ArrowDown);

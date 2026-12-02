@@ -33,8 +33,9 @@
 //!         // Whether agents can connect, for the light and the offer to
 //!         // connect one. `None` leaves both out.
 //!         agents: None,
-//!         // Whether the command palette is open, which has the keyboard.
-//!         palette_open: false,
+//!         // Whether the palette, a menu or a dialog of the window is open
+//!         // and has the keyboard.
+//!         keyboard_elsewhere: false,
 //!     },
 //! );
 //! if output.connect_agent {
@@ -134,9 +135,10 @@ pub struct ChatInputs<'a> {
     /// its header, offers to connect an agent, and warns when the AI in use
     /// needs the connection. `None` leaves all of that out.
     pub agents: Option<AgentStatus<'a>>,
-    /// Whether the command palette is open over the window. It has the
-    /// keyboard, so the chat leaves its keys alone while it is.
-    pub palette_open: bool,
+    /// Whether something else over the window has the keyboard: the command
+    /// palette, a menu, a dialog or a path being drawn. The chat leaves its
+    /// keys alone, Escape included, while it is.
+    pub keyboard_elsewhere: bool,
 }
 
 /// Whether agents can connect to the app, and what to say about it.
@@ -335,7 +337,7 @@ impl Chat {
     /// composer says so.
     pub fn attach(&mut self, image: ImageData) {
         if self.attachments.len() >= MAX_ATTACHMENTS {
-            self.notice = Some(too_many_pictures());
+            self.problem(too_many_pictures());
             return;
         }
         self.attachments.push(image);
@@ -434,7 +436,8 @@ impl Chat {
             queued: self.queued.as_ref(),
             artboard: artboard.as_deref(),
             dialog_open: self.settings_open,
-            palette_open: inputs.palette_open,
+            keyboard_elsewhere: inputs.keyboard_elsewhere,
+            notice_is_news: self.notice_until.is_some(),
             announcement: self.announcement.as_deref(),
         };
         let actions = panel::panel(ui, &self.controller, view, &mut self.images);
@@ -477,7 +480,7 @@ impl Chat {
                 if self.draft.trim().is_empty() {
                     text.clone_into(&mut self.draft);
                 }
-                self.notice = Some(controller::sentence(&error.to_string()));
+                self.problem(controller::sentence(&error.to_string()));
             }
         }
         result
@@ -520,9 +523,10 @@ impl Chat {
                     self.announcement = None;
                     self.panel.scroll_to_bottom = true;
                 }
-                self.notice = result
-                    .err()
-                    .map(|error| controller::sentence(&error.to_string()));
+                match result.err() {
+                    Some(error) => self.problem(controller::sentence(&error.to_string())),
+                    None => self.notice = None,
+                }
             }
             PanelAction::Fill(text) => {
                 self.draft = text;
@@ -628,7 +632,7 @@ impl Chat {
             }
             Err(error) => {
                 self.queued = Some(queued);
-                self.notice = Some(controller::sentence(&error.to_string()));
+                self.problem(controller::sentence(&error.to_string()));
             }
         }
     }
@@ -676,6 +680,13 @@ impl Chat {
         self.notice_until = Some(self.now + NOTICE_SECONDS);
     }
 
+    /// Says what went wrong in the line above the box. It stays until
+    /// something else is said or the next message is sent.
+    fn problem(&mut self, text: String) {
+        self.notice = Some(text);
+        self.notice_until = None;
+    }
+
     /// Takes down the note above the box once its time is up.
     fn expire_notice(&mut self, ctx: &egui::Context) {
         self.now = ctx.input(|input| input.time);
@@ -715,12 +726,12 @@ impl Chat {
         self.notice = None;
         for path in paths {
             if self.attachments.len() >= MAX_ATTACHMENTS {
-                self.notice = Some(too_many_pictures());
+                self.problem(too_many_pictures());
                 break;
             }
             match images::read_attachment(path) {
                 Ok(image) => self.attachments.push(image),
-                Err(error) => self.notice = Some(controller::sentence(&error.to_string())),
+                Err(error) => self.problem(controller::sentence(&error.to_string())),
             }
         }
     }

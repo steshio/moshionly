@@ -1003,6 +1003,66 @@ fn the_sheets_keys_leave_the_command_palette_its_arrows_enter_and_escape() {
 }
 
 #[test]
+fn escape_stops_the_answer_while_vibe_shows_and_keeps_the_selection() {
+    let (mut harness, provider) = harness_in(
+        Settings::default(),
+        vec2(1440.0, 900.0),
+        vec![Step::text("On it."), Step::WaitForStop],
+    );
+    select(&mut harness, "accent");
+    cmd_j(&mut harness);
+    harness.get_by_label("Message").click();
+    harness.run();
+    harness.get_by_label("Message").type_text("Fade in");
+    harness.run();
+    harness.key_press(Key::Enter);
+    let busy = |harness: &Harness<'_, Shell>| {
+        harness
+            .state()
+            .chat()
+            .is_some_and(|chat| chat.controller().is_busy())
+    };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !harness.query_by_label("On it.").is_some() {
+        assert!(Instant::now() < deadline, "the answer never came");
+        harness.step();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(busy(&harness));
+    // The keyboard is not in the box: the model button has it.
+    harness.get_by_label_contains("Model: ").focus();
+    harness.run_steps(2);
+    assert!(!harness.get_by_label("Message").is_focused());
+
+    // The command palette opens over it: Escape is the palette's.
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::K);
+    harness.run_steps(2);
+    assert!(harness.state_mut().palette_mut().is_open());
+    harness.key_press(Key::Escape);
+    harness.run_steps(3);
+    assert!(!harness.state_mut().palette_mut().is_open());
+    assert!(busy(&harness), "Escape closed the palette only");
+    assert!(!provider.was_stopped());
+
+    // Nothing else has the keyboard: Escape does what the line under the
+    // box says, and is spent on it, so the selection stays.
+    harness.key_press(Key::Escape);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while busy(&harness) {
+        assert!(Instant::now() < deadline, "Escape did not stop it");
+        harness.step();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(provider.was_stopped());
+    harness.run_steps(2);
+    assert!(!harness.state().editor().selection.ids().is_empty());
+    // With nothing running, Escape is the editor's again.
+    harness.key_press(Key::Escape);
+    harness.run_steps(3);
+    assert!(harness.state().editor().selection.ids().is_empty());
+}
+
+#[test]
 fn escape_in_the_box_leaves_the_field_and_keeps_the_selection() {
     let mut harness = harness();
     select(&mut harness, "accent");

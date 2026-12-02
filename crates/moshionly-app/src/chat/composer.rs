@@ -10,9 +10,9 @@
 use std::sync::Arc;
 
 use egui::{
-    Align, Align2, Color32, Event, Frame, Galley, ImeEvent, InputState, Key, Layout, Margin,
-    Modifiers, Pos2, Rect, RichText, ScrollArea, Sense, Shape, Stroke, TextBuffer, TextEdit, Ui,
-    UiBuilder, Vec2, pos2, text::LayoutJob,
+    Align, Align2, Color32, Event, Frame, Galley, ImeEvent, InputState, Key, Layout, Margin, Pos2,
+    Rect, RichText, ScrollArea, Sense, Shape, Stroke, TextBuffer, TextEdit, Ui, UiBuilder, Vec2,
+    pos2, text::LayoutJob,
 };
 use moshionly_ai::ImageData;
 
@@ -187,8 +187,6 @@ impl Default for ComposerReport {
 pub struct BoxEvents {
     /// Enter (or ⌘Enter) was pressed in the box.
     pub enter: bool,
-    /// Escape was pressed in the box while an answer was arriving.
-    pub stop: bool,
     /// The selection chip was pressed.
     pub toggle_selection: bool,
     /// The box has the keyboard.
@@ -204,7 +202,8 @@ pub struct BoxInputs<'a> {
     /// Pictures waiting to be sent.
     pub attachments: &'a [ImageData],
     /// Whether an answer is arriving. The box can be typed in all the
-    /// same, and Escape then stops the answer instead of leaving the box.
+    /// same, and Escape (taken by the panel) then stops the answer instead
+    /// of leaving the box.
     pub busy: bool,
     /// Gives the box the keyboard this frame.
     pub focus: bool,
@@ -281,7 +280,6 @@ pub fn draw_box(
         Vec2::new(layout.text_w + GUTTER, layout.text_h),
     );
     let mut enter = false;
-    let mut stop = false;
     {
         let mut child = ui.new_child(UiBuilder::new().max_rect(text_rect));
         // The area's own fade is painted in the panel's colour, not the
@@ -300,12 +298,6 @@ pub fn draw_box(
             let (found, composing) = child.input_mut(|input| take_enter(input, was_composing));
             child.data_mut(|d| d.insert_temp(composing_id, composing));
             enter = found;
-            // While an answer arrives, Escape stops it and the box keeps
-            // the keyboard. The rest of the time it leaves the box, as it
-            // leaves any field.
-            if inputs.busy {
-                stop = child.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape));
-            }
         }
         let mut layouter =
             |ui: &Ui, text: &dyn TextBuffer, wrap_width: f32| galley(ui, text.as_str(), wrap_width);
@@ -390,7 +382,6 @@ pub fn draw_box(
     }
     BoxEvents {
         enter,
-        stop,
         toggle_selection,
         focused,
     }
@@ -894,16 +885,17 @@ fn dashed_outline(ui: &Ui, rect: Rect, radius: f32, stroke: Stroke) {
 }
 
 /// The line under the box while an answer arrives: what the AI is working
-/// on, and how to stop it.
-pub fn status_line(ui: &mut Ui, rect: Rect, artboard: Option<&str>) {
+/// on, and how to stop it. `artboard` is named only once the AI has begun to
+/// change the file; before that the line says it is working.
+pub fn status_line(ui: &mut Ui, rect: Rect, editing: Option<&str>) {
     let theme = Theme::of(ui);
     let c = &theme.color;
     let spinner =
         Rect::from_center_size(pos2(rect.left() + 6.0, rect.center().y), Vec2::splat(12.0));
     ui.place(spinner, egui::Spinner::new().size(12.0).color(c.accent));
-    let text = match artboard {
+    let text = match editing {
         Some(name) => format!("Editing “{name}”"),
-        None => "Working".to_owned(),
+        None => "Working…".to_owned(),
     };
     let keys = keycap_width(ui, "Esc");
     let stop_label = paint::line(ui, "to stop", theme.small(), c.text_secondary);

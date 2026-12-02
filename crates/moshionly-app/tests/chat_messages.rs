@@ -381,6 +381,42 @@ fn a_failure_after_edits_says_how_many_were_made() {
 }
 
 #[test]
+fn a_failure_with_an_edit_that_never_reported_back_does_not_say_nothing_changed() {
+    // The edit began, then the connection dropped before its result came.
+    // The agent connection may still have applied it.
+    let source = ready(&["anthropic"]).with_provider(ScriptedProvider::new(
+        "anthropic",
+        vec![
+            Step::Event(ChatEvent::ToolCallStarted {
+                id: "c1".into(),
+                name: "apply_edits".into(),
+                input: serde_json::json!({}),
+            }),
+            Step::Event(ChatEvent::Error {
+                message: "dropped".into(),
+                kind: ErrorKind::Network,
+            }),
+        ],
+    ));
+    let mut harness = harness_sized(source, Arc::default(), vec2(320.0, 700.0));
+    say(&mut harness, "Move it");
+    assert!(
+        harness
+            .query_by_label("Nothing in your file was changed.")
+            .is_none(),
+        "that is not known"
+    );
+    assert!(
+        harness
+            .query_by_label(
+                "1 change may have been made before it stopped. \
+                 Check your file, and undo if something looks wrong."
+            )
+            .is_some()
+    );
+}
+
+#[test]
 fn how_an_answer_ended_is_announced_once_politely() {
     // Finished.
     let mut harness = talking(&["Done."]);

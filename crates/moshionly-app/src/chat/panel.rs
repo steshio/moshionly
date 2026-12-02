@@ -104,6 +104,9 @@ pub struct PanelState {
     /// The sheet may take its own keys this frame: the search field, or
     /// nothing, has the keyboard, and no window or palette does.
     pub sheet_keys: bool,
+    /// Another field had the keyboard at the end of the last frame, so an
+    /// Escape now ended its typing and is not the chat's.
+    pub field_elsewhere_last_frame: bool,
     /// The sheet was closed by a press outside it: the keyboard goes back to
     /// where it was once the press is over, unless that press put it
     /// somewhere else.
@@ -154,8 +157,12 @@ pub struct PanelView<'a> {
     pub artboard: Option<&'a str>,
     /// Whether a dialog, such as the AI settings, is open over the window.
     pub dialog_open: bool,
-    /// Whether the command palette is open over the window.
-    pub palette_open: bool,
+    /// Whether something else over the window has the keyboard: the command
+    /// palette, a menu, a dialog or a path being drawn.
+    pub keyboard_elsewhere: bool,
+    /// The note above the box is only news, such as "One message is already
+    /// waiting.", and goes away by itself; otherwise it says what went wrong.
+    pub notice_is_news: bool,
     /// What screen readers say, politely, when an answer ends or fails.
     pub announcement: Option<&'a str>,
 }
@@ -169,7 +176,15 @@ pub fn panel(
 ) -> Vec<PanelAction> {
     let mut actions = Vec::new();
     let panel_height = ui.available_height();
-    keys(ui, view.state, view.dialog_open || view.palette_open);
+    let busy = controller.is_busy() && !controller.is_stopping();
+    if keys(
+        ui,
+        view.state,
+        view.dialog_open || view.keyboard_elsewhere,
+        busy,
+    ) {
+        actions.push(PanelAction::Stop);
+    }
     header::header(
         ui,
         controller,
@@ -534,12 +549,15 @@ fn banner_text(controller: &Controller, view: &PanelView<'_>) -> Option<String> 
     })
 }
 
-/// The keys that belong to the whole panel, and Escape for the sheet.
-/// They are taken before anything is drawn, so that a key is spent once.
+/// The keys that belong to the whole panel, Escape for the sheet, and
+/// Escape for the answer that is arriving. They are taken before anything is
+/// drawn, so that a key is spent once. True when Escape stops the answer.
 ///
-/// `window_open` is true while a dialog or the command palette is open over
-/// the window: they have the keyboard, and none of these keys is the chat's.
-fn keys(ui: &mut Ui, state: &mut PanelState, window_open: bool) {
+/// `window_open` is true while a dialog, a menu or the command palette is
+/// open over the window: they have the keyboard, and none of these keys is
+/// the chat's. `answering` is true while an answer arrives that is not
+/// being stopped already.
+fn keys(ui: &mut Ui, state: &mut PanelState, window_open: bool, answering: bool) -> bool {
     let box_id = composer::text_id(ui);
     let search_id = picker::search_id(ui);
     let chip_id = picker::chip_id(ui);
@@ -558,14 +576,18 @@ fn keys(ui: &mut Ui, state: &mut PanelState, window_open: bool) {
     }
     // The keys wait while another field, a dialog or the palette is being
     // typed into.
-    let elsewhere = window_open
-        || (ctx.text_edit_focused() && focused != Some(box_id) && focused != Some(search_id));
+    let in_other_field =
+        ctx.text_edit_focused() && focused != Some(box_id) && focused != Some(search_id);
+    // An Escape that ended typing in another field is spent on the field:
+    // it has already lost the keyboard when this frame begins.
+    let escape_spent = std::mem::replace(&mut state.field_elsewhere_last_frame, in_other_field);
+    let elsewhere = window_open || in_other_field;
     // The sheet's own keys (the arrows, Enter, the numbers) are for the
     // search field, or for nothing in particular. A button in the sheet that
     // has the keyboard takes Enter itself.
     state.sheet_keys = !elsewhere && focused.is_none_or(|id| id == search_id);
     if elsewhere {
-        return;
+        return false;
     }
     // Escape closes the sheet, or clears its search. It is spent there.
     if state.picker.open && picker::escape(ui, &mut state.picker) {
@@ -593,6 +615,10 @@ fn keys(ui: &mut Ui, state: &mut PanelState, window_open: bool) {
         }
         state.focus_box = true;
     }
+    // While an answer arrives, Escape stops it whenever no other field,
+    // menu or dialog has the keyboard, and the sheet did not take it. It is
+    // spent here: the editor's own Escape (clearing the selection) waits.
+    answering && !escape_spent && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
 }
 
 /// Gives the keyboard back to where it was when the sheet opened.
@@ -620,6 +646,13 @@ fn composer_area(
     let theme = Theme::of(ui);
     let c = &theme.color;
     let busy = controller.is_busy();
+    // The status line says "Editing" only once the AI began to change the
+    // file; before that it is only working.
+    let editing = controller
+        .conversation()
+        .messages()
+        .last()
+        .is_some_and(messages::started_editing);
     let selected = controller.selected();
     let open = stack.open;
     let mut top = area.top() + composer::MARGIN;
@@ -629,7 +662,7 @@ fn composer_area(
     // A note above the box, such as a picture that could not be attached.
     if let Some(note) = view.notice.filter(|_| !open) {
         let line = Rect::from_min_size(pos2(left, top), Vec2::new(box_w, theme.size.control));
-        notice(ui, line, note);
+        notice(ui, line, note, view.notice_is_news);
         top += stack.notice;
     }
     // An AI that cannot edit the file yet says so, with a way to fix it.
@@ -805,7 +838,7 @@ fn composer_area(
             Vec2::new(box_w, stack.below - 2.0),
         );
         if busy {
-            composer::status_line(ui, line, view.artboard);
+            composer::status_line(ui, line, view.artboard.filter(|_| editing));
         } else {
             composer::hint_line(ui, line);
         }
@@ -815,11 +848,8 @@ fn composer_area(
         actions.push(PanelAction::ToggleSelection);
     }
 
-    // What the keys and buttons did. Escape stops the answer; Enter sends,
-    // or while an answer arrives, holds one message back for its end.
-    if events.stop && busy {
-        actions.push(PanelAction::Stop);
-    }
+    // What the keys and buttons did. Enter sends, or while an answer
+    // arrives, holds one message back for its end.
     if events.enter && has_content {
         if busy {
             if view.queued.is_some() {
@@ -844,16 +874,22 @@ fn composer_area(
     }
 }
 
-/// A quiet line with a warning icon.
-fn notice(ui: &mut Ui, rect: Rect, text: &str) {
+/// A quiet line with an icon: a warning where something went wrong, a plain
+/// "i" where it is only news.
+fn notice(ui: &mut Ui, rect: Rect, text: &str, news: bool) {
     let theme = Theme::of(ui);
     let c = &theme.color;
+    let (icon, ink) = if news {
+        (icons::INFO, c.text_secondary)
+    } else {
+        (icons::WARNING, header::warning_ink(ui))
+    };
     icons::paint(
         ui.painter(),
         pos2(rect.left() + 7.0, rect.center().y),
-        icons::WARNING,
+        icon,
         14.0,
-        c.warning,
+        ink,
     );
     let text_rect = Rect::from_min_max(pos2(rect.left() + 20.0, rect.top()), rect.max);
     let galley = paint::elided(ui, text, theme.small(), c.text_secondary, text_rect.width());
@@ -865,7 +901,75 @@ fn notice(ui: &mut Ui, rect: Rect, text: &str) {
 
 #[cfg(test)]
 mod tests {
+    use egui::{Color32, Shape};
+
     use super::*;
+    use crate::theme::Tone;
+
+    /// The glyph and colour of the icon the note is drawn with.
+    fn notice_icon(news: bool, dark: bool) -> (String, Color32) {
+        fn texts(shape: &Shape, found: &mut Vec<(String, Color32)>) {
+            match shape {
+                Shape::Text(text) => {
+                    let color = text
+                        .galley
+                        .job
+                        .sections
+                        .first()
+                        .map_or(text.fallback_color, |section| section.format.color);
+                    found.push((text.galley.job.text.clone(), color));
+                }
+                Shape::Vec(shapes) => shapes.iter().for_each(|shape| texts(shape, found)),
+                _ => {}
+            }
+        }
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        ctx.set_theme(if dark {
+            egui::Theme::Dark
+        } else {
+            egui::Theme::Light
+        });
+        let mut shapes = Vec::new();
+        // The second frame is the one with the theme in effect.
+        for _ in 0..2 {
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let rect = Rect::from_min_size(pos2(0.0, 0.0), Vec2::new(300.0, 28.0));
+                notice(ui, rect, "Something to say", news);
+            });
+            shapes = std::mem::take(&mut output.shapes);
+            output.drop_without_applying_deltas();
+        }
+        let mut found = Vec::new();
+        for clipped in &shapes {
+            texts(&clipped.shape, &mut found);
+        }
+        found
+            .into_iter()
+            .find(|(text, _)| text == icons::INFO || text == icons::WARNING)
+            .expect("the note has an icon")
+    }
+
+    #[test]
+    fn news_has_a_plain_icon_and_a_problem_a_warning_that_reads_on_both_themes() {
+        for dark in [true, false] {
+            let theme = Theme::for_dark_mode(dark);
+            let (glyph, color) = notice_icon(true, dark);
+            assert_eq!(glyph, icons::INFO, "news is not a warning");
+            assert_eq!(color, theme.color.text_secondary);
+
+            let (glyph, color) = notice_icon(false, dark);
+            assert_eq!(glyph, icons::WARNING);
+            if dark {
+                assert_eq!(color, theme.color.warning);
+            } else {
+                // The warning colour is 2.5 to 1 on white: the amber text
+                // colour is the one for icons on the light theme.
+                assert_eq!(color, theme.color.tone(Tone::Amber).text);
+                assert_ne!(color, theme.color.warning);
+            }
+        }
+    }
 
     #[test]
     fn suggestions_follow_the_selection() {

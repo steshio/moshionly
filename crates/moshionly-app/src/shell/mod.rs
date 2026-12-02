@@ -539,17 +539,7 @@ impl Shell {
         let mut requested: Vec<CommandId> = Vec::new();
         // Escape closes an open menu or the palette, and ends a path or text
         // being edited, before it means anything else.
-        let overlay_open = egui::Popup::is_any_open(&ctx)
-            || self.palette.is_open()
-            || self.pending.is_some()
-            || self.text_edit.is_some()
-            || self.pen.is_some()
-            || self.renaming.is_some()
-            || self.list_drag.is_some()
-            || self.component_drag.is_some()
-            || self.connect_open
-            || self.export.is_some()
-            || self.path_prompt.is_some();
+        let overlay_open = self.overlay_open(&ctx);
 
         self.now = ctx.input(|i| i.time);
         self.editor.attach(&ctx);
@@ -739,6 +729,22 @@ impl Shell {
         }
         output.close_window = self.closing;
         output
+    }
+
+    /// Whether a menu, the palette, a dialog or an edit in progress is open
+    /// over the window: Escape belongs to it before it means anything else.
+    fn overlay_open(&self, ctx: &Context) -> bool {
+        egui::Popup::is_any_open(ctx)
+            || self.palette.is_open()
+            || self.pending.is_some()
+            || self.text_edit.is_some()
+            || self.pen.is_some()
+            || self.renaming.is_some()
+            || self.list_drag.is_some()
+            || self.component_drag.is_some()
+            || self.connect_open
+            || self.export.is_some()
+            || self.path_prompt.is_some()
     }
 
     /// Who has the keyboard right now: the editor, or a field or the

@@ -36,8 +36,9 @@ pub struct State {
     pub agents: Option<(AgentLight, String)>,
     /// How many frames the chat asked to connect an agent.
     pub connect_requests: u32,
-    /// Whether the command palette is open over the window.
-    pub palette_open: bool,
+    /// Whether something else over the window has the keyboard: the
+    /// command palette, a menu or a dialog.
+    pub keyboard_elsewhere: bool,
     /// The panel is not drawn: the window only polls the chat, as it does
     /// while another tab shows.
     pub hidden: bool,
@@ -85,7 +86,7 @@ pub fn harness_raw(chat: Chat, size: egui::Vec2, step_dt: Option<f32>) -> Harnes
         selection: Vec::new(),
         agents: None,
         connect_requests: 0,
-        palette_open: false,
+        keyboard_elsewhere: false,
         hidden: false,
     };
     let mut builder = Harness::builder().with_size(size);
@@ -107,7 +108,7 @@ pub fn harness_raw(chat: Chat, size: egui::Vec2, step_dt: Option<f32>) -> Harnes
                     light: *light,
                     headline,
                 }),
-                palette_open: state.palette_open,
+                keyboard_elsewhere: state.keyboard_elsewhere,
             };
             let output = if state.hidden {
                 state.chat.poll_hidden(ui.ctx(), &inputs)

@@ -57,7 +57,7 @@ fn cut(text: &str, limit: usize) -> String {
 }
 
 /// The colour for the Agents button's warning, which reads on both themes.
-fn warning_ink(ui: &Ui) -> Color32 {
+pub(super) fn warning_ink(ui: &Ui) -> Color32 {
     let theme = Theme::of(ui);
     if theme.dark {
         theme.color.warning

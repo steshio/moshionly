@@ -717,17 +717,51 @@ fn changes_the_file(name: &str) -> bool {
     )
 }
 
+/// Whether the answer has begun to change the file: a tool that changes it
+/// was called and has not reported an error.
+pub fn started_editing(message: &Message) -> bool {
+    message.tool_calls().any(|call| {
+        matches!(call.state, ToolState::Running | ToolState::Succeeded)
+            && changes_the_file(&call.name)
+    })
+}
+
 /// What the failed answer did to the file, from the tool calls it made
 /// before it stopped.
+///
+/// A call that reported back changed the file or did not, and says so. A
+/// call that never reported back (it was still running, or was cut off) may
+/// have gone through all the same: the agent connection goes on with it
+/// after the AI is gone. Then the line says so, rather than that nothing
+/// changed.
 pub fn file_line(message: &Message) -> String {
-    let changes = message
-        .tool_calls()
-        .filter(|call| call.state == ToolState::Succeeded && changes_the_file(&call.name))
-        .count();
-    match changes {
-        0 => "Nothing in your file was changed.".to_owned(),
-        1 => "1 change was made before it stopped.".to_owned(),
-        n => format!("{n} changes were made before it stopped."),
+    let of = |wanted: &[ToolState]| {
+        message
+            .tool_calls()
+            .filter(|call| wanted.contains(&call.state) && changes_the_file(&call.name))
+            .count()
+    };
+    let made = of(&[ToolState::Succeeded]);
+    let unsure = of(&[ToolState::Running, ToolState::Interrupted]);
+    let changes = |n: usize| match n {
+        1 => "1 change".to_owned(),
+        n => format!("{n} changes"),
+    };
+    let check = "Check your file, and undo if something looks wrong.";
+    match (made, unsure) {
+        (0, 0) => "Nothing in your file was changed.".to_owned(),
+        (1, 0) => "1 change was made before it stopped.".to_owned(),
+        (n, 0) => format!("{n} changes were made before it stopped."),
+        (0, n) => format!(
+            "{} may have been made before it stopped. {check}",
+            changes(n)
+        ),
+        (made, n) => format!(
+            "{} {} made before it stopped, and {} more may have gone through. {check}",
+            changes(made),
+            if made == 1 { "was" } else { "were" },
+            n
+        ),
     }
 }
 
@@ -1196,10 +1230,53 @@ mod tests {
             file_line(&answer(vec![
                 call("mcp__moshionly__apply_edits", ToolState::Succeeded),
                 call("import_image", ToolState::Succeeded),
-                call("apply_edits", ToolState::Interrupted),
             ])),
             "2 changes were made before it stopped."
         );
+        // A call that never reported back may have gone through: the line
+        // does not say that nothing changed.
+        let hedge = "Check your file, and undo if something looks wrong.";
+        assert_eq!(
+            file_line(&answer(vec![call("apply_edits", ToolState::Interrupted)])),
+            format!("1 change may have been made before it stopped. {hedge}")
+        );
+        assert_eq!(
+            file_line(&answer(vec![
+                call("mcp__moshionly__apply_edits", ToolState::Running),
+                call("import_media", ToolState::Interrupted),
+                call("screenshot", ToolState::Interrupted),
+            ])),
+            format!("2 changes may have been made before it stopped. {hedge}")
+        );
+        assert_eq!(
+            file_line(&answer(vec![
+                call("apply_edits", ToolState::Succeeded),
+                call("apply_edits", ToolState::Interrupted),
+            ])),
+            format!(
+                "1 change was made before it stopped, and 1 more may have gone through. {hedge}"
+            )
+        );
+        assert_eq!(
+            file_line(&answer(vec![
+                call("apply_edits", ToolState::Succeeded),
+                call("apply_edits", ToolState::Succeeded),
+                call("apply_edits", ToolState::Running),
+            ])),
+            format!(
+                "2 changes were made before it stopped, and 1 more may have gone through. {hedge}"
+            )
+        );
+        // Only an edit counts as having begun to change the file.
+        let began = |parts: Vec<Part>| started_editing(&answer(parts));
+        assert!(!began(Vec::new()));
+        assert!(!began(vec![call("get_overview", ToolState::Succeeded)]));
+        assert!(!began(vec![call("apply_edits", ToolState::Failed)]));
+        assert!(began(vec![call("apply_edits", ToolState::Running)]));
+        assert!(began(vec![call(
+            "mcp__moshionly__import_image",
+            ToolState::Succeeded
+        )]));
     }
 
     #[test]
