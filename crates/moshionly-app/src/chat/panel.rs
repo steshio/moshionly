@@ -6,16 +6,17 @@
 //! frame is drawn.
 
 use egui::{
-    Align, Align2, Color32, Layout, Popup, PopupCloseBehavior, Rect, ScrollArea, Sense, Ui,
-    UiBuilder, Vec2, pos2,
+    Align, Align2, Color32, Key, Layout, Modifiers, Popup, PopupCloseBehavior, Rect, ScrollArea,
+    Sense, Stroke, Ui, UiBuilder, Vec2, pos2,
 };
-use moshionly_ai::{ImageData, ProviderStatus, ToolTransport};
+use moshionly_ai::{Effort, ImageData, ProviderStatus, ToolTransport};
 
 use super::Queued;
 use super::composer::{self, ComposerLayout, ComposerReport};
 use super::controller::{Controller, ModelList};
 use super::images::ImageCache;
 use super::messages::{self, ListAction};
+use super::picker::{self, Origin, PickerState, SheetView};
 use crate::theme::{Theme, icons};
 use crate::widgets::{
     IconButton, MenuItem, divider, empty_state, menu_heading, menu_separator, paint, popup_frame,
@@ -29,8 +30,8 @@ pub enum PanelAction {
     Close,
     /// Start a new conversation.
     NewChat,
-    /// Open the AI settings.
-    OpenSettings,
+    /// Open the AI settings, at one AI's details when it is named.
+    OpenSettings(Option<String>),
     /// Send this text with the attached pictures.
     Send(String),
     /// Stop the answer that is arriving.
@@ -41,6 +42,30 @@ pub enum PanelAction {
     SelectProvider(String),
     /// Use this model of the selected provider (`None` for its default).
     SelectModel(Option<String>),
+    /// Use this model of this AI (`None` for the AI's default) from the next
+    /// message on, and close the sheet.
+    Pick {
+        /// The AI.
+        provider: String,
+        /// Its model.
+        model: Option<String>,
+    },
+    /// Star the model, or take its star away.
+    ToggleFavorite {
+        /// The AI.
+        provider: String,
+        /// Its model.
+        model: Option<String>,
+        /// The name to show it under.
+        name: String,
+    },
+    /// Think as much as this for the selected AI (`None` for its own
+    /// default).
+    SetEffort(Option<Effort>),
+    /// Ask this AI for its models, unless that was done.
+    LoadModels(String),
+    /// Ask this AI for its models again after they could not be listed.
+    RetryModels(String),
     /// Hold this message, with the pictures attached, until the answer that
     /// is arriving ends.
     Queue(String),
@@ -66,6 +91,10 @@ pub struct PanelState {
     pub composer: ComposerReport,
     /// The box is to be given the keyboard in the next frame.
     pub focus_box: bool,
+    /// The model chip is to be given the keyboard in the next frame.
+    pub focus_chip: bool,
+    /// The model picker.
+    pub picker: PickerState,
 }
 
 /// The least height the conversation keeps, in points: the line under the
@@ -93,6 +122,8 @@ pub struct PanelView<'a> {
     pub queued: Option<&'a Queued>,
     /// The name of the artboard the AI is working on, when it has one.
     pub artboard: Option<&'a str>,
+    /// Whether a dialog, such as the AI settings, is open over the window.
+    pub dialog_open: bool,
 }
 
 /// Draws the whole panel into `ui`'s available rectangle.
@@ -104,6 +135,7 @@ pub fn panel(
 ) -> Vec<PanelAction> {
     let mut actions = Vec::new();
     let panel_height = ui.available_height();
+    keys(ui, view.state, view.dialog_open);
     header(ui, controller, &mut actions);
     divider(ui);
 
@@ -111,7 +143,7 @@ pub fn panel(
     let box_w = (rest.width() - composer::MARGIN * 2.0).max(40.0);
     let context = composer::context_height(box_w, view.attachments.len());
     let layout = ComposerLayout::compute(ui, box_w, panel_height, view.draft, context);
-    let stack = Stack::new(ui, controller, &view, &layout, rest.height());
+    let stack = Stack::new(ui, controller, &view, &layout, rest.height(), panel_height);
     let composer_top = (rest.bottom() - stack.height()).max(rest.top());
     let body = Rect::from_min_max(rest.min, pos2(rest.right(), composer_top));
     let composer = Rect::from_min_max(pos2(rest.left(), composer_top), rest.max);
@@ -174,7 +206,7 @@ fn header(ui: &mut Ui, controller: &Controller, actions: &mut Vec<PanelAction>) 
         )
         .clicked()
     {
-        actions.push(PanelAction::OpenSettings);
+        actions.push(PanelAction::OpenSettings(None));
     }
     let can_start_over = !controller.conversation().is_empty();
     let new_chat = buttons.add_enabled(
@@ -329,7 +361,7 @@ fn picker_menu(ui: &mut Ui, controller: &Controller, actions: &mut Vec<PanelActi
         .add(MenuItem::new("AI settings…").icon(icons::GEAR_SIX))
         .clicked()
     {
-        actions.push(PanelAction::OpenSettings);
+        actions.push(PanelAction::OpenSettings(None));
     }
 }
 
@@ -393,7 +425,7 @@ fn body_contents(
                 Sense::hover(),
             );
             match action {
-                Some(ListAction::OpenSettings) => actions.push(PanelAction::OpenSettings),
+                Some(ListAction::OpenSettings) => actions.push(PanelAction::OpenSettings(None)),
                 Some(ListAction::TryAgain) => actions.push(PanelAction::TryAgain),
                 None => {}
             }
@@ -438,7 +470,7 @@ fn empty_body(
                 Some("Set up AI"),
             );
             if set_up.is_some_and(|response| response.clicked()) {
-                actions.push(PanelAction::OpenSettings);
+                actions.push(PanelAction::OpenSettings(None));
             }
         }
         return;
@@ -497,6 +529,10 @@ struct Stack {
     queue: f32,
     below: f32,
     box_h: f32,
+    /// The sheet is open and the box is as tall as it.
+    open: bool,
+    /// The height of the whole tab.
+    tab_h: f32,
 }
 
 impl Stack {
@@ -506,8 +542,23 @@ impl Stack {
         view: &PanelView<'_>,
         layout: &ComposerLayout,
         room: f32,
+        tab: f32,
     ) -> Self {
         let theme = Theme::of(ui);
+        if view.state.picker.open {
+            // The box grows upward into the sheet and takes all the room it
+            // may, the conversation is covered.
+            let box_h = (room - composer::MARGIN * 2.0)
+                .clamp(composer::TOOLBAR_H + 80.0, picker::BOX_MAX_H);
+            return Self {
+                notice: 0.0,
+                queue: 0.0,
+                below: 0.0,
+                box_h,
+                open: true,
+                tab_h: tab,
+            };
+        }
         let busy = controller.is_busy();
         let notice = if view.notice.is_some() {
             theme.size.control
@@ -531,6 +582,8 @@ impl Stack {
             queue,
             below: 0.0,
             box_h: layout.total_h,
+            open: false,
+            tab_h: tab,
         };
         // The line under the box goes first when the conversation would
         // be squeezed under 96 points.
@@ -547,8 +600,62 @@ impl Stack {
     }
 }
 
+/// The keys that belong to the whole panel, and Escape for the sheet.
+/// They are taken before anything is drawn, so that a key is spent once.
+fn keys(ui: &mut Ui, state: &mut PanelState, dialog_open: bool) {
+    let box_id = composer::text_id(ui);
+    let search_id = picker::search_id(ui);
+    let chip_id = picker::chip_id(ui);
+    // Escape closes the sheet, or clears its search. It is spent there.
+    if state.picker.open && picker::escape(ui, &mut state.picker) {
+        let origin = state.picker.close();
+        give_back(state, origin);
+    }
+    if dialog_open {
+        return;
+    }
+    // The other keys wait while another field is being typed into.
+    let ctx = ui.ctx().clone();
+    let focused = ctx.memory(|m| m.focused());
+    let elsewhere =
+        ctx.text_edit_focused() && focused != Some(box_id) && focused != Some(search_id);
+    if elsewhere {
+        return;
+    }
+    if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::M)) {
+        if state.picker.open {
+            let origin = state.picker.close();
+            give_back(state, origin);
+        } else {
+            let origin = if focused == Some(box_id) {
+                Origin::Box
+            } else if focused == Some(chip_id) {
+                Origin::Chip
+            } else {
+                Origin::Nowhere
+            };
+            state.picker.open(origin);
+        }
+    }
+    if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::L)) {
+        if state.picker.open {
+            state.picker.close();
+        }
+        state.focus_box = true;
+    }
+}
+
+/// Gives the keyboard back to where it was when the sheet opened.
+fn give_back(state: &mut PanelState, origin: Origin) {
+    match origin {
+        Origin::Box => state.focus_box = true,
+        Origin::Chip => state.focus_chip = true,
+        Origin::Nowhere => {}
+    }
+}
+
 /// The part of the panel under the conversation: the box and what hangs
-/// on it.
+/// on it, or the open sheet and the box's row of buttons.
 #[allow(clippy::too_many_arguments)]
 fn composer_area(
     ui: &mut Ui,
@@ -564,6 +671,7 @@ fn composer_area(
     let c = &theme.color;
     let busy = controller.is_busy();
     let selected = controller.selected();
+    let open = stack.open;
     let mut top = area.top() + composer::MARGIN;
     let left = area.left() + composer::MARGIN;
     let box_w = area.width() - composer::MARGIN * 2.0;
@@ -578,13 +686,13 @@ fn composer_area(
         })
     });
     // A note above the box, such as a picture that could not be attached.
-    if let Some(note) = view.notice {
+    if let Some(note) = view.notice.filter(|_| !open) {
         let line = Rect::from_min_size(pos2(left, top), Vec2::new(box_w, theme.size.control));
         notice(ui, line, note);
         top += stack.notice;
     }
     // The message waiting for its turn.
-    if let Some(queued) = view.queued {
+    if let Some(queued) = view.queued.filter(|_| !open) {
         let card = Rect::from_min_size(pos2(left, top), Vec2::new(box_w, composer::QUEUE_CARD_H));
         match composer::queue_card(ui, card, queued, !busy) {
             Some(composer::QueueChoice::Edit) => actions.push(PanelAction::EditQueued),
@@ -595,39 +703,69 @@ fn composer_area(
         top += stack.queue;
     }
 
-    let rect = Rect::from_min_size(pos2(left, top), Vec2::new(box_w, layout.total_h));
-    let hint = match (selected, busy) {
-        (_, true) => "Type your next message. It sends when this answer ends.".to_owned(),
-        (Some(_), false) => "Describe a change, e.g. make the title fade in".to_owned(),
-        (None, false) => "Type your idea. It waits here.".to_owned(),
-    };
-    let events = composer::draw_box(
-        ui,
-        rect,
-        layout,
-        composer::BoxInputs {
-            draft: view.draft,
-            hint: &hint,
-            attachments: view.attachments,
-            busy,
-            focus: std::mem::take(&mut view.state.focus_box),
-        },
-        images,
-        actions,
-        &mut view.state.composer,
-    );
-
-    // The row of buttons under the text.
+    let height = if open { stack.box_h } else { layout.total_h };
+    let rect = Rect::from_min_size(pos2(left, top), Vec2::new(box_w, height));
     let toolbar = Rect::from_min_max(
         pos2(rect.left(), rect.bottom() - composer::TOOLBAR_H),
         rect.max,
     );
+    let mut events = composer::BoxEvents::default();
+    if open {
+        // The sheet is the box grown upward.
+        paint::shadows(ui.painter(), rect, theme.radius.md, &[theme.shadow.popup]);
+        paint::panel(
+            ui.painter(),
+            rect,
+            theme.radius.md,
+            c.raised,
+            Stroke::new(1.0, c.border_strong),
+        );
+        let sheet = Rect::from_min_max(rect.min, pos2(rect.right(), toolbar.top()));
+        let sheet_view = SheetView {
+            tab_h: stack.tab_h,
+            busy,
+        };
+        picker::sheet(
+            ui,
+            sheet,
+            &mut view.state.picker,
+            controller,
+            &sheet_view,
+            actions,
+        );
+        ui.painter()
+            .hline(rect.x_range().shrink(1.0), toolbar.top(), theme.hairline());
+    } else {
+        let hint = match (selected, busy) {
+            (_, true) => "Type your next message. It sends when this answer ends.".to_owned(),
+            (Some(_), false) => "Describe a change, e.g. make the title fade in".to_owned(),
+            (None, false) => "Type your idea. It waits here.".to_owned(),
+        };
+        events = composer::draw_box(
+            ui,
+            rect,
+            layout,
+            composer::BoxInputs {
+                draft: view.draft,
+                hint: &hint,
+                attachments: view.attachments,
+                busy,
+                focus: std::mem::take(&mut view.state.focus_box),
+            },
+            images,
+            actions,
+            &mut view.state.composer,
+        );
+    }
+
+    // The row of buttons under the text: the paperclip, the model, and send.
     let button_rect = |x: f32| {
         Rect::from_min_size(
             pos2(x, toolbar.center().y - composer::BUTTON / 2.0),
             Vec2::splat(composer::BUTTON),
         )
     };
+    let mut chip_left = rect.left() + 8.0;
     if view.can_attach {
         let images_ok = selected.is_none_or(|status| status.capabilities.images);
         let tip = match selected {
@@ -636,18 +774,19 @@ fn composer_area(
             }
             _ => "Attach a picture".to_owned(),
         };
-        if composer::attach_button(ui, button_rect(rect.left() + 4.0), images_ok, &tip) {
+        if composer::attach_button(ui, button_rect(rect.left() + 4.0), images_ok && !open, &tip) {
             actions.push(PanelAction::Attach);
         }
+        chip_left = rect.left() + 4.0 + composer::BUTTON + 4.0;
     }
+    let send_rect = button_rect(rect.right() - 6.0 - composer::BUTTON);
+    let mut right_edge = send_rect.left() - 4.0;
     if let Some(note) = &mcp_note {
         let warning = Rect::from_center_size(
-            pos2(
-                rect.left() + 4.0 + composer::BUTTON * 1.5 + 2.0,
-                toolbar.center().y,
-            ),
+            pos2(right_edge - theme.size.control / 2.0, toolbar.center().y),
             Vec2::splat(theme.size.control),
         );
+        right_edge = warning.left() - 2.0;
         let response = ui.interact(
             warning,
             ui.make_persistent_id("chat-mcp-note"),
@@ -662,7 +801,21 @@ fn composer_area(
         );
         tooltip(response, note, None);
     }
-    let send_rect = button_rect(rect.right() - 6.0 - composer::BUTTON);
+    let label = picker::chip_label(controller);
+    let chip_id = picker::chip_id(ui);
+    if std::mem::take(&mut view.state.focus_chip) {
+        ui.memory_mut(|m| m.request_focus(chip_id));
+    }
+    let chip = picker::chip(ui, toolbar, chip_left, right_edge - chip_left, &label, open);
+    if chip.clicked() {
+        if open {
+            let origin = view.state.picker.close();
+            give_back(view.state, origin);
+        } else {
+            view.state.picker.open(Origin::Chip);
+        }
+    }
+
     let has_content = !view.draft.trim().is_empty() || !view.attachments.is_empty();
     let mut send_clicked = false;
     if busy {
@@ -670,7 +823,22 @@ fn composer_area(
             actions.push(PanelAction::Stop);
         }
     } else {
-        send_clicked = composer::send_button(ui, send_rect, selected.is_some() && has_content);
+        let ready = selected.is_some() && has_content && !open;
+        send_clicked = composer::send_button(ui, send_rect, ready);
+    }
+
+    // A press anywhere outside the box closes the sheet, and goes on to
+    // whatever it pressed.
+    if open
+        && let Some(position) = ui.input(|i| {
+            i.pointer
+                .any_pressed()
+                .then(|| i.pointer.interact_pos())
+                .flatten()
+        })
+        && !rect.contains(position)
+    {
+        view.state.picker.close();
     }
 
     // The line under the box.

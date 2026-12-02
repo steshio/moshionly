@@ -111,6 +111,11 @@ fn wait_until(chat: &mut Chat, done: impl Fn(&Chat) -> bool) {
 /// of a picture of `size`, with the canvas colour left of it when the
 /// picture is wider than the panel.
 fn render(name: &str, size: Vec2, make: impl Fn() -> (Chat, Tools, NodeId)) {
+    render_at(name, size, PANEL.x, make);
+}
+
+/// Like [`render`], with a panel `panel_width` wide.
+fn render_at(name: &str, size: Vec2, panel_width: f32, make: impl Fn() -> (Chat, Tools, NodeId)) {
     if !can_render() {
         return;
     }
@@ -120,7 +125,7 @@ fn render(name: &str, size: Vec2, make: impl Fn() -> (Chat, Tools, NodeId)) {
         let (path, image) = snapshot(name, size, variant, |ui| {
             frame += 1;
             let full = ui.max_rect();
-            let panel = Rect::from_min_max(pos2(full.right() - PANEL.x, full.top()), full.max);
+            let panel = Rect::from_min_max(pos2(full.right() - panel_width, full.top()), full.max);
             if panel.left() > full.left() {
                 let canvas = Rect::from_min_max(full.min, pos2(panel.left(), full.bottom()));
                 ui.painter()
@@ -260,6 +265,65 @@ fn chat_streaming_with_tools() {
                 .is_some_and(|answer| answer.tool_calls().count() == 1)
         });
         (chat, tools, artboard)
+    });
+}
+
+/// The chat as the model picker is seen: Claude Code and the Anthropic API
+/// ready, one model starred, another AI not ready.
+fn picker_chat(effort: bool) -> (Chat, Tools, NodeId) {
+    let claude = ScriptedProvider::new("claude-code", Vec::new()).with_models(vec![
+        ModelInfo::new("default", "Default (as set in Claude Code)"),
+        ModelInfo::new("opus", "Opus"),
+        ModelInfo::new("sonnet", "Sonnet"),
+        ModelInfo::new("haiku", "Haiku"),
+    ]);
+    let api = ScriptedProvider::new("anthropic", Vec::new()).with_models(vec![
+        ModelInfo::new("claude-opus-5-5", "Claude Opus 5.5"),
+        ModelInfo::new("claude-sonnet-5-5", "Claude Sonnet 5.5"),
+        ModelInfo::new("claude-haiku-5-5", "Claude Haiku 5.5"),
+    ]);
+    let mut ready = statuses(&["claude-code", "anthropic"]);
+    ready
+        .iter_mut()
+        .for_each(|s| s.key_stored = s.info.id == "anthropic");
+    if effort {
+        ready = moshionly_app::chat::testing::offering_effort(ready, &["claude-code", "anthropic"]);
+    }
+    let mut chat = chat(
+        ScriptedSource::new(ready)
+            .with_provider(claude)
+            .with_provider(api),
+    );
+    chat.controller_mut()
+        .select("anthropic", Some("claude-sonnet-5-5".into()));
+    chat.controller_mut()
+        .toggle_favorite("anthropic", Some("claude-sonnet-5-5"), "Sonnet 5.5");
+    chat.controller_mut()
+        .toggle_favorite("anthropic", Some("claude-opus-5-5"), "Opus 5.5");
+    assert!(chat.controller_mut().settle(WAIT));
+    chat.controller_mut().ensure_models("claude-code");
+    assert!(chat.controller_mut().settle(WAIT));
+    chat.open_model_picker();
+    let (tools, artboard, _) = document();
+    (chat, tools, artboard)
+}
+
+#[test]
+fn chat_picker_320() {
+    render("chat-picker-320", vec2(320.0, 640.0), || picker_chat(false));
+}
+
+#[test]
+fn chat_picker_480() {
+    render_at("chat-picker-480", vec2(480.0, 640.0), 480.0, || {
+        picker_chat(true)
+    });
+}
+
+#[test]
+fn chat_picker_short() {
+    render_at("chat-picker-280x380", vec2(280.0, 380.0), 280.0, || {
+        picker_chat(true)
     });
 }
 

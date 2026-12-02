@@ -62,6 +62,7 @@
 //! - The panel itself (`panel`, `messages`), the AI settings dialog
 //!   (`settings_view`) and the picture cache (`images`).
 
+mod catalog;
 mod composer;
 pub mod controller;
 pub mod conversation;
@@ -71,6 +72,7 @@ pub mod help;
 mod images;
 mod messages;
 mod panel;
+mod picker;
 mod settings_view;
 pub mod source;
 pub mod testing;
@@ -242,6 +244,16 @@ impl Chat {
         &mut self.draft
     }
 
+    /// Opens the model picker, as pressing the model button does.
+    pub fn open_model_picker(&mut self) {
+        self.panel.picker.open(picker::Origin::Nowhere);
+    }
+
+    /// Whether the model picker is open.
+    pub fn is_model_picker_open(&self) -> bool {
+        self.panel.picker.open
+    }
+
     /// The message waiting for the answer that is arriving to end, if any.
     pub fn queued(&self) -> Option<&Queued> {
         self.queued.as_ref()
@@ -345,6 +357,7 @@ impl Chat {
             notice: self.notice.as_deref(),
             queued: self.queued.as_ref(),
             artboard: artboard.as_deref(),
+            dialog_open: self.settings_open,
         };
         let actions = panel::panel(ui, &self.controller, view, &mut self.images);
         for action in actions {
@@ -389,7 +402,13 @@ impl Chat {
         match action {
             PanelAction::Close => output.close = true,
             PanelAction::NewChat => self.new_conversation(),
-            PanelAction::OpenSettings => self.open_settings(),
+            PanelAction::OpenSettings(provider) => {
+                self.panel.picker.close();
+                self.open_settings();
+                if let Some(provider) = provider {
+                    self.expand_in_settings(Some(&provider));
+                }
+            }
             PanelAction::Send(text) => {
                 // A refusal is shown as the notice; the text goes back in the box.
                 let _ = self.send(&text, inputs);
@@ -418,6 +437,46 @@ impl Chat {
             PanelAction::RemoveQueued => self.queued = None,
             PanelAction::SendQueued => self.send_queued(inputs),
             PanelAction::Note(text) => self.say(text),
+            PanelAction::Pick { provider, model } => {
+                let before = self
+                    .controller
+                    .selected()
+                    .map(|status| status.info.id.clone());
+                self.controller.select(&provider, model);
+                self.panel.picker.close();
+                self.panel.focus_box = true;
+                let after = self
+                    .controller
+                    .selected()
+                    .map(|status| status.info.name.clone());
+                if before.as_deref() != Some(provider.as_str())
+                    && !self.controller.conversation().is_empty()
+                    && let Some(name) = after
+                {
+                    self.say(format!(
+                        "Switched to {name}. It reads this chat as plain text."
+                    ));
+                }
+            }
+            PanelAction::ToggleFavorite {
+                provider,
+                model,
+                name,
+            } => {
+                self.controller
+                    .toggle_favorite(&provider, model.as_deref(), &name);
+            }
+            PanelAction::SetEffort(effort) => {
+                if let Some(id) = self
+                    .controller
+                    .selected()
+                    .map(|status| status.info.id.clone())
+                {
+                    self.controller.set_effort(&id, effort);
+                }
+            }
+            PanelAction::LoadModels(id) => self.controller.ensure_models(&id),
+            PanelAction::RetryModels(id) => self.controller.retry_models(&id),
             PanelAction::Attach => self.pick_attachments(inputs, output),
             PanelAction::RemoveAttachment(index) => {
                 if index < self.attachments.len() {

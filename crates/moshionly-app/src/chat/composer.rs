@@ -161,9 +161,9 @@ pub struct ComposerReport {
     pub focused: bool,
 }
 
-/// The id of the text field.
-pub fn text_id(ui: &Ui) -> egui::Id {
-    ui.make_persistent_id("chat-composer")
+/// The id of the text field. It is the same wherever it is asked for.
+pub fn text_id(_ui: &Ui) -> egui::Id {
+    egui::Id::unique("chat-composer")
 }
 
 impl Default for ComposerReport {
@@ -531,7 +531,13 @@ pub fn attach_button(ui: &mut Ui, rect: Rect, enabled: bool, tip: &str) -> bool 
 pub fn send_button(ui: &mut Ui, rect: Rect, ready: bool) -> bool {
     let theme = Theme::of(ui);
     let c = &theme.color;
-    let response = ui.interact(rect, ui.make_persistent_id("chat-send"), Sense::click());
+    // A button with nothing to send is inert: the keyboard passes it by.
+    let sense = if ready {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let response = ui.interact(rect, ui.make_persistent_id("chat-send"), sense);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ready, "Send"));
     let (fill, ink) = if !ready {
         (c.well_hover, c.text_secondary)
