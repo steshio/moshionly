@@ -65,6 +65,8 @@ pub enum PanelAction {
     LoadModels(String),
     /// Ask this AI for its models again after they could not be listed.
     RetryModels(String),
+    /// Put this text in the box and give it the keyboard, without sending.
+    Fill(String),
     /// Hold this message, with the pictures attached, until the answer that
     /// is arriving ends.
     Queue(String),
@@ -96,6 +98,14 @@ pub struct PanelState {
     pub picker: PickerState,
     /// The header and its menu.
     pub header: HeaderState,
+    /// The conversation is scrolled up from its newest text.
+    pub scrolled_up: bool,
+    /// New text arrived while it was scrolled up.
+    pub new_text: bool,
+    /// The conversation's height at the last look.
+    pub content_height: f32,
+    /// The conversation is to be taken to its newest text.
+    pub scroll_to_bottom: bool,
 }
 
 /// The least height the conversation keeps, in points: the line under the
@@ -171,8 +181,20 @@ pub fn panel(
 
     ui.scope_builder(UiBuilder::new().max_rect(body).id_salt("chat-body"), |ui| {
         ui.set_clip_rect(body.intersect(ui.clip_rect()));
-        body_contents(ui, controller, &view, images, &mut actions);
+        body_contents(
+            ui,
+            controller,
+            view.has_selection,
+            &mut *view.state,
+            images,
+            &mut actions,
+        );
     });
+    if view.state.scrolled_up && !view.state.picker.open && jump_pill(ui, body, view.state) {
+        view.state.scroll_to_bottom = true;
+        view.state.scrolled_up = false;
+        view.state.new_text = false;
+    }
     ui.scope_builder(
         UiBuilder::new()
             .max_rect(composer)
@@ -194,22 +216,35 @@ pub fn panel(
     actions
 }
 
+/// How near the bottom the conversation has to be to follow new text, in
+/// points.
+const FOLLOW_WITHIN: f32 = 60.0;
+
 /// The conversation, or what to show before there is one.
 fn body_contents(
     ui: &mut Ui,
     controller: &Controller,
-    view: &PanelView<'_>,
+    has_selection: bool,
+    state: &mut PanelState,
     images: &mut ImageCache,
     actions: &mut Vec<PanelAction>,
 ) {
     let theme = Theme::of(ui);
     let conversation = controller.conversation();
     if conversation.is_empty() {
+        state.scrolled_up = false;
+        state.new_text = false;
         ui.add_space(theme.space.xl);
-        empty_body(ui, controller, view, actions);
+        empty_body(ui, controller, has_selection, actions);
         return;
     }
-    ScrollArea::vertical()
+    let to_bottom = std::mem::take(&mut state.scroll_to_bottom);
+    let idle = !controller.is_busy();
+    // The list follows its newest text unless the person is scrolling or
+    // has scrolled up from it.
+    let scrolling = ui.input(|input| input.smooth_scroll_delta != Vec2::ZERO);
+    let follow = (!state.scrolled_up && !scrolling) || to_bottom;
+    let output = ScrollArea::vertical()
         .id_salt("chat-messages")
         .auto_shrink([false, false])
         .stick_to_bottom(true)
@@ -228,18 +263,91 @@ fn body_contents(
                     .layout(Layout::top_down(Align::Min)),
             );
             inner.spacing_mut().item_spacing.y = 0.0;
-            let action = messages::message_list(&mut inner, conversation.messages(), images);
+            let action = messages::message_list(&mut inner, conversation.messages(), images, idle);
             let used = inner.min_rect();
             ui.allocate_rect(
                 Rect::from_min_max(top.min, pos2(top.right(), used.bottom() + theme.space.lg)),
                 Sense::hover(),
             );
+            if follow {
+                ui.scroll_to_cursor(Some(Align::BOTTOM));
+            }
             match action {
                 Some(ListAction::OpenSettings) => actions.push(PanelAction::OpenSettings(None)),
                 Some(ListAction::TryAgain) => actions.push(PanelAction::TryAgain),
                 None => {}
             }
         });
+    // The list follows new text only while it is near the bottom. Scrolled
+    // up, it stays where it is and the pill offers the way back.
+    let below =
+        output.content_size.y - output.state.clamped_offset().y - output.inner_rect.height();
+    let up = below > FOLLOW_WITHIN && !to_bottom;
+    if up && state.scrolled_up && output.content_size.y > state.content_height + 0.5 {
+        state.new_text = true;
+    }
+    if !up {
+        state.new_text = false;
+    }
+    state.scrolled_up = up;
+    state.content_height = output.content_size.y;
+}
+
+/// The pill that takes the conversation to its newest text, centred above
+/// the box. True when it was pressed.
+fn jump_pill(ui: &mut Ui, body: Rect, state: &PanelState) -> bool {
+    let theme = Theme::of(ui);
+    let c = &theme.color;
+    let pill = Rect::from_center_size(
+        pos2(body.center().x, body.bottom() - theme.space.md - 14.0),
+        Vec2::new(132.0, 28.0),
+    );
+    let id = ui.make_persistent_id("chat-jump");
+    let response = ui.interact(pill, id, Sense::click());
+    let name = if state.new_text {
+        "Jump to latest. New text arrived"
+    } else {
+        "Jump to latest"
+    };
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
+    paint::shadows(ui.painter(), pill, theme.radius.full, &[theme.shadow.popup]);
+    let fill = if response.hovered() {
+        c.well_hover
+    } else {
+        c.raised
+    };
+    paint::panel(
+        ui.painter(),
+        pill,
+        theme.radius.full,
+        fill,
+        Stroke::new(1.0, c.border_strong),
+    );
+    if response.has_focus() {
+        paint::focus_ring(ui.painter(), pill, 14.0, c.focus_ring);
+    }
+    icons::paint(
+        ui.painter(),
+        pos2(pill.left() + 16.0, pill.center().y),
+        icons::ARROW_DOWN,
+        14.0,
+        c.text,
+    );
+    paint::text_in(
+        ui,
+        Rect::from_min_max(pos2(pill.left() + 28.0, pill.top()), pill.max),
+        Align2::LEFT_CENTER,
+        "Jump to latest",
+        theme.small_medium(),
+        c.text,
+    );
+    if state.new_text {
+        ui.painter()
+            .circle_filled(pos2(pill.right() - 10.0, pill.top() + 6.0), 3.0, c.accent);
+    }
+    // End takes the pill's place while the keyboard is on it.
+    let end = response.has_focus() && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::End));
+    response.clicked() || end
 }
 
 /// Before the first message: a welcome with suggestions, a note that the
@@ -247,7 +355,7 @@ fn body_contents(
 fn empty_body(
     ui: &mut Ui,
     controller: &Controller,
-    view: &PanelView<'_>,
+    has_selection: bool,
     actions: &mut Vec<PanelAction>,
 ) {
     let theme = Theme::of(ui);
@@ -308,9 +416,9 @@ fn empty_body(
             .layout(Layout::top_down(Align::Min)),
     );
     list.spacing_mut().item_spacing.y = theme.space.sm;
-    for prompt in suggestions(view.has_selection) {
+    for prompt in suggestions(has_selection) {
         if messages::suggestion(&mut list, prompt).clicked() {
-            actions.push(PanelAction::Send(prompt.to_owned()));
+            actions.push(PanelAction::Fill(prompt.to_owned()));
         }
     }
 }

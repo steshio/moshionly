@@ -29,11 +29,14 @@ pub enum ListAction {
 /// The longest tool input shown when a chip is opened, in characters.
 const MAX_INPUT_CHARS: usize = 1500;
 
-/// Draws every message, top to bottom, in the full width of `ui`.
+/// Draws every message, top to bottom, in the full width of `ui`. `idle` is
+/// true when no answer is arriving, which is when the newest answer can be
+/// asked for again.
 pub fn message_list(
     ui: &mut Ui,
     messages: &[Message],
     images: &mut ImageCache,
+    idle: bool,
 ) -> Option<ListAction> {
     let theme = Theme::of(ui);
     let mut action = None;
@@ -47,7 +50,7 @@ pub fn message_list(
                 person_message(ui, message, images);
                 None
             }
-            Author::Assistant => answer(ui, message, index == last, images),
+            Author::Assistant => answer(ui, message, index == last, idle, images),
         };
         action = action.or(found);
     }
@@ -101,11 +104,13 @@ fn answer(
     ui: &mut Ui,
     message: &Message,
     is_last: bool,
+    idle: bool,
     images: &mut ImageCache,
 ) -> Option<ListAction> {
     let theme = Theme::of(ui);
     let c = &theme.color;
     let mut action = None;
+    let answer_top = ui.cursor().top();
     let running = message.is_running();
     let name = message.provider.as_deref().unwrap_or("The AI");
     let last_part = message.parts.len().saturating_sub(1);
@@ -175,6 +180,116 @@ fn answer(
             let again =
                 TextButton::new(help::remedy_label(Remedy::TryAgain)).kind(ButtonKind::Secondary);
             if ui.add(again).clicked() {
+                action = Some(ListAction::TryAgain);
+            }
+        }
+    }
+    // Copy it, and for the newest answer ask for it again.
+    if !running && !message.text().trim().is_empty() {
+        let can_retry = is_last && idle && message.errors().next().is_none();
+        let found = message_actions(ui, message, answer_top, is_last, can_retry);
+        action = action.or(found);
+    }
+    action
+}
+
+/// How long the check mark stays on the copy button, in seconds.
+const COPIED_SECONDS: f64 = 1.5;
+
+/// The small buttons under an answer: copy it, and for the newest answer
+/// try again. They show while the pointer is over the answer or the
+/// keyboard is on one of them, and quietly always under the newest answer.
+fn message_actions(
+    ui: &mut Ui,
+    message: &Message,
+    answer_top: f32,
+    is_last: bool,
+    can_retry: bool,
+) -> Option<ListAction> {
+    let theme = Theme::of(ui);
+    let c = &theme.color;
+    let (row, _) = ui.allocate_exact_size(
+        Vec2::new(ui.available_width(), theme.size.control + theme.space.xs),
+        Sense::hover(),
+    );
+    let whole = Rect::from_min_max(
+        egui::pos2(row.left(), answer_top),
+        egui::pos2(row.right(), row.bottom()),
+    );
+    let over = ui.rect_contains_pointer(whole);
+    let now = ui.input(|input| input.time);
+    let copied_key = ui.make_persistent_id(("chat-copied", message.id));
+    let copied = ui
+        .data(|d| d.get_temp::<f64>(copied_key))
+        .is_some_and(|until| until > now);
+    if copied {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(200));
+    }
+    let mut action = None;
+    let buttons: &[(&str, &str, &str, bool)] = &[
+        ("Copy answer", "Copy answer", icons::COPY, true),
+        (
+            "Try again",
+            "Try again. Changes already made stay.",
+            icons::ARROW_CLOCKWISE,
+            can_retry,
+        ),
+    ];
+    let mut x = row.left();
+    for (index, (name, tip, icon, shown)) in buttons.iter().enumerate() {
+        if !shown {
+            continue;
+        }
+        let rect = Rect::from_min_size(
+            egui::pos2(x, row.top() + theme.space.xs / 2.0),
+            Vec2::splat(theme.size.control),
+        );
+        x += theme.size.control + theme.space.xxs;
+        let response = ui.interact(
+            rect,
+            ui.make_persistent_id(("chat-message-action", message.id, index)),
+            Sense::click(),
+        );
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, *name));
+        let emphasis = if over || response.has_focus() || response.hovered() {
+            1.0
+        } else if is_last {
+            0.5
+        } else {
+            0.0
+        };
+        if emphasis > 0.0 {
+            if response.hovered() {
+                ui.painter()
+                    .rect_filled(rect, theme.radius.sm, c.well_hover);
+            }
+            if response.has_focus() {
+                paint::focus_ring(ui.painter(), rect, theme.radius.sm, c.focus_ring);
+            }
+            let (glyph, ink) = if index == 0 && copied {
+                (icons::CHECK, c.success)
+            } else {
+                (*icon, c.text_secondary)
+            };
+            icons::paint(
+                ui.painter(),
+                rect.center(),
+                glyph,
+                theme.size.icon - 2.0,
+                ink.gamma_multiply(emphasis),
+            );
+        }
+        let clicked = response.clicked();
+        if emphasis > 0.0 {
+            crate::widgets::tooltip(response, tip, None);
+        }
+        if clicked {
+            if index == 0 {
+                ui.ctx().copy_text(message.text());
+                ui.data_mut(|d| d.insert_temp(copied_key, now + COPIED_SECONDS));
+                ui.ctx().request_repaint();
+            } else {
                 action = Some(ListAction::TryAgain);
             }
         }

@@ -180,7 +180,7 @@ fn stop_ends_a_running_answer() {
 }
 
 #[test]
-fn a_suggestion_is_sent_when_clicked() {
+fn a_starter_fills_the_box_and_waits_for_enter() {
     let provider = ScriptedProvider::new("anthropic", vec![Step::text("It holds one artboard.")]);
     let mut harness = harness(
         ready(&["anthropic"]).with_provider(provider.clone()),
@@ -189,6 +189,16 @@ fn a_suggestion_is_sent_when_clicked() {
     harness
         .get_by_label("Describe what is on this artboard")
         .click();
+    harness.run_steps(3);
+    // Nothing was sent: the text is in the box, which has the keyboard.
+    assert!(provider.requests().is_empty());
+    assert_eq!(
+        harness.state_mut().chat.draft_mut().as_str(),
+        "Describe what is on this artboard"
+    );
+    assert!(harness.get_by_label("Message").is_focused());
+
+    harness.key_press(Key::Enter);
     settle(&mut harness, |state| {
         idle(state) && !state.chat.controller().conversation().is_empty()
     });

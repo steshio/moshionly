@@ -421,6 +421,8 @@ impl Chat {
                 self.notice = None;
                 // Leaving the selection out lasts for one message.
                 self.selection_off = false;
+                // A message sent is always followed to its answer.
+                self.panel.scroll_to_bottom = true;
             }
             Err(error) => {
                 if self.draft.trim().is_empty() {
@@ -465,6 +467,10 @@ impl Chat {
                 self.notice = result
                     .err()
                     .map(|error| controller::sentence(&error.to_string()));
+            }
+            PanelAction::Fill(text) => {
+                self.draft = text;
+                self.panel.focus_box = true;
             }
             PanelAction::Queue(text) => {
                 let images = std::mem::take(&mut self.attachments);
