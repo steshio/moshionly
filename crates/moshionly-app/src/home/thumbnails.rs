@@ -14,11 +14,17 @@
 //! time its file last changed: a project is drawn once, and again only once
 //! it has been saved. The pictures of projects no longer listed are
 //! removed.
+//!
+//! A queued picture whose card is no longer on screen when its turn comes is
+//! skipped, and only [`MOST_TEXTURES`] pictures are kept in the window's
+//! memory: the ones shown least recently are let go (and come back quickly
+//! from the cache folder).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use egui::{ColorImage, Context, TextureHandle, TextureOptions};
@@ -31,6 +37,10 @@ pub const THUMBNAIL_SIZE: f64 = 480.0;
 
 /// The cache folder's subfolder for thumbnails.
 const FOLDER: &str = "thumbnails";
+
+/// The most pictures kept as textures at once. A card on screen always
+/// keeps its picture, so this is a floor on what a very big window shows.
+pub const MOST_TEXTURES: usize = 64;
 
 /// A card's picture.
 #[derive(Clone)]
@@ -53,17 +63,35 @@ enum Work {
         cache: Option<PathBuf>,
     },
     /// Remove every cached thumbnail but those named.
-    Prune { cache: PathBuf, keep: Vec<String> },
+    Prune {
+        cache: PathBuf,
+        keep: HashSet<String>,
+    },
 }
 
-/// A thumbnail made, or why it could not be, and the name the project
-/// reads in its file, when it could be read.
+/// What the thumbnail thread did with a job.
+enum Outcome {
+    /// A thumbnail made, or why it could not be, and the name the project
+    /// reads in its file, when it could be read.
+    Made {
+        picture: Result<ColorImage, String>,
+        name: Option<String>,
+    },
+    /// Its card was no longer on screen when its turn came.
+    Skipped,
+}
+
+/// What the thumbnail thread says it did for a project's file as it was at
+/// a time.
 struct Done {
     path: PathBuf,
     modified: SystemTime,
-    picture: Result<ColorImage, String>,
-    name: Option<String>,
+    outcome: Outcome,
 }
+
+/// The projects whose cards are on screen: the thumbnail thread makes
+/// nothing for others.
+type Wanted = Arc<Mutex<HashSet<PathBuf>>>;
 
 /// The thumbnails of the projects on Home, made off the UI thread.
 pub struct Thumbnails {
@@ -75,6 +103,15 @@ pub struct Thumbnails {
     known: HashMap<PathBuf, (SystemTime, Thumb)>,
     /// The name each project reads in its file, as the editor shows it.
     titles: HashMap<PathBuf, String>,
+    /// The frame in which each project's card last asked for its picture,
+    /// counting frames by [`poll`](Self::poll).
+    shown: HashMap<PathBuf, u64>,
+    /// The frame now.
+    frame: u64,
+    /// The cards that asked in this frame so far.
+    asked: HashSet<PathBuf>,
+    /// The cards that asked in this frame or the one before.
+    wanted: Wanted,
     /// Cached pictures to remove once the thread is there.
     prune: Option<Work>,
 }
@@ -89,6 +126,10 @@ impl Thumbnails {
             worker: None,
             known: HashMap::new(),
             titles: HashMap::new(),
+            shown: HashMap::new(),
+            frame: 0,
+            asked: HashSet::new(),
+            wanted: Arc::default(),
             prune: None,
         }
     }
@@ -101,8 +142,10 @@ impl Thumbnails {
 
     /// The picture of the project at `path`, whose file changed at
     /// `modified`. Asking starts making it, off this thread; until it is
-    /// there this says [`Thumb::Waiting`].
+    /// there this says [`Thumb::Waiting`]. A card asks in every frame it is
+    /// on screen: a picture nobody asked for lately is not made.
     pub fn get(&mut self, ctx: &Context, path: &Path, modified: SystemTime) -> Thumb {
+        self.note_asked(path);
         if let Some((time, thumb)) = self.known.get(path)
             && *time == modified
         {
@@ -119,6 +162,24 @@ impl Thumbnails {
         Thumb::Waiting
     }
 
+    /// Notes that the card of `path` is on screen in this frame.
+    fn note_asked(&mut self, path: &Path) {
+        match self.shown.get_mut(path) {
+            Some(frame) => *frame = self.frame,
+            None => {
+                self.shown.insert(path.to_owned(), self.frame);
+            }
+        }
+        if !self.asked.contains(path) {
+            self.asked.insert(path.to_owned());
+        }
+        if let Ok(mut wanted) = self.wanted.lock()
+            && !wanted.contains(path)
+        {
+            wanted.insert(path.to_owned());
+        }
+    }
+
     /// The name the project at `path` has in its file, as the editor shows
     /// it: the project's own name, or its file's when it has none. `None`
     /// until the thumbnail thread has read it (and for a file it cannot
@@ -133,14 +194,54 @@ impl Thumbnails {
         self.titles.remove(path);
     }
 
-    /// Takes the thumbnails made since the last frame.
+    /// Starts a frame: takes the thumbnails made since the last one, and
+    /// lets go of the pictures of cards that have been off screen longest
+    /// when there are more than [`MOST_TEXTURES`].
     pub fn poll(&mut self, ctx: &Context) {
+        // Only what asked in the frame before stays wanted.
+        let before = std::mem::take(&mut self.asked);
+        if let Ok(mut wanted) = self.wanted.lock() {
+            wanted.retain(|path| before.contains(path));
+        }
+        self.frame += 1;
         let done: Vec<Done> = match &self.worker {
             Some((_, results)) => results.try_iter().collect(),
-            None => return,
+            None => Vec::new(),
         };
         for done in done {
             self.take(ctx, done);
+        }
+        self.let_go_of_old_pictures();
+    }
+
+    /// How many pictures are kept as textures now.
+    pub fn textures(&self) -> usize {
+        self.known
+            .values()
+            .filter(|(_, thumb)| matches!(thumb, Thumb::Ready(_)))
+            .count()
+    }
+
+    /// Lets go of pictures, those shown least recently first, until at most
+    /// [`MOST_TEXTURES`] are kept. A card that asked in the last frame
+    /// keeps its picture.
+    fn let_go_of_old_pictures(&mut self) {
+        let over = self.textures().saturating_sub(MOST_TEXTURES);
+        if over == 0 {
+            return;
+        }
+        let recent = self.frame.saturating_sub(1);
+        let mut old: Vec<(u64, PathBuf)> = self
+            .known
+            .iter()
+            .filter(|(_, (_, thumb))| matches!(thumb, Thumb::Ready(_)))
+            .map(|(path, _)| (self.shown.get(path).copied().unwrap_or(0), path.clone()))
+            .filter(|(shown, _)| *shown < recent)
+            .collect();
+        old.sort();
+        for (_, path) in old.into_iter().take(over) {
+            self.known.remove(&path);
+            self.shown.remove(&path);
         }
     }
 
@@ -172,12 +273,16 @@ impl Thumbnails {
     /// Forgets the thumbnails of projects not in `keep` (path and time),
     /// and removes them from the cache folder, on the thumbnail thread.
     pub fn retain(&mut self, keep: &[(PathBuf, SystemTime)]) {
-        self.known.retain(|path, (time, _)| {
-            keep.iter()
-                .any(|(kept, kept_time)| kept == path && kept_time == time)
-        });
+        let kept: HashMap<&Path, SystemTime> = keep
+            .iter()
+            .map(|(path, time)| (path.as_path(), *time))
+            .collect();
+        self.known
+            .retain(|path, (time, _)| kept.get(path.as_path()) == Some(time));
         self.titles
-            .retain(|path, _| keep.iter().any(|(kept, _)| kept == path));
+            .retain(|path, _| kept.contains_key(path.as_path()));
+        self.shown
+            .retain(|path, _| kept.contains_key(path.as_path()));
         let Some(cache) = self.cache.clone() else {
             return;
         };
@@ -202,7 +307,16 @@ impl Thumbnails {
         if *time != done.modified {
             return;
         }
-        match done.name {
+        let (picture, name) = match done.outcome {
+            Outcome::Made { picture, name } => (picture, name),
+            // Nobody wanted it any more: forgotten, so that the next card
+            // that asks for it starts it again.
+            Outcome::Skipped => {
+                self.known.remove(&done.path);
+                return;
+            }
+        };
+        match name {
             Some(name) => {
                 self.titles.insert(done.path.clone(), name);
             }
@@ -210,7 +324,7 @@ impl Thumbnails {
                 self.titles.remove(&done.path);
             }
         }
-        *thumb = match done.picture {
+        *thumb = match picture {
             Ok(image) => Thumb::Ready(ctx.load_texture(
                 format!("thumbnail {}", done.path.display()),
                 image,
@@ -224,6 +338,7 @@ impl Thumbnails {
     fn sender(&mut self, ctx: &Context) -> &Sender<Work> {
         let fonts = &self.fonts;
         let prune = &mut self.prune;
+        let wanted = &self.wanted;
         &self
             .worker
             .get_or_insert_with(|| {
@@ -234,18 +349,26 @@ impl Thumbnails {
                 let (done, results) = channel();
                 let fonts = fonts.clone();
                 let ctx = ctx.clone();
+                let wanted = Arc::clone(wanted);
                 // The thread ends when this side lets go of its channel.
                 let _ = std::thread::Builder::new()
                     .name("thumbnails".to_owned())
-                    .spawn(move || run(&jobs, &done, &fonts, &ctx));
+                    .spawn(move || run(&jobs, &done, &fonts, &ctx, &wanted));
                 (work, results)
             })
             .0
     }
 }
 
-/// The thumbnail thread: one picture at a time, as asked.
-fn run(jobs: &Receiver<Work>, done: &Sender<Done>, fonts: &FontLibrary, ctx: &Context) {
+/// The thumbnail thread: one picture at a time, as asked, for the cards
+/// still on screen when their turn comes.
+fn run(
+    jobs: &Receiver<Work>,
+    done: &Sender<Done>,
+    fonts: &FontLibrary,
+    ctx: &Context,
+    wanted: &Wanted,
+) {
     for work in jobs {
         match work {
             Work::Make {
@@ -253,13 +376,18 @@ fn run(jobs: &Receiver<Work>, done: &Sender<Done>, fonts: &FontLibrary, ctx: &Co
                 modified,
                 cache,
             } => {
-                let (picture, name) = make(cache.as_deref(), &path, modified, fonts);
+                let still_wanted = wanted.lock().map_or(true, |wanted| wanted.contains(&path));
+                let outcome = if still_wanted {
+                    let (picture, name) = make(cache.as_deref(), &path, modified, fonts);
+                    Outcome::Made { picture, name }
+                } else {
+                    Outcome::Skipped
+                };
                 if done
                     .send(Done {
                         path,
                         modified,
-                        picture,
-                        name,
+                        outcome,
                     })
                     .is_err()
                 {
@@ -339,7 +467,7 @@ fn write_png(file: &Path, picture: &ColorImage) -> image::ImageResult<()> {
 }
 
 /// Removes the thumbnails in `cache` not named in `keep`.
-fn prune(cache: &Path, keep: &[String]) {
+fn prune(cache: &Path, keep: &HashSet<String>) {
     let Ok(entries) = std::fs::read_dir(cache) else {
         return;
     };
@@ -501,6 +629,143 @@ mod tests {
         thumbnails.retain(&[(unnamed.clone(), time_of(&unnamed))]);
         assert_eq!(thumbnails.title(&named), None);
         assert_eq!(thumbnails.title(&unnamed), Some("Draft"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// `count` copies of the demo project in `root`, named `p0`, `p1`...
+    fn demo_copies(root: &Path, count: usize) -> Vec<PathBuf> {
+        (0..count)
+            .map(|n| {
+                let file = root.join(format!("p{n}.moshi"));
+                std::fs::copy(DEMO, &file).unwrap();
+                file
+            })
+            .collect()
+    }
+
+    #[test]
+    fn only_the_pictures_shown_lately_are_kept_as_textures() {
+        let root = scratch("textures");
+        let files = demo_copies(&root, MOST_TEXTURES + 6);
+        let ctx = Context::default();
+        let mut thumbnails = Thumbnails::new(FontLibrary::bundled());
+        thumbnails.set_cache(Some(root.join("cache")));
+        // Asked for in one frame, as by a window with cards for them all:
+        // every picture is kept, whatever the cap.
+        for file in &files {
+            thumbnails.get(&ctx, file, time_of(file));
+        }
+        assert!(thumbnails.wait(&ctx, Duration::from_secs(120)));
+        thumbnails.poll(&ctx);
+        assert_eq!(thumbnails.textures(), files.len());
+        // The next frame only the first five cards are still shown: the
+        // pictures shown longest ago go, down to the cap.
+        for file in &files[..5] {
+            thumbnails.get(&ctx, file, time_of(file));
+        }
+        thumbnails.poll(&ctx);
+        assert_eq!(thumbnails.textures(), MOST_TEXTURES);
+        for file in &files[..5] {
+            let thumb = thumbnails.get(&ctx, file, time_of(file));
+            assert!(matches!(thumb, Thumb::Ready(_)), "{file:?}");
+        }
+        // A card that comes back for a picture that went has it again,
+        // from the cache folder.
+        let gone = files
+            .iter()
+            .find(|file| !matches!(thumbnails.known.get(*file), Some((_, Thumb::Ready(_)))))
+            .unwrap()
+            .clone();
+        assert!(matches!(
+            thumbnails.get(&ctx, &gone, time_of(&gone)),
+            Thumb::Waiting
+        ));
+        assert!(thumbnails.wait(&ctx, Duration::from_secs(60)));
+        assert!(matches!(
+            thumbnails.get(&ctx, &gone, time_of(&gone)),
+            Thumb::Ready(_)
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_picture_is_wanted_while_its_card_keeps_asking() {
+        let root = scratch("wanted");
+        let file = demo_copies(&root, 1).remove(0);
+        let ctx = Context::default();
+        let mut thumbnails = Thumbnails::new(FontLibrary::bundled());
+        let wanted = |thumbnails: &Thumbnails| thumbnails.wanted.lock().unwrap().contains(&file);
+        thumbnails.get(&ctx, &file, time_of(&file));
+        assert!(wanted(&thumbnails));
+        // Asked in the last frame: still wanted. Not asked in the frame
+        // after that: no longer.
+        thumbnails.poll(&ctx);
+        assert!(wanted(&thumbnails));
+        thumbnails.get(&ctx, &file, time_of(&file));
+        thumbnails.poll(&ctx);
+        assert!(wanted(&thumbnails), "it asked again");
+        thumbnails.poll(&ctx);
+        assert!(!wanted(&thumbnails));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_thread_makes_nothing_for_a_card_that_left_the_screen() {
+        let root = scratch("skip");
+        let files = demo_copies(&root, 3);
+        let (work, jobs) = channel();
+        let (done, results) = channel();
+        let wanted = Wanted::default();
+        wanted.lock().unwrap().insert(files[0].clone());
+        for file in &files {
+            work.send(Work::Make {
+                path: file.clone(),
+                modified: time_of(file),
+                cache: None,
+            })
+            .unwrap();
+        }
+        drop(work);
+        // Runs until the jobs are all done.
+        run(
+            &jobs,
+            &done,
+            &FontLibrary::bundled(),
+            &Context::default(),
+            &wanted,
+        );
+        drop(done);
+        let made: Vec<(PathBuf, bool)> = results
+            .iter()
+            .map(|done| (done.path, matches!(done.outcome, Outcome::Made { .. })))
+            .collect();
+        assert_eq!(
+            made,
+            [
+                (files[0].clone(), true),
+                (files[1].clone(), false),
+                (files[2].clone(), false)
+            ]
+        );
+
+        // What was skipped is forgotten, not waited for: asking again
+        // starts it again.
+        let ctx = Context::default();
+        let mut thumbnails = Thumbnails::new(FontLibrary::bundled());
+        let time = time_of(&files[1]);
+        thumbnails
+            .known
+            .insert(files[1].clone(), (time, Thumb::Waiting));
+        thumbnails.take(
+            &ctx,
+            Done {
+                path: files[1].clone(),
+                modified: time,
+                outcome: Outcome::Skipped,
+            },
+        );
+        assert!(!thumbnails.is_waiting());
+        assert!(thumbnails.known.is_empty());
         let _ = std::fs::remove_dir_all(&root);
     }
 
