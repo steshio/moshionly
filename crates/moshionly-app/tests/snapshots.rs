@@ -1046,6 +1046,27 @@ fn timeline() {
 /// current shape checked.
 #[test]
 fn tool_bar_menu() {
+    tool_bar_menu_picture("tool-bar-menu", Settings::default());
+}
+
+/// The same with the docked timeline dragged up to its limit, which leaves
+/// no room above the bar: the menu opens under the bar, over the top of the
+/// timeline.
+#[test]
+fn tool_bar_menu_at_the_timelines_limit() {
+    let settings = Settings {
+        panels: moshionly_app::shell::PanelSizes {
+            timeline: 10_000.0,
+            ..moshionly_app::shell::PanelSizes::default()
+        },
+        ..Settings::default()
+    };
+    tool_bar_menu_picture("tool-bar-menu-squeezed", settings);
+}
+
+/// Opens the shapes menu in the editor with `settings` and writes the bar
+/// and the menu, cut out of the window, as `<name>-<variant>.png`.
+fn tool_bar_menu_picture(name: &str, settings: Settings) {
     use egui_kittest::{Harness, kittest::Queryable as _};
     if !can_render() {
         return;
@@ -1070,7 +1091,7 @@ fn tool_bar_menu() {
                     window.set_clip_rect(full);
                     shell.show(&mut window);
                 },
-                demo_shell(),
+                demo_shell_in(settings.clone()),
             );
         harness.run_steps(4);
         harness.get_by_label("Shapes").click();
@@ -1081,8 +1102,10 @@ fn tool_bar_menu() {
             .get_by_label("Select")
             .rect()
             .union(harness.get_by_label("Text").rect());
-        let menu = harness
-            .get_all_by_label("Rectangle")
+        // The first and the last row, so that the whole menu is in the cut.
+        let menu = ["Rectangle", "Import video or sound…"]
+            .into_iter()
+            .flat_map(|row| harness.get_all_by_label(row))
             .map(|node| node.rect())
             .fold(bar, egui::Rect::union);
         let area = menu.expand(40.0);
@@ -1097,7 +1120,7 @@ fn tool_bar_menu() {
             (area.height() * ppp) as u32,
         )
         .to_image();
-        let path = common::output_dir().join(format!("tool-bar-menu-{}.png", variant.suffix()));
+        let path = common::output_dir().join(format!("{name}-{}.png", variant.suffix()));
         crop.save(&path).expect("write snapshot");
         println!("wrote {}", path.display());
     }
