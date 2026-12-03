@@ -39,7 +39,8 @@ pub enum Thumb {
     Waiting,
     /// Ready to show.
     Ready(TextureHandle),
-    /// The project cannot be read; why, in plain words.
+    /// There is no picture: the project cannot be read or drawn; why, in
+    /// plain words and as a part of a sentence.
     Unreadable(String),
 }
 
@@ -305,7 +306,7 @@ fn make(
     }
     let picture = match document {
         Ok(document) => render_document(document, path, fonts),
-        Err(error) => Err(plain(&error.to_string())),
+        Err(error) => Err(unreadable(&error)),
     };
     if let (Ok(picture), Some(file)) = (&picture, &file) {
         // A cache that cannot be written only means drawing it again.
@@ -355,7 +356,7 @@ fn prune(cache: &Path, keep: &[String]) {
 /// videos. Says why not, in plain words, when the project cannot be read.
 #[cfg(test)]
 pub fn render_thumbnail(path: &Path, fonts: &FontLibrary) -> Result<ColorImage, String> {
-    let document = io::load(path).map_err(|error| plain(&error.to_string()))?;
+    let document = io::load(path).map_err(|error| unreadable(&error))?;
     render_document(document, path, fonts)
 }
 
@@ -374,16 +375,16 @@ fn render_document(
     if !videos.is_empty() {
         document
             .apply(&build::remove(&document, &videos))
-            .map_err(|error| plain(&error.to_string()))?;
+            .map_err(|_| "it can’t be drawn".to_owned())?;
     }
     let artboard = document
         .artboards()
         .first()
         .cloned()
-        .ok_or_else(|| "it has no scenes".to_owned())?;
+        .ok_or_else(|| "it has no scenes yet".to_owned())?;
     let middle = eval::duration_of(&document, &artboard).unwrap_or(0.0) / 2.0;
     let scene = eval::evaluate(&document, &artboard, middle, fonts)
-        .map_err(|error| plain(&error.to_string()))?;
+        .map_err(|_| "it can’t be drawn".to_owned())?;
     let longest = scene.width.max(scene.height);
     if !(longest.is_finite() && longest > 0.0) {
         return Err("its first scene has no size".to_owned());
@@ -394,7 +395,7 @@ fn render_document(
             &scene,
             &RenderOptions::new().with_scale(THUMBNAIL_SIZE / longest),
         )
-        .map_err(|error| plain(&error.to_string()))?;
+        .map_err(|_| "it can’t be drawn".to_owned())?;
     let size = [frame.width() as usize, frame.height() as usize];
     Ok(ColorImage::from_rgba_unmultiplied(
         size,
@@ -402,9 +403,21 @@ fn render_document(
     ))
 }
 
-/// A message as a part of a sentence: no full stop at the end.
-fn plain(message: &str) -> String {
-    message.trim().trim_end_matches('.').to_owned()
+/// Why a project file cannot be read, in plain words and as a part of a
+/// sentence: no file names, no format jargon.
+fn unreadable(error: &io::LoadError) -> String {
+    use io::LoadError::{
+        BadField, BadNode, Invalid, Io, Migration, NewerVersion, NotJson, WrongFormat,
+    };
+    match error {
+        Io { .. } => "the file can’t be read",
+        NotJson(_) | WrongFormat { .. } => "it is not a Moshionly project",
+        NewerVersion { .. } => "it was saved by a newer Moshionly",
+        BadField { .. } | BadNode { .. } | Migration { .. } | Invalid(_) => {
+            "the project file is damaged"
+        }
+    }
+    .to_owned()
 }
 
 #[cfg(test)]
@@ -444,7 +457,7 @@ mod tests {
         assert!(picture.pixels.iter().any(|pixel| *pixel != first));
         let why = render_thumbnail(Path::new("/nowhere/gone.moshi"), &FontLibrary::bundled())
             .unwrap_err();
-        assert!(why.contains("could not read"), "{why}");
+        assert_eq!(why, "the file can’t be read");
     }
 
     #[test]
@@ -539,7 +552,7 @@ mod tests {
             Thumb::Ready(_)
         ));
         match thumbnails.get(&ctx, &broken, time_of(&broken)) {
-            Thumb::Unreadable(why) => assert!(why.contains("not a Moshionly project"), "{why}"),
+            Thumb::Unreadable(why) => assert_eq!(why, "it is not a Moshionly project"),
             _ => panic!("the broken file has a picture"),
         }
         let cached = root

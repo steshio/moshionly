@@ -479,7 +479,7 @@ fn card(
                     theme.size.icon_large + 8.0,
                     c.text_tertiary,
                 );
-                response = response.on_hover_text(format!("This project can’t be opened: {why}."));
+                response = tooltip(response, &format!("No preview: {why}."), None);
             }
         }
     }

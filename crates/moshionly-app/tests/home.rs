@@ -1684,3 +1684,53 @@ fn a_refused_name_wraps_inside_its_card_and_the_window() {
         assert!(note.height() > 45.0, "{size:?}: not wrapped: {note:?}");
     }
 }
+
+/// Rests the pointer on the card of `name` until its tooltip shows.
+fn hover_card(harness: &mut Harness<'_, Shell>, name: &str) {
+    harness
+        .get_by_label_contains(&format!("{name}, edited"))
+        .hover();
+    harness.run_steps(60);
+}
+
+#[test]
+fn a_card_with_no_picture_says_why_on_hover_in_plain_words() {
+    let desk = Desk::new("no-preview");
+    desk.project(&desk.projects().join("Fine.moshi"), 10);
+    let broken = desk.projects().join("Broken.moshi");
+    std::fs::write(&broken, "not a project").unwrap();
+    desk.age(&broken, 20);
+    // A project that opens, with nothing to draw yet: no scenes.
+    let empty = desk.projects().join("Empty.moshi");
+    io::save(&moshionly_core::Document::new("Empty"), &empty).unwrap();
+    desk.age(&empty, 30);
+    let mut harness = started(&desk, Vec::new(), None);
+    let ctx = harness.ctx.clone();
+    assert!(
+        harness
+            .state_mut()
+            .wait_for_home_pictures(&ctx, Duration::from_secs(60))
+    );
+    harness.run();
+
+    hover_card(&mut harness, "Broken");
+    assert!(
+        harness
+            .query_by_label("No preview: it is not a Moshionly project.")
+            .is_some()
+    );
+    // The project with no scenes can be opened, and does not say it cannot.
+    hover_card(&mut harness, "Empty");
+    assert!(
+        harness
+            .query_by_label("No preview: it has no scenes yet.")
+            .is_some()
+    );
+    assert!(harness.query_by_label_contains("can’t be opened").is_none());
+    // A card with a picture has nothing to say.
+    hover_card(&mut harness, "Fine");
+    assert!(harness.query_by_label_contains("No preview").is_none());
+
+    click_card(&mut harness, "Empty");
+    assert_eq!(open_path(&harness), Some(empty));
+}
