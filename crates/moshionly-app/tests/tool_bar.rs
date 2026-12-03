@@ -10,7 +10,7 @@ use egui_kittest::{
 use moshionly_agent::SessionHandle;
 use moshionly_app::{
     settings::Settings,
-    shell::{LayoutStyle, Shell, ShellLayout, Tool},
+    shell::{LayoutStyle, PanelSizes, Shell, ShellLayout, Tool},
     theme,
 };
 use moshionly_render::{AssetLoader, FontLibrary, Renderer};
@@ -23,12 +23,17 @@ const DEMO: &str = concat!(
 
 /// The editor on the demo project in `layout`, in a 1440 by 900 window.
 fn harness(layout: LayoutStyle) -> Harness<'static, Shell> {
-    let session = SessionHandle::open(DEMO).expect("the demo opens");
-    let renderer = Renderer::new(FontLibrary::bundled(), AssetLoader::default());
-    let settings = Settings {
+    harness_with(Settings {
         layout,
         ..Settings::default()
-    };
+    })
+}
+
+/// The editor on the demo project with these settings, in a 1440 by 900
+/// window.
+fn harness_with(settings: Settings) -> Harness<'static, Shell> {
+    let session = SessionHandle::open(DEMO).expect("the demo opens");
+    let renderer = Renderer::new(FontLibrary::bundled(), AssetLoader::default());
     let shell = Shell::headless(settings, session, renderer);
     let mut harness = Harness::builder()
         .with_size(vec2(1440.0, 900.0))
@@ -190,6 +195,74 @@ fn the_shapes_menu_opens_above_the_bar_with_the_current_shape_checked() {
         assert!(checked(&harness, "Rectangle"));
         assert!(!checked(&harness, "Ellipse") && !checked(&harness, "Image"));
     }
+}
+
+/// The menu with the timeline dragged up to `timeline` points tall in
+/// `layout`; the layout holds it to its limit.
+fn menu_with_timeline(layout: LayoutStyle, timeline: f32) -> (Rect, Rect, Vec<Rect>, Rect) {
+    let mut harness = harness_with(Settings {
+        layout,
+        panels: PanelSizes {
+            timeline,
+            ..PanelSizes::default()
+        },
+        ..Settings::default()
+    });
+    let tiles = tiles(&harness);
+    let window = harness.ctx.content_rect();
+    open_shapes(&mut harness);
+    let frame = menu_frame(&harness, "Ellipse");
+    // Every row is whole inside the window too.
+    for row in [
+        "Rectangle",
+        "Ellipse",
+        "Star",
+        "Image",
+        "Import video or sound…",
+    ] {
+        assert!(window.contains_rect(all(&harness, row)[0]), "{row}");
+    }
+    let bar = bar_of(&tiles);
+    (frame, bar, tiles, window)
+}
+
+#[test]
+fn with_the_timeline_dragged_to_its_limit_the_menu_still_opens_inside_the_window() {
+    // A docked canvas can be dragged down to 160 points tall, which leaves
+    // less room above the bar than the menu needs. The menu then opens below
+    // the bar, over the top of the timeline.
+    let (frame, bar, tiles, window) = menu_with_timeline(LayoutStyle::Docked, 10_000.0);
+    assert!(window.contains_rect(frame), "{frame:?} in {window:?}");
+    assert!(frame.top() >= bar.bottom(), "{frame:?} under {bar:?}");
+    for tile in &tiles {
+        assert!(!frame.intersects(*tile), "{frame:?} covers {tile:?}");
+    }
+
+    // Just short of the limit it is the same, and as soon as there is room
+    // above the bar the menu goes back there.
+    let mut was_above = None;
+    for canvas in [160.0, 166.0, 172.0, 180.0, 200.0, 300.0] {
+        let timeline = 900.0 - 44.0 - canvas;
+        let (frame, bar, tiles, window) = menu_with_timeline(LayoutStyle::Docked, timeline);
+        assert!(window.contains_rect(frame), "{canvas}: {frame:?}");
+        for tile in &tiles {
+            assert!(!frame.intersects(*tile), "{canvas}: {frame:?} on {tile:?}");
+        }
+        let above = frame.bottom() <= bar.top();
+        let below = frame.top() >= bar.bottom();
+        assert!(above || below, "{canvas}: {frame:?} across {bar:?}");
+        // Above whenever it fits, and then it stays above.
+        if was_above == Some(true) {
+            assert!(above, "{canvas}: it went back below");
+        }
+        was_above = Some(above);
+    }
+    assert_eq!(was_above, Some(true), "above in a roomy canvas");
+
+    // The floating layout keeps room above the bar at its limit.
+    let (frame, bar, _, window) = menu_with_timeline(LayoutStyle::Floating, 10_000.0);
+    assert!(window.contains_rect(frame), "{frame:?}");
+    assert!(frame.bottom() <= bar.top(), "{frame:?} above {bar:?}");
 }
 
 #[test]

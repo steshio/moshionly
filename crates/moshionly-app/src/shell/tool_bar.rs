@@ -163,6 +163,16 @@ impl ToolGroup {
     }
 }
 
+/// Where a group's menu opens when there is no room above the bar for it:
+/// under the bar, at the same left edge. The menu is tried above first, and
+/// then here, and it goes to the first place that fits inside the window.
+/// Nothing else is tried: egui's own list would go on to the sides of the
+/// group, over the tiles next to it.
+const MENU_BELOW_THE_BAR: RectAlign = RectAlign {
+    parent: Align2::LEFT_BOTTOM,
+    child: Align2::LEFT_TOP,
+};
+
 /// Width of the zone that holds a group's caret, right of its tile.
 const CARET_WIDTH: f32 = 16.0;
 /// Room between a tile and its caret, so their highlights read as two.
@@ -328,6 +338,7 @@ fn group_menu(
             parent: Align2::LEFT_TOP,
             child: Align2::LEFT_BOTTOM,
         })
+        .align_alternatives(&[MENU_BELOW_THE_BAR])
         .gap(theme.space.md)
         .width(theme.size.menu_width)
         .close_behavior(PopupCloseBehavior::CloseOnClick)
