@@ -289,7 +289,7 @@ pub fn name_field(
         response.request_focus();
     }
     if let Some(note) = &edit.note {
-        field_note(ui, rect, note);
+        field_note(ui, rect, note, id);
     }
     if response.lost_focus() {
         return Some(!ui.input(|i| i.key_pressed(egui::Key::Escape)));
@@ -297,21 +297,42 @@ pub fn name_field(
     None
 }
 
-/// A short message in a box under `field`, over whatever is there.
-fn field_note(ui: &Ui, field: Rect, note: &str) {
+/// The narrowest a note under a name field is: a field narrower than this
+/// still gets a box that can be read.
+const NOTE_LEAST_WIDTH: f32 = 160.0;
+
+/// The most lines a note takes before it ends in an ellipsis.
+const NOTE_MOST_LINES: usize = 5;
+
+/// A short message in a box under `field`, over whatever is there. It is as
+/// wide as the field, wraps its words inside that, and is kept inside the
+/// part of the window the field is in (the card, the canvas) so that none
+/// of it is cut off. Screen readers are told it too, politely: it speaks
+/// when its words appear.
+fn field_note(ui: &Ui, field: Rect, note: &str, id: egui::Id) {
     let theme = Theme::of(ui);
     let c = &theme.color;
-    let width = field.width().max(360.0);
+    // Inside the window and inside the part of it the field is drawn in.
+    let bounds = ui.clip_rect().intersect(ui.ctx().content_rect());
+    let width = field.width().max(NOTE_LEAST_WIDTH).min(bounds.width());
     let galley = paint::wrapped(
         ui,
         note,
         theme.body(),
         c.danger,
         width - theme.space.md * 2.0,
-        3,
+        NOTE_MOST_LINES,
     );
-    let size = galley.size() + Vec2::splat(theme.space.md) * 2.0;
-    let rect = Rect::from_min_size(field.left_bottom() + Vec2::new(0.0, theme.space.xs), size);
+    let size = Vec2::new(width, galley.size().y + theme.space.md * 2.0);
+    let mut rect = Rect::from_min_size(field.left_bottom() + Vec2::new(0.0, theme.space.xs), size);
+    // Moved left when it would reach past the right edge.
+    let over = rect.right() - bounds.right();
+    if over > 0.0 {
+        rect = rect.translate(Vec2::new(
+            -over.min(rect.left() - bounds.left()).max(0.0),
+            0.0,
+        ));
+    }
     let painter = ui.ctx().layer_painter(egui::LayerId::new(
         egui::Order::Tooltip,
         egui::Id::unique("moshionly-field-note"),
@@ -329,4 +350,83 @@ fn field_note(ui: &Ui, field: Rect, note: &str) {
         galley,
         c.danger,
     );
+    // Painted text is invisible to screen readers: say it to them too.
+    let note_id = id.with("note");
+    let response = ui.interact(rect, note_id, Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, note));
+    ui.ctx().accesskit_node_builder(note_id, |node| {
+        node.set_live(egui::accesskit::Live::Polite);
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui_kittest::{Harness, kittest::Queryable as _};
+
+    /// A name field of `field_width` at `left`, in a window `window` wide,
+    /// with `note` under it.
+    fn note_rect(window: f32, left: f32, field_width: f32, note: &str) -> Rect {
+        let mut edit = NameEdit::new("Teaser");
+        edit.note = Some(note.to_owned());
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(window, 240.0))
+            .with_context_setup(crate::theme::install)
+            .build_ui(move |ui| {
+                let field =
+                    Rect::from_min_size(egui::pos2(left, 20.0), Vec2::new(field_width, 28.0));
+                let font = Theme::of(ui).body();
+                name_field(
+                    ui,
+                    field,
+                    &mut edit,
+                    egui::Id::unique("field"),
+                    "Name",
+                    font,
+                );
+            });
+        harness.run();
+        harness.get_by_label(note).rect()
+    }
+
+    #[test]
+    fn a_note_is_as_wide_as_its_field_and_stays_inside_the_window() {
+        let note = "Another project in this folder is already called “Summer sale story”.";
+        // As wide as the field, and wrapped inside that.
+        let wide = note_rect(600.0, 40.0, 240.0, note);
+        assert_eq!(wide.width(), 240.0);
+        assert!(wide.height() > 45.0, "{wide:?}");
+        // A field too narrow to read a note in: a readable one anyway.
+        let narrow = note_rect(600.0, 40.0, 100.0, note);
+        assert_eq!(narrow.width(), NOTE_LEAST_WIDTH);
+        // At the window's right edge: moved left, not cut off.
+        let edge = note_rect(300.0, 200.0, 100.0, note);
+        assert_eq!(edge.width(), NOTE_LEAST_WIDTH);
+        assert_eq!(edge.right(), 300.0, "{edge:?}");
+        assert!(edge.left() >= 0.0);
+        // Even in a window narrower than the note's least width.
+        let tiny = note_rect(120.0, 20.0, 100.0, note);
+        assert!(tiny.left() >= 0.0 && tiny.right() <= 120.0, "{tiny:?}");
+    }
+
+    #[test]
+    fn a_field_widens_in_steps_and_never_narrows() {
+        let mut edit = NameEdit::new("Teaser");
+        let (room, least, most) = (64.0, 160.0, 280.0);
+        // Opened on a short name: the least.
+        assert_eq!(edit.steady_width(80.0, room, least, most), 160.0);
+        // Typing that fits changes nothing; neither does deleting.
+        assert_eq!(edit.steady_width(150.0, room, least, most), 160.0);
+        assert_eq!(edit.steady_width(40.0, room, least, most), 160.0);
+        // Text that no longer fits: a step wider, not just enough.
+        assert_eq!(edit.steady_width(170.0, room, least, most), 234.0);
+        assert_eq!(edit.steady_width(200.0, room, least, most), 234.0);
+        assert_eq!(edit.steady_width(100.0, room, least, most), 234.0);
+        // Never more than the most.
+        assert_eq!(edit.steady_width(400.0, room, least, most), 280.0);
+        assert_eq!(edit.steady_width(500.0, room, least, most), 280.0);
+        // A long name to start with begins wide.
+        let mut long = NameEdit::new("A long name indeed");
+        assert_eq!(long.steady_width(200.0, room, least, most), 264.0);
+    }
 }

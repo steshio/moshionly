@@ -161,8 +161,13 @@ fn shell(desk: &Desk, recent: Vec<PathBuf>) -> Shell {
 
 /// The window, 1440 by 900, around `shell`, after a first frame.
 fn harness(shell: Shell) -> Harness<'static, Shell> {
+    harness_sized(shell, vec2(1440.0, 900.0))
+}
+
+/// The window, `size` big, around `shell`, after a first frame.
+fn harness_sized(shell: Shell, size: egui::Vec2) -> Harness<'static, Shell> {
     let mut harness = Harness::builder()
-        .with_size(vec2(1440.0, 900.0))
+        .with_size(size)
         .with_step_dt(1.0 / 60.0)
         // Each thumbnail that arrives asks for a frame, whenever it is made:
         // a run takes as many frames as that needs, never a fixed few.
@@ -1567,5 +1572,115 @@ fn undo_and_redo_stay_put_while_the_project_name_is_typed() {
     for _ in 0..30 {
         press(&mut harness, Key::Backspace);
         assert_eq!(undo_at(&harness), widest);
+    }
+}
+
+/// The refusals' sentences, as the person is told them.
+const CLASH: &str = "Another project in this folder is already called “P1”.";
+const EMPTY: &str = "Type a name for the project.";
+const CHARACTERS: &str = "A name can’t have / \\ : * ? \" < > or | in it.";
+const DOT: &str = "A name can’t start with a dot.";
+
+#[test]
+fn a_refused_name_says_why_under_the_field_in_words_a_screen_reader_reads() {
+    let desk = Desk::new("note-words");
+    let teaser = desk.project(&desk.projects().join("Teaser.moshi"), 60);
+    desk.project(&desk.projects().join("P1.moshi"), 120);
+    let mut harness = started(&desk, Vec::new(), Some(&teaser));
+
+    // In the top bar.
+    harness.state_mut().start_project_rename();
+    harness.run();
+    assert!(
+        harness.query_by_label(EMPTY).is_none(),
+        "nothing refused yet"
+    );
+    for (typed, said) in [("a/b", CHARACTERS), (".x", DOT), ("p1", CLASH)] {
+        shortcut(&mut harness, Modifiers::COMMAND, Key::A);
+        type_keys(&mut harness, typed);
+        press(&mut harness, Key::Enter);
+        // "p1" is the same name as "P1" to a file system that ignores case,
+        // and a name of its own to one that does not: only say what holds.
+        if typed != "p1" || harness.query_by_label(CLASH).is_some() {
+            assert!(harness.query_by_label(said).is_some(), "{typed:?}: {said}");
+        }
+    }
+    shortcut(&mut harness, Modifiers::COMMAND, Key::A);
+    harness.key_press(Key::Backspace);
+    press(&mut harness, Key::Enter);
+    assert!(harness.query_by_label(EMPTY).is_some());
+    // Typing on takes the note away again.
+    type_keys(&mut harness, "Fine");
+    assert!(harness.query_by_label(EMPTY).is_none());
+    press(&mut harness, Key::Escape);
+
+    // On a card.
+    harness.state_mut().go_home();
+    harness.run();
+    card_menu(&mut harness, "Teaser", "Rename");
+    shortcut(&mut harness, Modifiers::COMMAND, Key::A);
+    type_keys(&mut harness, "P1");
+    press(&mut harness, Key::Enter);
+    assert!(harness.query_by_label(CLASH).is_some());
+    shortcut(&mut harness, Modifiers::COMMAND, Key::A);
+    type_keys(&mut harness, "a/b");
+    press(&mut harness, Key::Enter);
+    assert!(harness.query_by_label(CHARACTERS).is_some());
+    assert!(harness.query_by_label(CLASH).is_none());
+}
+
+#[test]
+fn a_refused_name_wraps_inside_its_card_and_the_window() {
+    for size in [vec2(1440.0, 900.0), vec2(960.0, 600.0)] {
+        let desk = Desk::new("note-box");
+        for n in 1..=7 {
+            desk.project(&desk.projects().join(format!("P{n}.moshi")), n * 10);
+        }
+        let mut harness = harness_sized(
+            {
+                let mut shell = shell(&desk, Vec::new());
+                shell.start(None);
+                shell
+            },
+            size,
+        );
+        // The card furthest to the right in the first row.
+        let mut cards: Vec<(String, egui::Rect)> = (1..=7)
+            .map(|n| {
+                let name = format!("P{n}");
+                let rect = harness
+                    .get_by_label_contains(&format!("{name}, edited"))
+                    .rect();
+                (name, rect)
+            })
+            .collect();
+        let first_row = cards[0].1.top();
+        cards.retain(|(_, rect)| rect.top() == first_row);
+        let (name, card) = cards
+            .iter()
+            .max_by(|a, b| a.1.left().total_cmp(&b.1.left()))
+            .unwrap()
+            .clone();
+        assert!(cards.len() >= 3, "{size:?}: {} cards in a row", cards.len());
+
+        let other = if name == "P1" { "P2" } else { "P1" };
+        card_menu(&mut harness, &name, "Rename");
+        shortcut(&mut harness, Modifiers::COMMAND, Key::A);
+        type_keys(&mut harness, other);
+        press(&mut harness, Key::Enter);
+        let said = format!("Another project in this folder is already called “{other}”.");
+        let note = harness.get_by_label(&said).rect();
+        assert!(
+            note.right() <= card.right() + 0.5,
+            "{size:?}: {note:?} past {card:?}"
+        );
+        assert!(
+            note.right() <= size.x,
+            "{size:?}: past the window: {note:?}"
+        );
+        assert!(note.left() >= 0.0);
+        // Words wrapped within that width, as lines under one another: the
+        // sentence is longer than the card is wide.
+        assert!(note.height() > 45.0, "{size:?}: not wrapped: {note:?}");
     }
 }
