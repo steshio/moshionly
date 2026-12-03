@@ -100,7 +100,8 @@ impl Tool {
 }
 
 /// The rectangle the tool bar occupies over `canvas`: centred, a little above
-/// the bottom edge.
+/// the bottom edge. Floating panels cover the canvas's edges, so the bar is
+/// placed in the part they leave clear (see [`ShellLayout`](super::ShellLayout)).
 pub fn tool_bar_rect(canvas: Rect, theme: &Theme) -> Rect {
     let size = &theme.size;
     let gap = theme.space.xxs;
@@ -135,16 +136,17 @@ const AI_WIDTH: f32 = 82.0;
 /// Extra width of the shape button, where its caret sits.
 const SHAPE_CARET: f32 = 16.0;
 
-/// Draws the tool bar over `canvas` and returns the command of the button
-/// that was clicked, if any: a tool command, [`CommandId::AskAi`], or an
-/// import from the image tool's menu (a right click), which also offers
-/// video and sound.
+/// Draws the tool bar over `canvas`, in the part of it that panels leave
+/// `clear`, and returns the command of the button that was clicked, if any:
+/// a tool command, [`CommandId::AskAi`], or an import from the image
+/// tool's menu (a right click), which also offers video and sound.
 ///
 /// `shape` is the primitive last chosen from the shape button. The button
 /// shows that shape's icon, unless `active` is itself a shape.
 pub fn tool_bar(
     ui: &mut Ui,
     canvas: Rect,
+    clear: Rect,
     active: Tool,
     shape: Tool,
     commands: &CommandRegistry,
@@ -152,7 +154,7 @@ pub fn tool_bar(
     let theme = Theme::of(ui);
     let c = &theme.color;
     let size = &theme.size;
-    let rect = tool_bar_rect(canvas, theme);
+    let rect = tool_bar_rect(clear, theme);
     let mut clicked = None;
 
     let mut bar = ui.new_child(
@@ -369,6 +371,27 @@ fn ai_entry(ui: &mut Ui) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shell::layout::{FLOATING_CLEAR_MIN_WIDTH, PANEL_GAP};
+
+    #[test]
+    fn the_tool_bar_fits_in_the_least_clear_width_of_the_floating_layout() {
+        // The floating side panels are drawn over the canvas, so a bar wider
+        // than the clear part between them would have its ends covered.
+        for theme in [Theme::light(), Theme::dark()] {
+            let clear = Rect::from_min_size(
+                pos2(100.0, 50.0),
+                Vec2::new(FLOATING_CLEAR_MIN_WIDTH, 400.0),
+            );
+            let bar = tool_bar_rect(clear, theme);
+            assert!(
+                bar.left() >= clear.left() && bar.right() <= clear.right(),
+                "the bar ({} wide) is wider than the least clear width ({FLOATING_CLEAR_MIN_WIDTH})",
+                bar.width()
+            );
+            // And it still leaves a little air before the panels' gap.
+            assert!(clear.width() - bar.width() >= PANEL_GAP / 2.0);
+        }
+    }
 
     #[test]
     fn every_tool_has_a_command_with_an_icon_and_a_shortcut() {

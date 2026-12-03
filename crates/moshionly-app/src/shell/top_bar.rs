@@ -1,9 +1,12 @@
 //! The bar across the top of the window.
 //!
 //! Left to right: the app mark, the project name (which opens the main menu),
-//! undo and redo; then, from the right edge inwards, the chat toggle, Export,
-//! play, and the zoom menu. When the bar doubles as the window's title area,
-//! its empty space drags the window and a double-click there maximises it.
+//! undo and redo; then, from the right edge inwards, Export, play, and the
+//! zoom menu. The chat and connecting an agent are not here: the chat is the
+//! Vibe tab of the right panel, and "Connect an agent…" is in the main menu
+//! and the command palette. When the bar doubles as the window's title
+//! area, its empty space drags the window and a double-click there
+//! maximises it.
 
 use egui::{
     Align, Align2, Color32, FontId, Layout, Popup, PopupCloseBehavior, Rect, Response, Sense, Ui,
@@ -30,12 +33,6 @@ pub struct TopBar<'a> {
     pub zoom: f32,
     /// Whether the animation is playing.
     pub playing: bool,
-    /// Whether the chat panel is open.
-    pub chat_open: bool,
-    /// Whether agents can connect, as a light on the agents button.
-    pub agents: super::AgentLight,
-    /// What the light means, for the agents button's tooltip.
-    pub agents_status: &'a str,
     /// The theme choice, for the check marks in the menu.
     pub theme_mode: ThemeMode,
     /// Said about following the system when the system does not say
@@ -138,21 +135,6 @@ pub fn top_bar(ui: &mut Ui, rect: Rect, bar: &TopBar<'_>) -> TopBarOutput {
     right.spacing_mut().item_spacing.x = theme.space.md;
     right.add_space(theme.space.lg);
 
-    let chat = right.add(
-        IconButton::new(icons::CHAT_TEARDROP_TEXT)
-            .selected(bar.chat_open)
-            .tooltip(if bar.chat_open {
-                "Hide chat"
-            } else {
-                "Show chat"
-            })
-            .shortcut(&CommandId::ToggleChat.shortcut_label().unwrap_or_default()),
-    );
-    run(CommandId::ToggleChat, chat.clicked(), &mut out);
-
-    let agents = agents_button(&mut right, bar.agents, bar.agents_status);
-    run(CommandId::ConnectAgent, agents.clicked(), &mut out);
-
     let export = right.add_enabled(
         bar.commands.is_enabled(CommandId::Export),
         TextButton::primary("Export")
@@ -193,29 +175,6 @@ pub fn top_bar(ui: &mut Ui, rect: Rect, bar: &TopBar<'_>) -> TopBarOutput {
         });
 
     out
-}
-
-/// The button that opens "Connect an agent", with a light that says
-/// whether agents can connect.
-fn agents_button(ui: &mut Ui, light: super::AgentLight, status: &str) -> Response {
-    let theme = Theme::of(ui);
-    let tooltip = format!("{status}. Connect an agent…");
-    let response = ui.add(
-        IconButton::new(icons::ROBOT)
-            .dimmed(light == super::AgentLight::Off)
-            .tooltip(&tooltip),
-    );
-    let colour = match light {
-        super::AgentLight::Off => None,
-        super::AgentLight::Running => Some(theme.color.success),
-        super::AgentLight::Unavailable => Some(theme.color.warning),
-    };
-    if let Some(colour) = colour {
-        let dot = response.rect.right_bottom() - Vec2::splat(6.0);
-        ui.painter().circle_filled(dot, 3.5, theme.color.surface);
-        ui.painter().circle_filled(dot, 2.5, colour);
-    }
-    response
 }
 
 /// The zoom as the percentage shown on the zoom button.

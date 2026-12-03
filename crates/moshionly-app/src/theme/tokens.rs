@@ -228,9 +228,9 @@ pub struct Size {
     pub tool_bar_inset: f32,
     /// Default width of the layers panel.
     pub left_panel: f32,
-    /// Default width of the inspector.
+    /// Default width of the right panel while its Design or Animate tab shows.
     pub right_panel: f32,
-    /// Default width of the chat panel.
+    /// Default width of the right panel while its Vibe tab shows.
     pub chat_panel: f32,
     /// Narrowest a side panel can be dragged.
     pub panel_min: f32,

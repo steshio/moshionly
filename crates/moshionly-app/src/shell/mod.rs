@@ -2,8 +2,9 @@
 //!
 //! [`Shell`] owns the editor window: the [`Editor`] with the open document,
 //! the pictures of its artboards, the panel sizes, the theme choice, which
-//! inspector tab is showing, toasts. [`Shell::show`] draws the whole window
-//! once per frame and returns the commands it could not carry out itself.
+//! tab the right panel shows (Design, Animate or Vibe, the chat), toasts.
+//! [`Shell::show`] draws the whole window once per frame and returns the
+//! commands it could not carry out itself.
 
 mod canvas_panel;
 mod chat_panel;
@@ -31,6 +32,7 @@ use moshionly_render::{FontLibrary, Renderer};
 use self::files::PathPrompt;
 use self::{
     canvas_panel::CanvasDrag,
+    inspector::PanelTab,
     parts::{Edge, edge_line},
     top_bar::TopBar,
 };
@@ -39,7 +41,10 @@ pub use self::{
     files::{Answer, FileAction, carry_on},
     inspector::{InspectorState, InspectorTab},
     layers_panel::LayersTab,
-    layout::{CANVAS_MIN, LayoutStyle, PanelLimits, PanelSizes, ShellLayout},
+    layout::{
+        CANVAS_MIN, LayoutStyle, PANEL_GAP, PanelLimits, PanelSizes, SIDE_PANEL_MIN_HEIGHT,
+        ShellLayout,
+    },
     tool_bar::Tool,
 };
 use crate::host::HostWork;
@@ -165,7 +170,7 @@ pub struct Shell {
     pending: Option<FileAction>,
     /// The window may close: the person said so.
     closing: bool,
-    /// The AI chat in the chat panel, once the app set one.
+    /// The AI chat shown under the Vibe tab, once the app set one.
     chat: Option<Box<crate::chat::Chat>>,
     /// The agent tools over the open document, for the chat. The MCP
     /// server has tools of its own, whose work stops with the server.
@@ -193,6 +198,15 @@ pub struct ShellOutput {
     pub commands: Vec<CommandId>,
     /// The person agreed to close the window: close it.
     pub close_window: bool,
+}
+
+/// What the right panel did in a frame.
+#[derive(Debug, Default)]
+struct RightPanel {
+    /// What the inspector did, when it was drawn.
+    inspected: inspector::InspectorOutput,
+    /// What the chat did, when it was drawn instead.
+    chat: Option<chat_panel::ChatFrame>,
 }
 
 /// How long quitting waits for work in the background to clean up after
@@ -571,16 +585,12 @@ impl Shell {
         let fullscreen = ctx.input(|i| i.viewport().fullscreen == Some(true));
         let project_name = self.project_name();
         let recent = self.settings.recent.clone();
-        let agents_status = self.server.status().headline();
         let bar = TopBar {
             project_name: &project_name,
             recent: &recent,
             unsaved: self.editor.has_unsaved_changes(),
             zoom: self.camera.zoom,
             playing: self.playback.is_playing(),
-            chat_open: self.settings.panels.chat_open,
-            agents: AgentLight::of(self.server.status()),
-            agents_status: &agents_status,
             theme_mode: self.settings.theme,
             system_theme_hint: (!theme::system_theme_known(&ctx))
                 .then_some(theme::SYSTEM_THEME_UNKNOWN),
@@ -649,12 +659,13 @@ impl Shell {
         }
 
         let canvas_gesture = self.canvas_gesture();
-        let inspected = paint_side(ui, floating, "inspector", layout.right, |ui| {
-            inspector::inspector(ui, &mut self.inspector, &mut self.editor, canvas_gesture)
+        let right = paint_side(ui, floating, "inspector", layout.right, |ui| {
+            self.right_panel(ui, canvas_gesture)
         });
         if !floating {
             edge_line(ui, layout.right, Edge::Left);
         }
+        let inspected = right.inspected;
         if let Some(message) = inspected.error {
             self.toasts.push(Toast::error(message));
         }
@@ -668,19 +679,31 @@ impl Shell {
             self.replace_media_dialog(&ids);
         }
         requested.extend(inspected.commands);
+        match right.chat {
+            // The chat was drawn. Its close button goes back to the last
+            // Design or Animate tab.
+            Some(chat) => {
+                if chat.close {
+                    self.show_inspector();
+                }
+                // No file chooser could open: the picture's path is typed
+                // instead, as for the editor's own images.
+                if chat.attach_by_path {
+                    self.ask_for_path(files::PathJob::AttachToChat, String::new());
+                }
+            }
+            // Not showing: an answer in progress goes on.
+            None => self.poll_hidden_chat(&ctx),
+        }
 
         self.advance_playback(&ctx);
         self.timeline_panel(ui, &layout);
-
-        if self.chat_panel(ui, layout.chat) {
-            requested.push(CommandId::ToggleChat);
-        }
 
         self.splitters(ui, window, &layout);
 
         // Toasts stack upwards from just above the tool bar. Messages from
         // the engine name layers by id, for agents; people read names.
-        let toast_anchor = tool_bar::tool_bar_rect(layout.canvas, theme).center_top()
+        let toast_anchor = tool_bar::tool_bar_rect(layout.clear, theme).center_top()
             - egui::vec2(0.0, theme.space.lg);
         let document = self.editor.document();
         self.toasts
@@ -858,7 +881,7 @@ impl Shell {
             )));
         }
         if made.videos.is_empty() && !made.sounds.is_empty() {
-            self.inspector.tab = InspectorTab::Animate;
+            self.show_actions();
         }
     }
 
@@ -1114,7 +1137,7 @@ impl Shell {
             TimelineEvent::SnappingToggled { snapping } => self.snapping = snapping,
             TimelineEvent::JumpedToStart => self.editor.set_playhead(0.0),
             TimelineEvent::JumpedToEnd => self.jump_to_end(),
-            TimelineEvent::BarActivated { .. } => self.inspector.tab = InspectorTab::Animate,
+            TimelineEvent::BarActivated { .. } => self.show_actions(),
             TimelineEvent::SelectionChanged { bars } => self.select_bars(&bars),
             TimelineEvent::GroupClicked { key } => {
                 let document = std::sync::Arc::clone(self.editor.document());
@@ -1138,13 +1161,13 @@ impl Shell {
                         .unwrap_or_default();
                     self.editor.selection.clear();
                     self.editor.set_actions(sound);
-                    self.inspector.tab = InspectorTab::Animate;
+                    self.show_actions();
                 } else if is_folder(&document, &key) {
                     // The folder itself, so that Delete, Duplicate and
                     // Ungroup work on it whole, with the actions in it.
                     self.editor.select_folder(&node(&key));
                     self.editor.select_targets();
-                    self.inspector.tab = InspectorTab::Animate;
+                    self.show_actions();
                 } else {
                     self.editor.selection.select(node(&key));
                 }
@@ -1233,7 +1256,7 @@ impl Shell {
             self.editor.selection.clear();
         }
         if !bars.is_empty() {
-            self.inspector.tab = InspectorTab::Animate;
+            self.show_actions();
         }
     }
 
@@ -1397,16 +1420,19 @@ impl Shell {
             limits.left,
             defaults.left,
         );
+        // The right panel has a width for each of its tabs: the splitter
+        // changes the one of the tab showing.
         let right = layout.right;
+        let vibe = panels.chat_open;
         drag(
             ui,
-            "split-right",
+            if vibe { "split-vibe" } else { "split-right" },
             Rect::from_min_max(right.left_top(), right.left_bottom()),
             Grow::Left,
             right.width(),
-            &mut panels.right,
+            panels.right_panel_mut(),
             limits.right,
-            defaults.right,
+            if vibe { defaults.chat } else { defaults.right },
         );
         let timeline = layout.timeline;
         drag(
@@ -1419,20 +1445,82 @@ impl Shell {
             limits.timeline,
             defaults.timeline,
         );
-        if let Some(chat) = layout.chat {
-            drag(
-                ui,
-                "split-chat",
-                Rect::from_min_max(chat.left_top(), chat.left_bottom()),
-                Grow::Left,
-                chat.width(),
-                &mut panels.chat,
-                limits.chat,
-                defaults.chat,
-            );
-        }
         if finished {
             self.settings_changed = true;
+        }
+    }
+
+    /// Whether the right panel shows Vibe, the chat, instead of the
+    /// inspector. The canvas and the timeline go on behaving as in the
+    /// last Design or Animate tab meanwhile.
+    pub fn is_vibe_showing(&self) -> bool {
+        self.settings.panels.chat_open
+    }
+
+    /// Shows Vibe in the right panel. The tab the editing mode is in stays
+    /// as it is, to come back to.
+    fn show_vibe(&mut self) {
+        if self.settings.panels.chat_open {
+            return;
+        }
+        // The inspector is going away: whatever was being typed into it
+        // ends as one undo step now, not whenever it comes back.
+        inspector::finish_edit(&mut self.inspector, &mut self.editor);
+        self.settings.panels.chat_open = true;
+        self.settings_changed = true;
+    }
+
+    /// Shows the inspector in the right panel, in the last Design or
+    /// Animate tab, when it showed Vibe.
+    fn show_inspector(&mut self) {
+        if self.settings.panels.chat_open {
+            self.settings.panels.chat_open = false;
+            self.settings_changed = true;
+        }
+    }
+
+    /// Brings the Animate tab's settings forward, because the person asked
+    /// to see an action or a sound: the editing mode is Animate and the
+    /// right panel shows the inspector, leaving Vibe.
+    ///
+    /// Playing and moving the playhead only make Animate the editing mode:
+    /// someone watching what the chat made keeps the chat.
+    fn show_actions(&mut self) {
+        self.inspector.tab = InspectorTab::Animate;
+        self.show_inspector();
+    }
+
+    /// The right panel: its tab strip, and under it the inspector for
+    /// Design and Animate or the chat for Vibe.
+    fn right_panel(&mut self, ui: &mut Ui, canvas_gesture: bool) -> RightPanel {
+        let shown = PanelTab::of(self.inspector.tab, self.settings.panels.chat_open);
+        if let Some(chosen) = inspector::tab_strip(ui, shown) {
+            match chosen {
+                PanelTab::Design | PanelTab::Animate => {
+                    if let Some(tab) = chosen.editing() {
+                        self.inspector.tab = tab;
+                    }
+                    self.show_inspector();
+                }
+                PanelTab::Vibe => self.show_vibe(),
+            }
+        }
+        // The tab as chosen just now, so a click shows it at once.
+        if self.settings.panels.chat_open {
+            RightPanel {
+                chat: Some(self.chat_body(ui)),
+                ..RightPanel::default()
+            }
+        } else {
+            RightPanel {
+                inspected: inspector::inspector(
+                    ui,
+                    &mut self.inspector,
+                    &mut self.editor,
+                    canvas_gesture,
+                ),
+                chat: None,
+            }
         }
     }
 
@@ -1454,7 +1542,11 @@ impl Shell {
         }
         match id {
             CommandId::ToggleChat => {
-                self.settings.panels.chat_open = !self.settings.panels.chat_open;
+                if self.settings.panels.chat_open {
+                    self.show_inspector();
+                } else {
+                    self.show_vibe();
+                }
             }
             CommandId::ThemeSystem => self.set_theme(ctx, ThemeMode::System),
             CommandId::ThemeLight => self.set_theme(ctx, ThemeMode::Light),
@@ -1502,6 +1594,7 @@ impl Shell {
                     InspectorTab::Design => InspectorTab::Animate,
                     InspectorTab::Animate => InspectorTab::Design,
                 };
+                self.show_inspector();
             }
             CommandId::ToggleLoop => self.looping = !self.looping,
             CommandId::ZoomIn => self.camera.zoom_in(),
@@ -1512,7 +1605,7 @@ impl Shell {
                     self.fit(canvas, bounds);
                 }
             }
-            CommandId::AskAi => self.settings.panels.chat_open = true,
+            CommandId::AskAi => self.show_vibe(),
             CommandId::ConnectAgent => self.connect_open = true,
             CommandId::Export => self.open_export_dialog(),
             CommandId::ImportImage => self.import_image_dialog(),
@@ -1920,6 +2013,84 @@ mod tests {
         shell.action_command(BarCommand::Delete);
         assert!(!shell.editor().document().contains(&NodeId::from("dotin")));
         assert!(shell.editor().document().contains(&NodeId::from("dot")));
+    }
+
+    #[test]
+    fn what_shows_an_action_leaves_vibe_and_what_only_plays_does_not() {
+        // Each of these shows an action's settings in the Animate tab.
+        type Act = fn(&mut Shell);
+        let shows: [(&str, Act); 4] = [
+            ("a bar activated", |shell| {
+                shell.timeline_event(TimelineEvent::BarActivated {
+                    key: Key::new("dotin"),
+                });
+            }),
+            ("bars selected", |shell| {
+                shell.timeline_event(TimelineEvent::SelectionChanged {
+                    bars: vec![Key::new("dotin")],
+                });
+            }),
+            ("the sound's row clicked", |shell| {
+                shell.timeline_event(TimelineEvent::GroupClicked {
+                    key: Key::new(SOUND_GROUP),
+                });
+            }),
+            ("a folder clicked", |shell| {
+                let folder = card_folder(shell);
+                shell.timeline_event(TimelineEvent::GroupClicked {
+                    key: Key::new(folder.as_str()),
+                });
+            }),
+        ];
+        for (what, act) in shows {
+            let mut shell = demo_shell();
+            shell.show_vibe();
+            assert!(shell.is_vibe_showing());
+            act(&mut shell);
+            assert!(!shell.is_vibe_showing(), "{what}");
+            assert_eq!(shell.inspector_tab(), InspectorTab::Animate, "{what}");
+        }
+
+        // A layer's row on the timeline is only a change of selection.
+        let mut shell = demo_shell();
+        shell.show_vibe();
+        shell.timeline_event(TimelineEvent::GroupClicked {
+            key: Key::new("dot"),
+        });
+        assert!(shell.is_vibe_showing());
+        assert_eq!(shell.editor().selection.ids(), [NodeId::from("dot")]);
+
+        // Playing and moving the playhead make Animate the editing mode, and
+        // leave the chat where it is.
+        let mut shell = demo_shell();
+        shell.show_vibe();
+        shell.timeline_event(TimelineEvent::PlayheadMoved { time: 500.0 });
+        assert_eq!(shell.inspector_tab(), InspectorTab::Animate);
+        assert!(shell.is_vibe_showing());
+        shell.inspector.tab = InspectorTab::Design;
+        shell.set_playing(true);
+        assert_eq!(shell.inspector_tab(), InspectorTab::Animate);
+        assert!(shell.is_vibe_showing());
+    }
+
+    #[test]
+    fn showing_and_leaving_vibe_keeps_the_editing_mode() {
+        let mut shell = demo_shell();
+        shell.inspector.tab = InspectorTab::Animate;
+        let _ = shell.take_settings_changed();
+        shell.show_vibe();
+        assert!(shell.settings().panels.chat_open);
+        assert!(shell.take_settings_changed(), "saved");
+        // Already showing: nothing more to save.
+        shell.show_vibe();
+        assert!(!shell.take_settings_changed());
+        assert_eq!(shell.inspector_tab(), InspectorTab::Animate);
+        shell.show_inspector();
+        assert!(!shell.is_vibe_showing());
+        assert!(shell.take_settings_changed(), "saved");
+        shell.show_inspector();
+        assert!(!shell.take_settings_changed());
+        assert_eq!(shell.inspector_tab(), InspectorTab::Animate);
     }
 
     /// The demo with the card's fade and slide in a folder. Returns the

@@ -113,7 +113,7 @@ impl Shell {
                 .show(ui, canvas);
             (
                 viewport,
-                tool_bar::tool_bar(ui, canvas, tool, self.shape, &self.commands),
+                tool_bar::tool_bar(ui, canvas, clear, tool, self.shape, &self.commands),
             )
         });
         drop(artboards);

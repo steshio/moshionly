@@ -1,4 +1,5 @@
-//! The inspector on the right of the window: Design and Animate.
+//! The right panel's tab strip, and the inspector under its Design and
+//! Animate tabs. (Its third tab, Vibe, is the chat, which the shell draws.)
 //!
 //! The Design tab edits how the selected layers look at rest. Every change
 //! goes through the editor as an edit; a value scrubbed or typed into a
@@ -21,6 +22,7 @@ use egui::{RichText, ScrollArea, Ui};
 use moshionly_core::{Document, Edit};
 
 use crate::{
+    commands::CommandId,
     editor::{
         Editor,
         describe::{display_name, type_label},
@@ -28,12 +30,14 @@ use crate::{
     },
     theme::{Theme, icons},
     widgets::{
-        ColorResponse, NumericField, NumericResponse, divider, empty_state, padded, section_header,
-        segmented,
+        ColorResponse, NumericField, NumericResponse, Segment, divider, empty_state, padded,
+        section_header, segmented_segments,
     },
 };
 
-/// The two faces of the inspector.
+/// The two faces of the inspector. They are also the editing mode: the
+/// canvas and the timeline behave by the one last chosen, even while the
+/// right panel shows Vibe.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum InspectorTab {
     /// How the selected layer looks at rest.
@@ -41,6 +45,39 @@ pub enum InspectorTab {
     Design,
     /// What the selected layer does over time.
     Animate,
+}
+
+/// The three tabs of the right panel: the inspector's two faces and the
+/// chat.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PanelTab {
+    /// The inspector's Design tab.
+    Design,
+    /// The inspector's Animate tab.
+    Animate,
+    /// The chat.
+    Vibe,
+}
+
+impl PanelTab {
+    /// The tab showing when the inspector is on `tab`, or Vibe when the
+    /// chat shows (`vibe`).
+    pub(super) fn of(tab: InspectorTab, vibe: bool) -> Self {
+        match (vibe, tab) {
+            (true, _) => Self::Vibe,
+            (false, InspectorTab::Design) => Self::Design,
+            (false, InspectorTab::Animate) => Self::Animate,
+        }
+    }
+
+    /// The inspector tab this is, or `None` for Vibe.
+    pub(super) fn editing(self) -> Option<InspectorTab> {
+        match self {
+            Self::Design => Some(InspectorTab::Design),
+            Self::Animate => Some(InspectorTab::Animate),
+            Self::Vibe => None,
+        }
+    }
 }
 
 /// What the inspector remembers: the tab, which sections are open and the
@@ -257,8 +294,56 @@ fn end_stale_edit(state: &mut InspectorState, editor: &mut Editor, canvas_gestur
     }
 }
 
-/// Draws the inspector for the selection. `canvas_gesture` says that the
-/// canvas holds an undo step open (a drag, or text being added).
+/// Ends the edit the inspector began and was never told the end of, as
+/// one undo step: an arrow-key step in a field, a scrub or a colour drag
+/// still held. Called as the inspector goes out of view, so that the step
+/// does not stay open under the chat.
+pub(super) fn finish_edit(state: &mut InspectorState, editor: &mut Editor) {
+    if state.editing.take().is_some() {
+        state.began = None;
+        if editor.in_gesture() {
+            editor.commit_gesture();
+        }
+    }
+}
+
+/// Draws the strip of tabs across the top of the right panel, whichever of
+/// them shows, and returns the tab the person chose, if it is not `shown`.
+///
+/// Each tab has an icon and its name; in a panel too narrow for both, the
+/// icons stand alone and their tooltips give the names.
+pub(super) fn tab_strip(ui: &mut Ui, shown: PanelTab) -> Option<PanelTab> {
+    let theme = Theme::of(ui);
+    let mut chosen = shown;
+    let chat_key = CommandId::ToggleChat.shortcut_label().unwrap_or_default();
+    ui.add_space(theme.space.md);
+    padded(ui, |ui| {
+        segmented_segments(
+            ui,
+            &mut chosen,
+            &[
+                Segment::new(PanelTab::Design, "Design")
+                    .icon(icons::PALETTE)
+                    .tooltip("How layers look"),
+                Segment::new(PanelTab::Animate, "Animate")
+                    .icon(icons::WAVE_SINE)
+                    .tooltip("How layers move"),
+                Segment::new(PanelTab::Vibe, "Vibe")
+                    .icon(icons::CHAT_TEARDROP_TEXT)
+                    .tooltip("Ask the AI for changes")
+                    .shortcut(&chat_key),
+            ],
+            false,
+        );
+    });
+    ui.add_space(theme.space.md);
+    divider(ui);
+    (chosen != shown).then_some(chosen)
+}
+
+/// Draws the inspector for the selection, under the tab strip.
+/// `canvas_gesture` says that the canvas holds an undo step open (a drag,
+/// or text being added).
 pub(super) fn inspector(
     ui: &mut Ui,
     state: &mut InspectorState,
@@ -268,20 +353,6 @@ pub(super) fn inspector(
     let theme = Theme::of(ui);
     let mut out = InspectorOutput::default();
     end_stale_edit(state, editor, canvas_gesture);
-
-    ui.add_space(theme.space.md);
-    padded(ui, |ui| {
-        segmented(
-            ui,
-            &mut state.tab,
-            &[
-                (InspectorTab::Design, "Design"),
-                (InspectorTab::Animate, "Animate"),
-            ],
-        );
-    });
-    ui.add_space(theme.space.md);
-    divider(ui);
 
     let document = Arc::clone(editor.document());
     let ids = editor.selection.ids().to_vec();

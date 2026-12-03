@@ -54,6 +54,17 @@ fn controls_gallery(ui: &mut egui::Ui) {
             &[(Mode::Design, "Design"), (Mode::Animate, "Animate")],
         );
         ui.add_space(theme.space.md);
+        // With icons, as the right panel's tabs have them.
+        segmented_segments(
+            ui,
+            &mut mode,
+            &[
+                Segment::new(Mode::Design, "Design").icon(icons::PALETTE),
+                Segment::new(Mode::Animate, "Animate").icon(icons::WAVE_SINE),
+            ],
+            false,
+        );
+        ui.add_space(theme.space.md);
     });
 
     section(
@@ -492,8 +503,9 @@ fn narrow_inspector_with_a_gradient() {
     }
 }
 
-/// The window with the chat panel open and the Animate tab showing the
-/// card in the middle of its animation.
+/// The window with the right panel on its Vibe tab, the chat, and the
+/// canvas in the Animate mode that was last chosen, showing the card in the
+/// middle of its animation.
 #[test]
 fn shell_with_chat() {
     if !can_render() {
