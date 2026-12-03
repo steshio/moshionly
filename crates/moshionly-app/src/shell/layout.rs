@@ -1,23 +1,24 @@
 //! Where the parts of the window go.
 //!
-//! Floating is the default: panels sit over a full-bleed canvas with a 12px
-//! gap from the window edges and from each other. The timeline spans the
-//! whole width at the bottom, and the layers panel and the right panel stop
-//! above it. Docked is the older tiling, kept so the layout can switch back
-//! without rewriting the panels.
+//! Docked is the default: the panels tile the window edge to edge, the
+//! layers panel on the left and the right panel on the right, and the
+//! timeline runs under both. Floating is the other choice: panels sit over a
+//! full-bleed canvas with a 12px gap from the window edges and from each
+//! other, the timeline spans the whole width at the bottom, and the layers
+//! panel and the right panel stop above it.
 //!
 //! ```text
-//! floating                          docked
-//! +--------------------------------+  +------------------------------+
-//! | top bar                        |  | top bar                      |
-//! |  +------+            +------+  |  +------+-------------+-------+
-//! |  |layers|   canvas   |right |  |  |layers|   canvas    | right |
-//! |  |      |            |panel |  |  |      |             | panel |
-//! |  +------+------------+------+  |  +------+-------------+-------+
-//! |  +--------------------------+  |  | timeline                     |
-//! |  | timeline                 |  |  +------------------------------+
-//! |  +--------------------------+  |
-//! +--------------------------------+
+//! docked                            floating
+//! +------------------------------+  +--------------------------------+
+//! | top bar                      |  | top bar                        |
+//! +------+---------------+-------+  |  +------+            +------+  |
+//! |layers|    canvas     | right |  |  |layers|   canvas   |right |  |
+//! |      |               | panel |  |  |      |            |panel |  |
+//! +------+---------------+-------+  |  +------+------------+------+  |
+//! | timeline                     |  |  +--------------------------+  |
+//! +------------------------------+  |  | timeline                 |  |
+//!                                   |  +--------------------------+  |
+//!                                   +--------------------------------+
 //! ```
 //!
 //! The right panel holds the Design, Animate and Vibe tabs. It has two
@@ -64,16 +65,16 @@ pub const SIDE_PANEL_MIN_HEIGHT: f32 = 240.0;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LayoutStyle {
-    /// Panels float over a full-bleed canvas, 12px from the edges.
-    #[default]
-    Floating,
     /// Panels tile the window, edge to edge.
+    #[default]
     Docked,
+    /// Panels float over a full-bleed canvas, 12px from the edges.
+    Floating,
 }
 
 impl LayoutStyle {
     /// Every style, in menu order.
-    pub const ALL: [Self; 2] = [Self::Floating, Self::Docked];
+    pub const ALL: [Self; 2] = [Self::Docked, Self::Floating];
 
     /// The name shown in menus.
     pub fn label(self) -> &'static str {
@@ -775,6 +776,20 @@ mod tests {
         let grab = size().splitter_grab;
         assert!(l.timeline.top() - grab / 2.0 >= l.left.bottom());
         assert!(l.timeline.top() - grab / 2.0 >= l.right.bottom());
+    }
+
+    #[test]
+    fn menus_offer_docked_first() {
+        use crate::commands::CommandId;
+        let offered: Vec<CommandId> = CommandId::ALL
+            .iter()
+            .copied()
+            .filter(|id| matches!(id, CommandId::LayoutDocked | CommandId::LayoutFloating))
+            .collect();
+        assert_eq!(
+            offered,
+            [CommandId::LayoutDocked, CommandId::LayoutFloating]
+        );
     }
 
     #[test]

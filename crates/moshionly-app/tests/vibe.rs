@@ -76,10 +76,18 @@ fn harness_in(
     (harness, provider)
 }
 
+/// Settings with floating panels.
+fn floating() -> Settings {
+    Settings {
+        layout: LayoutStyle::Floating,
+        ..Settings::default()
+    }
+}
+
 /// The demo in a 1440 by 900 window, floating panels, the chat saying
 /// nothing.
 fn harness() -> Harness<'static, Shell> {
-    harness_in(Settings::default(), vec2(1440.0, 900.0), Vec::new()).0
+    harness_in(floating(), vec2(1440.0, 900.0), Vec::new()).0
 }
 
 /// The same with docked panels.
@@ -259,16 +267,26 @@ fn command_j_shows_vibe_and_goes_back_to_the_last_tab() {
     }
 }
 
+/// Runs Ask AI from the command palette.
+fn ask_ai(harness: &mut Harness<'_, Shell>) {
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    harness.run();
+    harness.event(egui::Event::Text("ask ai".to_owned()));
+    harness.run();
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+}
+
 #[test]
-fn ask_ai_on_the_tool_bar_shows_vibe() {
-    let mut harness = harness();
-    harness.get_by_label("Ask AI").click();
-    harness.run();
-    assert!(harness.state().is_vibe_showing() && chat_shown(&harness));
-    // Again: it is showing already.
-    harness.get_by_label("Ask AI").click();
-    harness.run();
-    assert!(harness.state().is_vibe_showing());
+fn ask_ai_is_not_on_the_tool_bar_and_still_shows_vibe() {
+    for mut harness in [harness(), docked()] {
+        assert!(harness.query_by_label("Ask AI").is_none());
+        ask_ai(&mut harness);
+        assert!(harness.state().is_vibe_showing() && chat_shown(&harness));
+        // Again: it is showing already.
+        ask_ai(&mut harness);
+        assert!(harness.state().is_vibe_showing());
+    }
 }
 
 #[test]
@@ -618,23 +636,23 @@ fn the_timeline_runs_the_whole_width_and_the_side_panels_stop_above_it() {
     assert!(layout.left.bottom() + 12.0 <= drawn.top());
     assert!(layout.right.bottom() + 12.0 <= drawn.top());
     // The tool bar is in the clear part above the timeline, not under it.
-    let ask = harness.get_by_label("Ask AI").rect();
-    assert!(ask.bottom() <= layout.timeline.top(), "{ask:?}");
+    let pen = harness.get_by_label("Pen").rect();
+    assert!(pen.bottom() <= layout.timeline.top(), "{pen:?}");
     assert!(
-        layout.clear.contains_rect(ask),
-        "{ask:?} in {:?}",
+        layout.clear.contains_rect(pen),
+        "{pen:?} in {:?}",
         layout.clear
     );
 }
 
 #[test]
-fn a_short_window_keeps_the_side_panels_usable() {
+fn a_short_window_keeps_the_floating_side_panels_usable() {
     let settings = Settings {
         panels: PanelSizes {
             timeline: 900.0,
             ..PanelSizes::default()
         },
-        ..Settings::default()
+        ..floating()
     };
     let (harness, _) = harness_in(settings, vec2(960.0, 600.0), Vec::new());
     let layout = layout_of(&harness);

@@ -45,7 +45,7 @@ pub use self::{
         CANVAS_MIN, LayoutStyle, PANEL_GAP, PanelLimits, PanelSizes, SIDE_PANEL_MIN_HEIGHT,
         ShellLayout,
     },
-    tool_bar::Tool,
+    tool_bar::{Tool, ToolGroup},
 };
 use crate::host::HostWork;
 use crate::{
@@ -444,10 +444,10 @@ impl Shell {
         self.editor.tool
     }
 
-    /// The primitive shape the toolbar button shows when a shape tool is
-    /// not the active tool.
+    /// What the tool bar's shapes tile shows: the active tool when it is
+    /// one of the shapes, otherwise the shape chosen last.
     pub fn shape_tool(&self) -> Tool {
-        Tool::shown_shape(self.editor.tool, self.shape)
+        ToolGroup::SHAPES.shown(self.editor.tool, self.shape)
     }
 
     /// The canvas camera.
@@ -1823,9 +1823,11 @@ impl Shell {
             .filter(|rect| rect.width() > 8.0 && rect.height() > 8.0)
             .unwrap_or(canvas);
         let margin = theme.space.lg;
+        // The scene's name is drawn in the 20 points above it.
+        let top = theme.space.xxxl;
         let bottom = theme.size.tool_bar + theme.size.tool_bar_inset + theme.space.md;
         let area = Rect::from_min_max(
-            pos2(clear.left() + margin, clear.top() + margin),
+            pos2(clear.left() + margin, clear.top() + top),
             pos2(
                 clear.right() - margin,
                 (clear.bottom() - bottom).max(clear.top() + margin),

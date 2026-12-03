@@ -73,7 +73,7 @@ pub(crate) fn prepare(
         // Lottie names each sound and video it leaves out itself.
         if plan.format != Format::Lottie {
             notes.push(format!(
-                "{} files hold no sound, so the artboard's sound was left out; export MP4, \
+                "{} files hold no sound, so the scene's sound was left out; export MP4, \
                  WebM or ProRes to keep it",
                 plan.format
             ));

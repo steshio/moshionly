@@ -13,16 +13,26 @@ use crate::{
 /// The key the settings are stored under in the app's storage.
 pub const STORAGE_KEY: &str = "moshionly-settings";
 
+/// The revision of the settings this version writes. Settings saved before
+/// there were revisions read as 0, and [`Settings::load`] brings older ones
+/// up to date once.
+///
+/// 1: docked panels became the default.
+pub const REVISION: u32 = 1;
+
 /// Everything that is saved when the app closes and restored when it opens.
 ///
 /// Unknown or missing fields fall back to their defaults, so settings written
 /// by an older or newer version still load.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    /// Which [`REVISION`] the settings were saved by; 0 when missing.
+    #[serde(default)]
+    pub revision: u32,
     /// Light, dark, or following the system.
     pub theme: ThemeMode,
-    /// Floating panels over the canvas, or the docked tiling.
+    /// The docked tiling, or floating panels over the canvas.
     pub layout: LayoutStyle,
     /// The sizes of the resizable panels.
     pub panels: PanelSizes,
@@ -32,6 +42,20 @@ pub struct Settings {
     pub agents: AgentSettings,
     /// The Export dialog's last choices.
     pub export: ExportChoices,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            revision: REVISION,
+            theme: ThemeMode::default(),
+            layout: LayoutStyle::default(),
+            panels: PanelSizes::default(),
+            recent: Vec::new(),
+            agents: AgentSettings::default(),
+            export: ExportChoices::default(),
+        }
+    }
 }
 
 /// Whether agents outside the app (Claude Code, Cursor, the Figma plugin)
@@ -61,6 +85,12 @@ impl Settings {
             .and_then(|storage| eframe::get_value(storage, STORAGE_KEY))
             .unwrap_or_default();
         settings.panels = settings.panels.sanitized(&Theme::light().size);
+        if settings.revision < 1 {
+            // Floating was the default before, and settings are saved whole,
+            // so older settings say floating whether or not it was chosen.
+            settings.layout = LayoutStyle::Docked;
+        }
+        settings.revision = settings.revision.max(REVISION);
         settings
     }
 
@@ -115,8 +145,9 @@ mod tests {
     fn settings_survive_a_round_trip() {
         let mut storage = MemoryStorage::default();
         let settings = Settings {
+            revision: REVISION,
             theme: ThemeMode::Dark,
-            layout: LayoutStyle::Docked,
+            layout: LayoutStyle::Floating,
             panels: PanelSizes {
                 left: 300.0,
                 right: 280.0,
@@ -141,6 +172,32 @@ mod tests {
         let mut storage = MemoryStorage::default();
         storage.set_string(STORAGE_KEY, "not settings at all {".to_owned());
         assert_eq!(Settings::load(Some(&storage)), Settings::default());
+    }
+
+    #[test]
+    fn docked_panels_are_the_default() {
+        assert_eq!(Settings::default().layout, LayoutStyle::Docked);
+        assert_eq!(LayoutStyle::ALL[0], LayoutStyle::Docked, "first in menus");
+        assert_eq!(Settings::load(None).layout, LayoutStyle::Docked);
+    }
+
+    #[test]
+    fn settings_saved_before_revisions_switch_to_docked_panels_once() {
+        // What an older version wrote: floating, its default, and no revision.
+        let mut storage = MemoryStorage::default();
+        storage.set_string(STORAGE_KEY, "(theme: Dark, layout: floating)".to_owned());
+        let mut settings = Settings::load(Some(&storage));
+        assert_eq!(settings.layout, LayoutStyle::Docked);
+        assert_eq!(settings.revision, REVISION);
+        assert_eq!(settings.theme, ThemeMode::Dark, "the rest is kept");
+
+        // Floating chosen afterwards sticks.
+        settings.layout = LayoutStyle::Floating;
+        settings.save(&mut storage);
+        assert_eq!(Settings::load(Some(&storage)).layout, LayoutStyle::Floating);
+        let again = Settings::load(Some(&storage));
+        again.save(&mut storage);
+        assert_eq!(Settings::load(Some(&storage)).layout, LayoutStyle::Floating);
     }
 
     #[test]

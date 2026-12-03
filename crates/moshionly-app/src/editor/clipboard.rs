@@ -42,7 +42,7 @@ pub enum PasteError {
     #[error("The copied layers cannot be read: {0}")]
     Broken(String),
     /// There is nowhere to paste layers.
-    #[error("Layers are pasted into an artboard; add an artboard first.")]
+    #[error("Layers are pasted into a scene; add a scene first.")]
     NoArtboard,
     /// The document refused the pasted nodes.
     #[error("{0}")]
@@ -471,10 +471,12 @@ mod tests {
         assert_eq!(pasted.x, 800.0 + ARTBOARD_GAP);
         assert_eq!(target.artboards().len(), 2);
         assert_eq!(target.descendants(&roots[0], Family::Animation).len(), 4);
-        // Layers with nowhere to go are refused.
+        // Layers with nowhere to go are refused, in the person's words.
+        let refused = paste(&Document::new("Empty"), &layers, None, &Place::Last);
+        assert_eq!(refused, Err(PasteError::NoArtboard));
         assert_eq!(
-            paste(&Document::new("Empty"), &layers, None, &Place::Last),
-            Err(PasteError::NoArtboard)
+            PasteError::NoArtboard.to_string(),
+            "Layers are pasted into a scene; add a scene first."
         );
     }
 

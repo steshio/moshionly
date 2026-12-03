@@ -187,14 +187,14 @@ fn a_starter_fills_the_box_and_waits_for_enter() {
         Arc::default(),
     );
     harness
-        .get_by_label("Describe what is on this artboard")
+        .get_by_label("Describe what is on this scene")
         .click();
     harness.run_steps(3);
     // Nothing was sent: the text is in the box, which has the keyboard.
     assert!(provider.requests().is_empty());
     assert_eq!(
         harness.state_mut().chat.draft_mut().as_str(),
-        "Describe what is on this artboard"
+        "Describe what is on this scene"
     );
     assert!(harness.get_by_label("Message").is_focused());
 
@@ -204,7 +204,7 @@ fn a_starter_fills_the_box_and_waits_for_enter() {
     });
     assert_eq!(
         provider.requests()[0].messages[0].text,
-        "Describe what is on this artboard"
+        "Describe what is on this scene"
     );
     // The system prompt carries the guide and what the person looks at.
     let prompt = provider.requests()[0].system_prompt.clone().unwrap();

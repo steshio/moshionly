@@ -159,8 +159,8 @@ commands! {
     ThemeSystem: View, "Theme: follow the system", Some(icons::CIRCLE_HALF), None;
     ThemeLight: View, "Theme: light", Some(icons::SUN), None;
     ThemeDark: View, "Theme: dark", Some(icons::MOON), None;
-    LayoutFloating: View, "Layout: floating panels", Some(icons::LAYOUT), None;
     LayoutDocked: View, "Layout: docked panels", Some(icons::SQUARES_FOUR), None;
+    LayoutFloating: View, "Layout: floating panels", Some(icons::LAYOUT), None;
     CommandPalette: View, "Command palette", Some(icons::COMMAND), cmd(Key::K);
     SwitchMode: View, "Switch between Design and Animate", Some(icons::SWAP), key(Key::M);
 
@@ -174,7 +174,7 @@ commands! {
     ToggleLoop: Playback, "Loop playback", Some(icons::REPEAT), key(Key::L);
 
     ToolSelect: Tools, "Select", Some(icons::CURSOR), key(Key::V);
-    ToolArtboard: Tools, "Artboard", Some(icons::FRAME_CORNERS), key(Key::A);
+    ToolArtboard: Tools, "Scene", Some(icons::FRAME_CORNERS), key(Key::A);
     ToolRectangle: Tools, "Rectangle", Some(icons::RECTANGLE), key(Key::R);
     ToolEllipse: Tools, "Ellipse", Some(icons::CIRCLE), key(Key::O);
     ToolStar: Tools, "Star", Some(icons::STAR), key(Key::S);
@@ -513,6 +513,14 @@ mod tests {
                 "{category:?} has no commands"
             );
         }
+    }
+
+    #[test]
+    fn commands_say_scene_not_artboard() {
+        for id in CommandId::ALL {
+            assert!(!id.name().to_lowercase().contains("artboard"), "{id:?}");
+        }
+        assert_eq!(CommandId::ToolArtboard.name(), "Scene");
     }
 
     #[test]

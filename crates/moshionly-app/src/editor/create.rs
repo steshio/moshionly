@@ -34,7 +34,7 @@ const IMAGE_SHARE: f32 = 0.8;
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CreateError {
     /// There is no artboard to put a layer in.
-    #[error("Layers go inside an artboard. Draw on one, or draw an artboard first with A.")]
+    #[error("Layers go inside a scene. Draw on one, or draw a scene first with A.")]
     NoArtboard,
     /// The tool does not make layers.
     #[error("This tool does not draw layers.")]

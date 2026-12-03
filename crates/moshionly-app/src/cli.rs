@@ -4,7 +4,7 @@
 //! ```text
 //! moshionly [file.moshi]
 //! moshionly mcp [--save] [file.moshi]
-//! moshionly export <file.moshi> --out <path> [--format ...] [--artboard ...] [--fps ...] [--scale ...] [--no-sound]
+//! moshionly export <file.moshi> --out <path> [--format ...] [--scene ...] [--fps ...] [--scale ...] [--no-sound]
 //! ```
 //!
 //! [`parse`] reads the arguments into a [`Command`] and is tested on its
@@ -38,7 +38,7 @@ pub enum Command {
     Window(Option<PathBuf>),
     /// Serve MCP on standard input and output.
     Mcp(McpArgs),
-    /// Export an artboard without a window.
+    /// Export a scene without a window.
     Export(ExportArgs),
     /// Print this text and stop.
     Help(&'static str),
@@ -64,11 +64,12 @@ pub struct ExportArgs {
     pub out: PathBuf,
     /// The format; taken from the extension of `out` when left out.
     pub format: Option<Format>,
-    /// The artboard's name or id; the first artboard when left out.
+    /// The scene's name or id; the first scene when left out. The option is
+    /// `--scene`, or `--artboard`, its older name.
     pub artboard: Option<String>,
     /// Frames per second.
     pub fps: Option<f64>,
-    /// The size, as a multiple of the artboard's size.
+    /// The size, as a multiple of the scene's size.
     pub scale: Option<f64>,
     /// Leave the sound out of MP4, WebM and ProRes files.
     pub no_sound: bool,
@@ -92,7 +93,7 @@ Usage:
   moshionly [file.moshi]        Open the editor, with a project if one is named
   moshionly mcp [file.moshi]    Serve MCP on standard input and output, for agents
   moshionly export <file.moshi> --out <path> [options]
-                                Export an artboard without a window
+                                Export a scene without a window
 
 Run `moshionly mcp --help` or `moshionly export --help` for their options.
 
@@ -131,7 +132,7 @@ Options:
 
 /// The usage of `moshionly export`.
 pub const EXPORT_USAGE: &str = "\
-Export an artboard of a Moshionly project without a window.
+Export a scene of a Moshionly project without a window.
 
 Usage:
   moshionly export <file.moshi> --out <path> [options]
@@ -140,11 +141,12 @@ Options:
   -o, --out <path>         Where to write. A PNG sequence is a new folder.
   -f, --format <name>      png, png_sequence, gif, mp4, webm, prores or lottie.
                            Default: from the extension of --out.
-  -a, --artboard <name>    The artboard's name or id. Default: the first.
+  -a, --scene <name>       The scene's name or id. Default: the first.
+                           (--artboard is the same option.)
       --fps <number>       Frames per second. Default: 30.
-      --scale <number>     Size as a multiple of the artboard's. Default: 1.
+      --scale <number>     Size as a multiple of the scene's. Default: 1.
       --no-sound           Leave the sound out of MP4, WebM and ProRes files.
-                           Default: they carry the artboard's sound.
+                           Default: they carry the scene's sound.
   -h, --help               Show this text
 
 WebM and ProRes need ffmpeg to be installed, and so do video and sound.
@@ -233,7 +235,7 @@ fn parse_export(args: &[String]) -> Result<Command, UsageError> {
                         .ok_or_else(|| fail(format!("{text} is not a format I can write")))?,
                 );
             }
-            "-a" | "--artboard" => parsed.artboard = Some(value("a name")?),
+            "-a" | "--scene" | "--artboard" => parsed.artboard = Some(value("a name")?),
             "--fps" => parsed.fps = Some(number(value("a number")?, "a positive number")?),
             "--scale" => parsed.scale = Some(number(value("a number")?, "a positive number")?),
             "--no-sound" => parsed.no_sound = true,
@@ -350,14 +352,14 @@ pub fn export_job(args: &ExportArgs, document: Arc<Document>) -> Result<ExportJo
         .with_project_file(std::path::absolute(&args.file).unwrap_or(args.file.clone())))
 }
 
-/// The artboard named `wanted` (by name or id), or the first one.
+/// The scene named `wanted` (by name or id), or the first one.
 fn find_artboard(document: &Document, wanted: Option<&str>) -> Result<NodeId, String> {
     let artboards = document.artboards();
     let Some(wanted) = wanted else {
         return artboards
             .first()
             .cloned()
-            .ok_or_else(|| "the project has no artboards to export".to_owned());
+            .ok_or_else(|| "the project has no scenes to export".to_owned());
     };
     artboards
         .iter()
@@ -374,7 +376,7 @@ fn find_artboard(document: &Document, wanted: Option<&str>) -> Result<NodeId, St
                 .filter_map(|id| document.get(id).map(|node| format!("\"{}\"", node.name())))
                 .collect();
             format!(
-                "there is no artboard \"{wanted}\"; the project has {}",
+                "there is no scene \"{wanted}\"; the project has {}",
                 names.join(", ")
             )
         })
@@ -500,6 +502,65 @@ mod tests {
         };
         assert!(args.no_sound);
         assert!(EXPORT_USAGE.contains("--no-sound"));
+    }
+
+    #[test]
+    fn a_scene_is_chosen_with_scene_or_the_older_artboard() {
+        let scene = |words: &str| match parse_words(words) {
+            Ok(Command::Export(args)) => args,
+            other => panic!("an export, not {other:?}"),
+        };
+        let wanted = Some("Intro".to_owned());
+        for words in [
+            "export d.moshi -o a.gif --scene Intro",
+            "export d.moshi -o a.gif --scene=Intro",
+            "export d.moshi -o a.gif --artboard Intro",
+            "export d.moshi -o a.gif -a Intro",
+        ] {
+            assert_eq!(scene(words).artboard, wanted, "{words}");
+        }
+        assert_eq!(scene("export d.moshi -o a.gif").artboard, None);
+        let error = parse_words("export d.moshi -o a.gif --scene").unwrap_err();
+        assert!(error.message.contains("--scene needs a name"), "{error}");
+    }
+
+    #[test]
+    fn the_export_words_say_scene_not_artboard() {
+        // The old option keeps working, so the help may name it once; every
+        // other word is the person's: scene.
+        for text in [USAGE, EXPORT_USAGE] {
+            let words = text.replace("--artboard", "").to_lowercase();
+            assert!(!words.contains("artboard"), "{text}");
+        }
+        assert!(EXPORT_USAGE.contains("--scene <name>"));
+        assert!(USAGE.contains("Export a scene"));
+
+        let document = Arc::new(Document::new("Empty"));
+        let args = ExportArgs {
+            file: PathBuf::from("demo.moshi"),
+            out: PathBuf::from("demo.gif"),
+            ..ExportArgs::default()
+        };
+        let none = export_job(&args, Arc::clone(&document)).unwrap_err();
+        assert_eq!(none, "the project has no scenes to export");
+
+        let demo = Arc::new(
+            moshionly_core::io::load(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../moshionly-core/examples/demo.moshi"
+            ))
+            .unwrap(),
+        );
+        let missing = ExportArgs {
+            artboard: Some("Nope".into()),
+            ..args
+        };
+        let error = export_job(&missing, demo).unwrap_err();
+        assert!(
+            error.starts_with("there is no scene \"Nope\"; the project has"),
+            "{error}"
+        );
+        assert!(!error.to_lowercase().contains("artboard"), "{error}");
     }
 
     #[test]

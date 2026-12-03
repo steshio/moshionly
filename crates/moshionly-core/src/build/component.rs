@@ -8,7 +8,7 @@ use serde_json::{Map, Value, json};
 
 use super::{
     BuildError, GroupKind, Place, check_holds, existing, group, index_at, indices_at, layer_of,
-    tidy, top_level,
+    scene_label, tidy, top_level,
 };
 use crate::document::Document;
 use crate::edit::{Edit, patched};
@@ -40,7 +40,10 @@ pub fn make_component(
         let node = layer_of(document, id)?;
         match node.node_type() {
             NodeType::Artboard => {
-                return Err(BuildError::Artboard(node.label(), "made into a component"));
+                return Err(BuildError::Artboard(
+                    scene_label(node),
+                    "made into a component",
+                ));
             }
             NodeType::Component if top.len() == 1 => {
                 return Err(BuildError::AlreadyAComponent(node.label()));

@@ -31,6 +31,7 @@ pub struct MenuItem<'a> {
     icon: Option<&'a str>,
     shortcut: Option<&'a str>,
     checked: Option<bool>,
+    check_column: Option<bool>,
     danger: bool,
     highlighted: bool,
     submenu: bool,
@@ -45,6 +46,7 @@ impl<'a> MenuItem<'a> {
             icon: None,
             shortcut: None,
             checked: None,
+            check_column: None,
             danger: false,
             highlighted: false,
             submenu: false,
@@ -77,6 +79,14 @@ impl<'a> MenuItem<'a> {
         self
     }
 
+    /// Gives the check mark a column of its own before the icon, so the
+    /// icon stays, and sets whether the item is checked. For a list of tools
+    /// with the current one checked.
+    pub fn check_column(mut self, checked: bool) -> Self {
+        self.check_column = Some(checked);
+        self
+    }
+
     /// Colours the item as destructive.
     pub fn danger(mut self, danger: bool) -> Self {
         self.danger = danger;
@@ -103,12 +113,18 @@ impl Widget for MenuItem<'_> {
         let enabled = ui.is_enabled();
         let height = theme.size.list_row;
         let slot = theme.size.icon + theme.space.md;
+        let check = if self.check_column.is_some() {
+            theme.size.icon + theme.space.xs
+        } else {
+            0.0
+        };
 
         let label = paint::line(ui, self.label, theme.body(), Color32::PLACEHOLDER);
         let shortcut = self
             .shortcut
             .map(|s| paint::line(ui, s, theme.small(), Color32::PLACEHOLDER));
         let natural = theme.space.sm
+            + check
             + slot
             + label.size().x
             + shortcut
@@ -118,7 +134,10 @@ impl Widget for MenuItem<'_> {
         let width = ui.available_width().max(natural);
         let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
         let name = self.accessible_name.unwrap_or(self.label);
-        response.widget_info(|| WidgetInfo::labeled(egui::Role::Button, enabled, name));
+        response.widget_info(|| match self.check_column {
+            Some(checked) => WidgetInfo::selected(egui::Role::Button, enabled, checked, name),
+            None => WidgetInfo::labeled(egui::Role::Button, enabled, name),
+        });
 
         if ui.is_rect_visible(rect) {
             let active = enabled && (response.hovered() || self.highlighted);
@@ -134,13 +153,21 @@ impl Widget for MenuItem<'_> {
                 c.text
             };
             let slot_center = egui::pos2(
-                rect.left() + theme.space.sm + theme.size.icon / 2.0,
+                rect.left() + theme.space.sm + check + theme.size.icon / 2.0,
                 rect.center().y,
             );
+            if self.check_column == Some(true) {
+                let center = egui::pos2(
+                    rect.left() + theme.space.sm + theme.size.icon / 2.0,
+                    rect.center().y,
+                );
+                icons::paint(ui.painter(), center, icons::CHECK, 14.0, ink);
+            }
             if self.checked == Some(true) {
                 icons::paint(ui.painter(), slot_center, icons::CHECK, 14.0, ink);
             } else if let Some(icon) = self.icon {
-                let icon_ink = if self.danger || !enabled {
+                // In a list of tools the icons are what is chosen between.
+                let icon_ink = if self.danger || !enabled || self.check_column.is_some() {
                     ink
                 } else {
                     c.text_secondary
@@ -148,7 +175,7 @@ impl Widget for MenuItem<'_> {
                 icons::paint(ui.painter(), slot_center, icon, theme.size.icon, icon_ink);
             }
             let text_rect = Rect::from_min_max(
-                egui::pos2(rect.left() + theme.space.sm + slot, rect.top()),
+                egui::pos2(rect.left() + theme.space.sm + check + slot, rect.top()),
                 egui::pos2(rect.right() - theme.space.md, rect.bottom()),
             );
             let pos = Align2::LEFT_CENTER
@@ -182,10 +209,11 @@ pub fn menu_separator(ui: &mut Ui) {
         Vec2::new(ui.available_width(), theme.space.xs * 2.0 + 1.0),
         Sense::hover(),
     );
+    // The plain border colour is too close to a menu's own in the dark theme.
     ui.painter().hline(
         rect.x_range().shrink(theme.space.xs),
         rect.center().y,
-        theme.hairline(),
+        egui::Stroke::new(1.0, theme.color.border_strong),
     );
 }
 
