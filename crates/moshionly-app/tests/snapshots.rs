@@ -1178,6 +1178,40 @@ fn home_card_menu() {
     let _ = std::fs::remove_dir_all(&desk.root);
 }
 
+/// The demo in a window of `size` that takes clicks and keys, as a
+/// person's would, and renders in `variant`.
+fn interactive(size: egui::Vec2, variant: Variant) -> egui_kittest::Harness<'static, Shell> {
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(size)
+        .with_pixels_per_point(variant.pixels_per_point)
+        .with_theme(if variant.dark {
+            egui::Theme::Dark
+        } else {
+            egui::Theme::Light
+        })
+        .with_step_dt(1.0 / 60.0)
+        .with_context_setup(moshionly_app::theme::install)
+        .wgpu()
+        .build_ui_state(
+            |ui, shell: &mut Shell| {
+                shell.show(ui);
+            },
+            demo_shell(),
+        );
+    harness.run();
+    harness
+}
+
+/// Renders `harness` and writes it as `<name>-<variant>.png`.
+fn save_render(harness: &mut egui_kittest::Harness<'_, Shell>, name: &str, variant: Variant) {
+    let image = harness.render().expect("render snapshot");
+    let path = common::output_dir().join(format!("{name}-{}.png", variant.suffix()));
+    image.save(&path).expect("write snapshot");
+    let size = harness.ctx.content_rect().size();
+    assert_rendered(&image, size, variant);
+    println!("wrote {}", path.display());
+}
+
 /// The top bar while the project's name is being changed, and with a
 /// name that was refused, typed and entered the way a person would.
 #[test]
@@ -1186,29 +1220,12 @@ fn top_bar_rename() {
     if !can_render() {
         return;
     }
-    let size = vec2(1100.0, 300.0);
     for (name, typed) in [
         ("top-bar-rename", None),
         ("top-bar-rename-refused", Some("Launch/day")),
     ] {
         for variant in Variant::ALL {
-            let mut harness = egui_kittest::Harness::builder()
-                .with_size(size)
-                .with_pixels_per_point(variant.pixels_per_point)
-                .with_theme(if variant.dark {
-                    egui::Theme::Dark
-                } else {
-                    egui::Theme::Light
-                })
-                .with_context_setup(moshionly_app::theme::install)
-                .wgpu()
-                .build_ui_state(
-                    |ui, shell: &mut Shell| {
-                        shell.show(ui);
-                    },
-                    demo_shell(),
-                );
-            harness.run();
+            let mut harness = interactive(vec2(1100.0, 300.0), variant);
             harness.state_mut().start_project_rename();
             harness.run();
             if let Some(typed) = typed {
@@ -1217,11 +1234,41 @@ fn top_bar_rename() {
                 harness.key_press(egui::Key::Enter);
                 harness.run();
             }
-            let image = harness.render().expect("render snapshot");
-            let path = common::output_dir().join(format!("{name}-{}.png", variant.suffix()));
-            image.save(&path).expect("write snapshot");
-            assert_rendered(&image, size, variant);
-            println!("wrote {}", path.display());
+            save_render(&mut harness, name, variant);
         }
+    }
+}
+
+/// A scene's name being changed on the canvas, after a double-click on it.
+#[test]
+fn scene_rename() {
+    if !can_render() {
+        return;
+    }
+    for variant in Variant::ALL {
+        let mut harness = interactive(vec2(1100.0, 720.0), variant);
+        let name = {
+            let shell = harness.state();
+            let scene = moshionly_core::NodeId::from("scene");
+            let rect = shell.editor().artboard_rect(&scene).unwrap();
+            let canvas = shell.canvas_rect().unwrap();
+            let corner = shell.camera().world_to_screen(canvas, rect.min);
+            egui::pos2(corner.x + 12.0, corner.y - 11.0)
+        };
+        harness.hover_at(name);
+        harness.step();
+        for _ in 0..2 {
+            for pressed in [true, false] {
+                harness.event(egui::Event::PointerButton {
+                    pos: name,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                });
+                harness.step();
+            }
+        }
+        harness.run();
+        save_render(&mut harness, "scene-rename", variant);
     }
 }
