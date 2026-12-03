@@ -159,8 +159,8 @@ commands! {
     ThemeSystem: View, "Theme: follow the system", Some(icons::CIRCLE_HALF), None;
     ThemeLight: View, "Theme: light", Some(icons::SUN), None;
     ThemeDark: View, "Theme: dark", Some(icons::MOON), None;
-    LayoutFloating: View, "Layout: floating panels", Some(icons::LAYOUT), None;
     LayoutDocked: View, "Layout: docked panels", Some(icons::SQUARES_FOUR), None;
+    LayoutFloating: View, "Layout: floating panels", Some(icons::LAYOUT), None;
     CommandPalette: View, "Command palette", Some(icons::COMMAND), cmd(Key::K);
     SwitchMode: View, "Switch between Design and Animate", Some(icons::SWAP), key(Key::M);
 

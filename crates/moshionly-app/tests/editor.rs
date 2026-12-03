@@ -29,8 +29,22 @@ fn harness_on(path: &std::path::Path) -> Harness<'static, Shell> {
 
 /// The editor on `session`, in a 1440 by 900 window.
 fn harness_with(session: SessionHandle) -> Harness<'static, Shell> {
+    harness_with_settings(session, Settings::default())
+}
+
+/// The editor on the demo project with floating panels.
+fn floating_harness() -> Harness<'static, Shell> {
+    let settings = Settings {
+        layout: moshionly_app::shell::LayoutStyle::Floating,
+        ..Settings::default()
+    };
+    harness_with_settings(SessionHandle::open(DEMO).unwrap(), settings)
+}
+
+/// The editor on `session` with `settings`, in a 1440 by 900 window.
+fn harness_with_settings(session: SessionHandle, settings: Settings) -> Harness<'static, Shell> {
     let renderer = Renderer::new(FontLibrary::bundled(), AssetLoader::default());
-    let shell = Shell::headless(Settings::default(), session, renderer);
+    let shell = Shell::headless(settings, session, renderer);
     let mut harness = Harness::builder()
         .with_size(vec2(1440.0, 900.0))
         // Frames a sixtieth of a second apart, so two clicks make a double
@@ -2333,7 +2347,7 @@ fn the_tool_bar_sits_in_the_clear_part_of_the_canvas_not_under_the_timeline() {
 
 #[test]
 fn the_floating_timeline_runs_the_whole_width_under_the_side_panels() {
-    let harness = harness();
+    let harness = floating_harness();
     let theme = theme::Theme::of_ctx(&harness.ctx);
     let shell = harness.state();
     let layout = moshionly_app::shell::ShellLayout::arrange(

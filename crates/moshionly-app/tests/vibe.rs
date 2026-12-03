@@ -76,10 +76,18 @@ fn harness_in(
     (harness, provider)
 }
 
+/// Settings with floating panels.
+fn floating() -> Settings {
+    Settings {
+        layout: LayoutStyle::Floating,
+        ..Settings::default()
+    }
+}
+
 /// The demo in a 1440 by 900 window, floating panels, the chat saying
 /// nothing.
 fn harness() -> Harness<'static, Shell> {
-    harness_in(Settings::default(), vec2(1440.0, 900.0), Vec::new()).0
+    harness_in(floating(), vec2(1440.0, 900.0), Vec::new()).0
 }
 
 /// The same with docked panels.
@@ -628,13 +636,13 @@ fn the_timeline_runs_the_whole_width_and_the_side_panels_stop_above_it() {
 }
 
 #[test]
-fn a_short_window_keeps_the_side_panels_usable() {
+fn a_short_window_keeps_the_floating_side_panels_usable() {
     let settings = Settings {
         panels: PanelSizes {
             timeline: 900.0,
             ..PanelSizes::default()
         },
-        ..Settings::default()
+        ..floating()
     };
     let (harness, _) = harness_in(settings, vec2(960.0, 600.0), Vec::new());
     let layout = layout_of(&harness);
