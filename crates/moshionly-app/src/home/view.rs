@@ -90,6 +90,8 @@ const NAME_LINE: f32 = 20.0;
 const DETAIL_LINE: f32 = 16.0;
 /// The longest project name the Back button spells out.
 const BACK_NAME_CHARS: usize = 28;
+/// The width of the search field.
+const SEARCH_WIDTH: f32 = 240.0;
 
 /// Draws Home in `rect` and returns what the person asked for.
 pub fn home_page(ui: &mut Ui, rect: Rect, mut view: HomeView<'_>) -> Vec<HomeAction> {
@@ -193,26 +195,45 @@ fn header_bar(ui: &mut Ui, rect: Rect, view: &mut HomeView<'_>, out: &mut Vec<Ho
         }
     }
 
-    let mut right = ui.new_child(
+    // The right side is placed from its controls' own widths, from the edge
+    // inwards, and then made from left to right: egui hands out Tab in the
+    // order controls are made, so it follows the order they are drawn in.
+    let control = theme.size.control;
+    let top = rect.center().y - control / 2.0;
+    let new_width = button_width(ui, "New project");
+    let new_rect = Rect::from_min_size(
+        pos2(rect.right() - theme.space.lg - new_width, top),
+        vec2(new_width, control),
+    );
+    let open_width = button_width(ui, "Open…");
+    let open_rect = Rect::from_min_size(
+        pos2(new_rect.left() - theme.space.md - open_width, top),
+        vec2(open_width, control),
+    );
+    let search_rect = Rect::from_min_size(
+        pos2(
+            open_rect.left() - theme.space.md - theme.space.xs - SEARCH_WIDTH,
+            top,
+        ),
+        vec2(SEARCH_WIDTH, control),
+    );
+    let mut search = ui.new_child(
         UiBuilder::new()
-            .id_salt("home-right")
-            .max_rect(rect)
-            .layout(Layout::right_to_left(Align::Center)),
+            .id_salt("home-search-field")
+            .max_rect(search_rect)
+            .layout(Layout::left_to_right(Align::Center)),
     );
-    right.spacing_mut().item_spacing.x = theme.space.md;
-    right.add_space(theme.space.lg);
-    let new_shortcut = CommandId::NewProject.shortcut_label().unwrap_or_default();
-    let new = right.add(
-        TextButton::primary("New project")
-            .icon(icons::PLUS)
-            .tooltip("Start a new project")
-            .shortcut(&new_shortcut),
-    );
-    if new.clicked() {
-        out.push(HomeAction::New);
-    }
+    TextField::new(view.query)
+        .hint("Search projects")
+        .name("Search projects")
+        .icon(icons::MAGNIFYING_GLASS)
+        .clearable(true)
+        .width(SEARCH_WIDTH)
+        .id(Id::unique("home-search"))
+        .show(&mut search);
     let open_shortcut = CommandId::OpenProject.shortcut_label().unwrap_or_default();
-    let open = right.add(
+    let open = ui.put(
+        open_rect,
         TextButton::new("Open…")
             .icon(icons::FOLDER_OPEN)
             .tooltip("Open a project file")
@@ -221,15 +242,29 @@ fn header_bar(ui: &mut Ui, rect: Rect, view: &mut HomeView<'_>, out: &mut Vec<Ho
     if open.clicked() {
         out.push(HomeAction::Open(None));
     }
-    right.add_space(theme.space.xs);
-    TextField::new(view.query)
-        .hint("Search projects")
-        .name("Search projects")
-        .icon(icons::MAGNIFYING_GLASS)
-        .clearable(true)
-        .width(240.0)
-        .id(Id::unique("home-search"))
-        .show(&mut right);
+    let new_shortcut = CommandId::NewProject.shortcut_label().unwrap_or_default();
+    let new = ui.put(
+        new_rect,
+        TextButton::primary("New project")
+            .icon(icons::PLUS)
+            .tooltip("Start a new project")
+            .shortcut(&new_shortcut),
+    );
+    if new.clicked() {
+        out.push(HomeAction::New);
+    }
+}
+
+/// How wide a button with an icon and `label` draws itself: the label, the
+/// icon and the padding.
+fn button_width(ui: &Ui, label: &str) -> f32 {
+    let theme = Theme::of(ui);
+    paint::line(ui, label, theme.body_medium(), Color32::PLACEHOLDER)
+        .size()
+        .x
+        + theme.size.icon
+        + theme.space.xs
+        + (theme.space.lg - 2.0) * 2.0
 }
 
 /// `name`, cut to `most` characters with an ellipsis when longer.
@@ -246,17 +281,8 @@ fn shortened(name: &str, most: usize) -> String {
 /// offers.
 fn start_buttons(ui: &mut Ui, out: &mut Vec<HomeAction>) {
     let theme = Theme::of(ui);
-    // As wide as the buttons draw themselves: label, icon and padding.
-    let natural = |ui: &Ui, label: &str| {
-        paint::line(ui, label, theme.body_medium(), Color32::PLACEHOLDER)
-            .size()
-            .x
-            + theme.size.icon
-            + theme.space.xs
-            + (theme.space.lg - 2.0) * 2.0
-    };
-    let new_width = natural(ui, "New project");
-    let open_width = natural(ui, "Open…");
+    let new_width = button_width(ui, "New project");
+    let open_width = button_width(ui, "Open…");
     let gap = theme.space.md;
     let (row, _) = ui.allocate_exact_size(
         vec2(ui.available_width(), theme.size.control),

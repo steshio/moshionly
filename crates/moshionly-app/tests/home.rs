@@ -1734,3 +1734,39 @@ fn a_card_with_no_picture_says_why_on_hover_in_plain_words() {
     click_card(&mut harness, "Empty");
     assert_eq!(open_path(&harness), Some(empty));
 }
+
+/// Which of `labels` has the keyboard focus, if one does.
+fn focused_of<'a>(harness: &Harness<'_, Shell>, labels: &[&'a str]) -> Option<&'a str> {
+    labels.iter().copied().find(|label| {
+        harness
+            .query_all_by_label_contains(label)
+            .any(|node| node.is_focused())
+    })
+}
+
+#[test]
+fn tab_goes_along_home_as_it_is_drawn() {
+    let desk = Desk::new("tab-order");
+    let teaser = desk.project(&desk.projects().join("Teaser.moshi"), 60);
+    let mut harness = started(&desk, Vec::new(), Some(&teaser));
+    harness.state_mut().go_home();
+    harness.run();
+    let in_order = [
+        "Back to Teaser",
+        "Search projects",
+        "Open…",
+        "New project",
+        "Teaser, edited",
+    ];
+    // Drawn from left to right in that order.
+    let lefts: Vec<f32> = in_order[..4]
+        .iter()
+        .map(|label| harness.get_by_label_contains(label).rect().left())
+        .collect();
+    assert!(lefts.windows(2).all(|pair| pair[0] < pair[1]), "{lefts:?}");
+    // And Tab goes the same way.
+    for expected in in_order {
+        press(&mut harness, Key::Tab);
+        assert_eq!(focused_of(&harness, &in_order), Some(expected));
+    }
+}
