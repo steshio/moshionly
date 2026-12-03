@@ -23,7 +23,9 @@ use std::time::{Duration, SystemTime};
 
 use moshionly_core::{Document, io};
 
-pub use desktop::{Desktop, NativeDesktop, NoDesktop, PROJECTS_FOLDER, reveal_label, trash_name};
+pub use desktop::{
+    Desktop, NO_RECYCLE_BIN, NativeDesktop, NoDesktop, PROJECTS_FOLDER, reveal_label, trash_name,
+};
 pub use thumbnails::{Thumb, Thumbnails};
 pub use view::{HomeAction, HomeView, card_menu_id, home_page};
 
