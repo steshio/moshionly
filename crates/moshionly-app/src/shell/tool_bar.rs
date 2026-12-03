@@ -1,15 +1,16 @@
-//! The tool bar that floats over the bottom of the canvas.
+//! The tool bar that floats over the bottom of the canvas: tools only, in
+//! groups ([`ToolGroup`]). A group that offers more than one thing has a
+//! caret beside its tile that opens a menu above the bar.
 
 use egui::{
-    Align, Align2, Color32, Layout, Popup, PopupCloseBehavior, Rect, Sense, Stroke, Ui, UiBuilder,
-    Vec2, WidgetInfo, pos2,
+    Align, Align2, Color32, Layout, Popup, PopupCloseBehavior, Rect, RectAlign, Sense, Stroke, Ui,
+    UiBuilder, Vec2, WidgetInfo, pos2,
 };
 
-use super::parts::command_item;
 use crate::{
     commands::{CommandId, CommandRegistry},
     theme::{Theme, icons},
-    widgets::{MenuItem, ToolButton, context_menu, paint, popup_frame, tooltip},
+    widgets::{MenuItem, ToolButton, menu_separator, paint, popup_frame, tooltip},
 };
 
 /// What a click or drag on the canvas does.
@@ -18,7 +19,7 @@ pub enum Tool {
     /// Select, move and resize layers.
     #[default]
     Select,
-    /// Draw an artboard.
+    /// Draw a scene. Its command is still called the artboard tool.
     Artboard,
     /// Draw a rectangle.
     Rectangle,
@@ -36,7 +37,7 @@ pub enum Tool {
 
 impl Tool {
     /// Every tool. Order here is the order commands are matched in, not the
-    /// tool bar: the primitive shapes share one button.
+    /// tool bar, which is [`ToolGroup::BAR`].
     pub const ALL: [Self; 8] = [
         Self::Select,
         Self::Artboard,
@@ -48,25 +49,13 @@ impl Tool {
         Self::Image,
     ];
 
-    /// Primitive shapes that share the shape button, rectangle first. The
+    /// Primitive shapes that share the shapes tile, rectangle first. The
     /// rectangle is the shape shown until another one is chosen.
     pub const SHAPES: [Self; 3] = [Self::Rectangle, Self::Ellipse, Self::Star];
 
     /// Whether this tool draws a primitive shape.
     pub fn is_shape(self) -> bool {
         Self::SHAPES.contains(&self)
-    }
-
-    /// The shape the toolbar button shows. While a shape tool is active it
-    /// shows that shape; otherwise it keeps showing `remembered`.
-    pub fn shown_shape(active: Self, remembered: Self) -> Self {
-        if active.is_shape() {
-            active
-        } else if remembered.is_shape() {
-            remembered
-        } else {
-            Self::Rectangle
-        }
     }
 
     /// The command that switches to this tool. It carries the tool's name,
@@ -88,67 +77,126 @@ impl Tool {
     pub fn from_command(id: CommandId) -> Option<Self> {
         Self::ALL.into_iter().find(|tool| tool.command() == id)
     }
-
-    /// Buttons on the bar besides the shared shape button.
-    pub const BAR: [Self; 5] = [
-        Self::Select,
-        Self::Artboard,
-        Self::Pen,
-        Self::Text,
-        Self::Image,
-    ];
 }
+
+/// One tile of the tool bar: the tools it can show, and what else its menu
+/// offers below a hairline. A group with more than one entry gets a caret
+/// that opens its menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ToolGroup {
+    /// What the caret is called, in its tooltip and for screen readers.
+    pub name: &'static str,
+    /// The tools the tile can show, in menu order. The first shows until
+    /// another is chosen.
+    pub tools: &'static [Tool],
+    /// The entries below the hairline, which bring in files. One may be a
+    /// tool's command, such as the image tool's, and then the tile shows
+    /// that tool while it is active.
+    pub imports: &'static [CommandId],
+}
+
+impl ToolGroup {
+    /// The shapes, then the image tool and video and sound.
+    pub const SHAPES: Self = Self {
+        name: "Shapes",
+        tools: &Tool::SHAPES,
+        imports: &[CommandId::ToolImage, CommandId::ImportMedia],
+    };
+
+    /// The tool bar, left to right.
+    pub const BAR: [Self; 5] = [
+        Self::single("Select", &[Tool::Select]),
+        Self::single("Scene", &[Tool::Artboard]),
+        Self::SHAPES,
+        Self::single("Pen", &[Tool::Pen]),
+        Self::single("Text", &[Tool::Text]),
+    ];
+
+    const fn single(name: &'static str, tool: &'static [Tool; 1]) -> Self {
+        Self {
+            name,
+            tools: tool,
+            imports: &[],
+        }
+    }
+
+    /// Every entry of the group's menu, in order.
+    pub fn entries(&self) -> impl Iterator<Item = CommandId> + '_ {
+        self.tools
+            .iter()
+            .map(|tool| tool.command())
+            .chain(self.imports.iter().copied())
+    }
+
+    /// Whether the tile has a caret and a menu: only when there is more
+    /// than one thing to choose.
+    pub fn has_menu(&self) -> bool {
+        self.entries().count() > 1
+    }
+
+    /// Whether `tool` is one of the group's.
+    pub fn holds(&self, tool: Tool) -> bool {
+        self.entries().any(|id| id == tool.command())
+    }
+
+    /// The tool the tile shows: `active` when it is one of the group's,
+    /// otherwise `last`, the one chosen from it last, when it is one of its
+    /// tools, and otherwise the first.
+    pub fn shown(&self, active: Tool, last: Tool) -> Tool {
+        if self.holds(active) {
+            active
+        } else if self.tools.contains(&last) {
+            last
+        } else {
+            self.tools[0]
+        }
+    }
+
+    /// Width of the group on the bar: the tile, and the caret beside it.
+    fn width(&self, theme: &Theme) -> f32 {
+        let caret = if self.has_menu() {
+            CARET_GAP + CARET_WIDTH
+        } else {
+            0.0
+        };
+        theme.size.tool_button + caret
+    }
+}
+
+/// Width of the zone that holds a group's caret, right of its tile.
+const CARET_WIDTH: f32 = 16.0;
+/// Room between a tile and its caret, so their highlights read as two.
+const CARET_GAP: f32 = 2.0;
 
 /// The rectangle the tool bar occupies over `canvas`: centred, a little above
 /// the bottom edge. Floating panels cover the canvas's edges, so the bar is
 /// placed in the part they leave clear (see [`ShellLayout`](super::ShellLayout)).
 pub fn tool_bar_rect(canvas: Rect, theme: &Theme) -> Rect {
     let size = &theme.size;
-    let gap = theme.space.xxs;
     let pad = (size.tool_bar - size.tool_button) / 2.0;
-    // The primitive shapes share one button, which is a caret wider than
-    // the others.
-    let tools = (Tool::BAR.len() + 1) as f32;
-    let width = pad
-        + tools * size.tool_button
-        + SHAPE_CARET
-        + (tools - 1.0) * gap
-        + DIVIDER_WIDTH
-        + AI_WIDTH
-        + pad;
+    let groups: f32 = ToolGroup::BAR.iter().map(|group| group.width(theme)).sum();
+    let gaps = (ToolGroup::BAR.len() - 1) as f32 * theme.space.md;
     Rect::from_center_size(
         pos2(
             canvas.center().x.round(),
             canvas.bottom() - size.tool_bar_inset - size.tool_bar / 2.0,
         ),
-        Vec2::new(width, size.tool_bar),
+        Vec2::new(pad + groups + gaps + pad, size.tool_bar),
     )
 }
 
-/// Tools drawn before the shape button, then the ones drawn after it.
-const BEFORE_SHAPES: [Tool; 2] = [Tool::Select, Tool::Artboard];
-const AFTER_SHAPES: [Tool; 3] = [Tool::Pen, Tool::Text, Tool::Image];
-
-/// Room for the hairline between the tools and the AI entry.
-const DIVIDER_WIDTH: f32 = 13.0;
-/// Width of the AI entry.
-const AI_WIDTH: f32 = 82.0;
-/// Extra width of the shape button, where its caret sits.
-const SHAPE_CARET: f32 = 16.0;
-
 /// Draws the tool bar over `canvas`, in the part of it that panels leave
-/// `clear`, and returns the command of the button that was clicked, if any:
-/// a tool command, [`CommandId::AskAi`], or an import from the image
-/// tool's menu (a right click), which also offers video and sound.
+/// `clear`, and returns the command of what was clicked, if anything: a
+/// tool, or an entry of a group's menu.
 ///
-/// `shape` is the primitive last chosen from the shape button. The button
-/// shows that shape's icon, unless `active` is itself a shape.
+/// `last_shape` is the shape chosen last. The shapes tile shows it unless
+/// the active tool is one of the group's.
 pub fn tool_bar(
     ui: &mut Ui,
     canvas: Rect,
     clear: Rect,
     active: Tool,
-    shape: Tool,
+    last_shape: Tool,
     commands: &CommandRegistry,
 ) -> Option<CommandId> {
     let theme = Theme::of(ui);
@@ -180,217 +228,162 @@ pub fn tool_bar(
         Stroke::new(1.0, c.border),
     );
 
-    bar.spacing_mut().item_spacing.x = theme.space.xxs;
+    bar.spacing_mut().item_spacing.x = theme.space.md;
     bar.add_space((size.tool_bar - size.tool_button) / 2.0);
-    for tool in BEFORE_SHAPES {
-        if tool_button(&mut bar, tool, active).clicked() {
-            clicked = Some(tool.command());
+    for group in &ToolGroup::BAR {
+        if let Some(command) = group_tiles(&mut bar, group, active, last_shape, commands) {
+            clicked = Some(command);
         }
-    }
-    if let Some(command) = shape_button(
-        &mut bar,
-        Tool::shown_shape(active, shape),
-        active.is_shape(),
-    ) {
-        clicked = Some(command);
-    }
-    for tool in AFTER_SHAPES {
-        let response = tool_button(&mut bar, tool, active);
-        if response.clicked() {
-            clicked = Some(tool.command());
-        }
-        if tool == Tool::Image {
-            context_menu(&response, |ui| {
-                for import in [CommandId::ImportImage, CommandId::ImportMedia] {
-                    if command_item(ui, import, commands, None) {
-                        clicked = Some(import);
-                    }
-                }
-            });
-        }
-    }
-
-    let (divider, _) = bar.allocate_exact_size(
-        Vec2::new(DIVIDER_WIDTH - theme.space.xxs * 2.0, size.tool_button),
-        Sense::hover(),
-    );
-    bar.painter().vline(
-        divider.center().x.floor() + 0.5,
-        divider.y_range().shrink(6.0),
-        theme.hairline(),
-    );
-
-    if ai_entry(&mut bar) {
-        clicked = Some(CommandId::AskAi);
     }
     clicked
 }
 
-/// One tool button.
-fn tool_button(ui: &mut Ui, tool: Tool, active: Tool) -> egui::Response {
-    let command = tool.command();
+/// One group: its tile and, when it has a menu, the caret that opens it.
+fn group_tiles(
+    ui: &mut Ui,
+    group: &ToolGroup,
+    active: Tool,
+    last: Tool,
+    commands: &CommandRegistry,
+) -> Option<CommandId> {
+    let theme = Theme::of(ui);
+    let side = theme.size.tool_button;
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(group.width(theme), side), Sense::hover());
+    let shown = group.shown(active, last);
+    let command = shown.command();
     let shortcut = command.shortcut_label().unwrap_or_default();
-    let icon = command.icon().unwrap_or(icons::CURSOR);
-    let mut button = ToolButton::new(icon, command.name()).selected(tool == active);
+    let mut tile = ToolButton::new(command.icon().unwrap_or(icons::CURSOR), command.name())
+        .selected(group.holds(active));
     if !shortcut.is_empty() {
-        button = button.shortcut(&shortcut);
+        tile = tile.shortcut(&shortcut);
     }
-    ui.add(button)
+    let tile = ui.place(Rect::from_min_size(rect.min, Vec2::splat(side)), tile);
+    let mut picked = tile.clicked().then_some(command);
+    if group.has_menu() {
+        let caret = Rect::from_min_max(pos2(rect.right() - CARET_WIDTH, rect.top()), rect.max);
+        // A choice from the menu wins over a click on the tile.
+        picked = group_menu(ui, group, caret, rect, shown, commands).or(picked);
+    }
+    picked
 }
 
-/// The shape button: the icon of `shape` activates that tool, and the caret
-/// opens the list of primitive shapes. `selected` is whether a shape tool
-/// is the active tool, so the button shows the accent tile.
-fn shape_button(ui: &mut Ui, shape: Tool, selected: bool) -> Option<CommandId> {
+/// The caret of `group` in `rect`, and the menu it opens above the group's
+/// `whole` width, with a check on the tool the tile `shown`s.
+fn group_menu(
+    ui: &mut Ui,
+    group: &ToolGroup,
+    rect: Rect,
+    whole: Rect,
+    shown: Tool,
+    commands: &CommandRegistry,
+) -> Option<CommandId> {
     let theme = Theme::of(ui);
     let c = &theme.color;
-    let height = theme.size.tool_button;
-    let width = height + SHAPE_CARET;
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
-    let icon_rect = Rect::from_min_size(rect.min, Vec2::splat(height));
-    let caret_rect = Rect::from_min_max(pos2(icon_rect.right(), rect.top()), rect.max);
-
-    let icon = ui.interact(icon_rect, ui.scope_id().with("shape"), Sense::click());
-    let caret = ui.interact(caret_rect, ui.scope_id().with("shape-menu"), Sense::click());
-    let command = shape.command();
-    let name = command.name();
-    icon.widget_info(|| WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, name));
-    caret.widget_info(|| WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), "Shapes"));
-
+    let caret = ui.interact(
+        rect,
+        ui.scope_id().with(("caret", group.name)),
+        Sense::click(),
+    );
+    caret.widget_info(|| WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), group.name));
     let open = Popup::is_id_open(ui.ctx(), Popup::default_response_id(&caret));
-    let hovered = icon.hovered() || caret.hovered() || open;
-    let pressed = icon.is_pointer_button_down_on() || caret.is_pointer_button_down_on();
     if ui.is_rect_visible(rect) {
-        let (fill, ink) = if selected {
-            (c.accent, c.text_on_accent)
-        } else if pressed {
+        let radius = theme.radius.sm + 1.0;
+        let (fill, ink) = if caret.is_pointer_button_down_on() {
             (c.well_pressed, c.text)
-        } else if hovered {
+        } else if open || caret.hovered() {
             (c.well_hover, c.text)
         } else {
-            (Color32::TRANSPARENT, c.text)
+            (Color32::TRANSPARENT, c.text_secondary)
         };
-        ui.painter().rect_filled(rect, theme.radius.sm + 1.0, fill);
-        let icon_glyph = command.icon().unwrap_or(icons::RECTANGLE);
-        icons::paint(
-            ui.painter(),
-            icon_rect.center(),
-            icon_glyph,
-            theme.size.icon_large,
-            ink,
-        );
-        let caret_ink = if selected {
-            c.text_on_accent
-        } else {
-            c.text_secondary
-        };
-        icons::paint(
-            ui.painter(),
-            caret_rect.center(),
-            icons::CARET_DOWN,
-            10.0,
-            caret_ink,
-        );
+        ui.painter().rect_filled(rect, radius, fill);
+        if caret.has_focus() {
+            paint::focus_ring(ui.painter(), rect, radius, c.focus_ring);
+        }
+        icons::paint(ui.painter(), rect.center(), icons::CARET_DOWN, 10.0, ink);
     }
 
     let mut picked = None;
+    let mut row = |ui: &mut Ui, id: CommandId| {
+        let shortcut = id.shortcut_label().unwrap_or_default();
+        let mut item =
+            MenuItem::new(commands.label(id)).check_column(Tool::from_command(id) == Some(shown));
+        if let Some(icon) = id.icon() {
+            item = item.icon(icon);
+        }
+        if !shortcut.is_empty() {
+            item = item.shortcut(&shortcut);
+        }
+        let response = ui.add_enabled(commands.is_enabled(id), item);
+        let response = match commands.disabled_reason(id) {
+            Some(reason) => response.on_disabled_hover_text(reason),
+            None => response,
+        };
+        if response.clicked() {
+            picked = Some(id);
+        }
+    };
     Popup::menu(&caret)
-        .align(egui::RectAlign {
+        .anchor(whole)
+        .align(RectAlign {
             parent: Align2::LEFT_TOP,
             child: Align2::LEFT_BOTTOM,
         })
-        .gap(theme.space.xs)
-        .width(theme.size.menu_width * 0.85)
+        .gap(theme.space.md)
+        .width(theme.size.menu_width)
         .close_behavior(PopupCloseBehavior::CloseOnClick)
         .frame(popup_frame(ui))
         .show(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(0.0, 1.0);
-            for tool in Tool::SHAPES {
-                let command = tool.command();
-                let shortcut = command.shortcut_label().unwrap_or_default();
-                let mut item = MenuItem::new(command.name())
-                    .icon(command.icon().unwrap_or(icons::RECTANGLE))
-                    .checked(tool == shape);
-                if !shortcut.is_empty() {
-                    item = item.shortcut(&shortcut);
-                }
-                if ui.add(item).clicked() {
-                    picked = Some(command);
-                }
+            for tool in group.tools {
+                row(ui, tool.command());
+            }
+            if !group.imports.is_empty() {
+                menu_separator(ui);
+            }
+            for id in group.imports {
+                row(ui, *id);
             }
         });
-
-    let shortcut = command.shortcut_label().unwrap_or_default();
-    let shortcut = (!shortcut.is_empty()).then_some(shortcut.as_str());
-    let icon = tooltip(icon, name, shortcut);
-    tooltip(caret, "Shapes", None);
-    // A choice from the menu wins over a click on the icon in the same frame.
-    picked.or(icon.clicked().then_some(command))
-}
-
-/// The AI entry at the end of the tool bar: a soft accent pill.
-fn ai_entry(ui: &mut Ui) -> bool {
-    let theme = Theme::of(ui);
-    let c = &theme.color;
-    let (rect, response) =
-        ui.allocate_exact_size(Vec2::new(AI_WIDTH, theme.size.tool_button), Sense::click());
-    let name = CommandId::AskAi.name();
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
-
-    let fill = if response.is_pointer_button_down_on() {
-        c.ai_soft.gamma_multiply(0.8)
-    } else if response.hovered() {
-        c.ai_soft
-    } else {
-        c.ai_soft.gamma_multiply(0.6)
-    };
-    ui.painter().rect_filled(rect, theme.radius.sm + 1.0, fill);
-    if response.has_focus() {
-        paint::focus_ring(ui.painter(), rect, theme.radius.sm + 1.0, c.ai);
-    }
-    let label = paint::line(ui, name, theme.body_medium(), c.ai_text);
-    let icon_box = theme.size.icon;
-    let content = icon_box + theme.space.xs + label.size().x;
-    let left = rect.center().x - content / 2.0;
-    icons::paint(
-        ui.painter(),
-        pos2(left + icon_box / 2.0, rect.center().y),
-        icons::SPARKLE,
-        icon_box,
-        c.ai_text,
-    );
-    let text_rect =
-        Rect::from_min_max(pos2(left + icon_box + theme.space.xs, rect.top()), rect.max);
-    paint::galley_in(ui.painter(), text_rect, Align2::LEFT_CENTER, label);
-
-    let clicked = response.clicked();
-    tooltip(response, "Ask an AI agent to change this file", None);
-    clicked
+    tooltip(caret, group.name, None);
+    picked
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shell::layout::{FLOATING_CLEAR_MIN_WIDTH, PANEL_GAP};
+    use crate::shell::layout::{CANVAS_MIN, FLOATING_CLEAR_MIN_WIDTH, PANEL_GAP};
 
     #[test]
-    fn the_tool_bar_fits_in_the_least_clear_width_of_the_floating_layout() {
-        // The floating side panels are drawn over the canvas, so a bar wider
-        // than the clear part between them would have its ends covered.
-        for theme in [Theme::light(), Theme::dark()] {
-            let clear = Rect::from_min_size(
-                pos2(100.0, 50.0),
-                Vec2::new(FLOATING_CLEAR_MIN_WIDTH, 400.0),
-            );
-            let bar = tool_bar_rect(clear, theme);
-            assert!(
-                bar.left() >= clear.left() && bar.right() <= clear.right(),
-                "the bar ({} wide) is wider than the least clear width ({FLOATING_CLEAR_MIN_WIDTH})",
-                bar.width()
-            );
-            // And it still leaves a little air before the panels' gap.
-            assert!(clear.width() - bar.width() >= PANEL_GAP / 2.0);
+    fn the_bar_fits_the_narrowest_canvas_of_both_layouts() {
+        // Docked, the canvas can be dragged down to its least width; floating,
+        // the panels cover the canvas's edges, so the bar must fit in the
+        // least clear width between them.
+        for least in [CANVAS_MIN.x, FLOATING_CLEAR_MIN_WIDTH] {
+            for theme in [Theme::light(), Theme::dark()] {
+                let clear = Rect::from_min_size(pos2(100.0, 50.0), Vec2::new(least, 400.0));
+                let bar = tool_bar_rect(clear, theme);
+                assert!(
+                    bar.left() >= clear.left() && bar.right() <= clear.right(),
+                    "the bar ({} wide) is wider than {least}",
+                    bar.width()
+                );
+                // With a little air on each side.
+                assert!(clear.width() - bar.width() >= PANEL_GAP * 2.0, "{least}");
+            }
         }
+    }
+
+    #[test]
+    fn the_bar_is_sized_from_its_groups() {
+        let theme = Theme::light();
+        let bar = tool_bar_rect(
+            Rect::from_min_size(pos2(0.0, 0.0), Vec2::splat(900.0)),
+            theme,
+        );
+        assert_eq!(bar.height(), 48.0);
+        // Padding 8, five tiles of 32, one caret of 16 two away from its
+        // tile, and 8 between the groups.
+        assert_eq!(bar.width(), 8.0 + 5.0 * 32.0 + 2.0 + 16.0 + 4.0 * 8.0 + 8.0);
     }
 
     #[test]
@@ -406,27 +399,80 @@ mod tests {
     }
 
     #[test]
-    fn the_shape_button_remembers_the_last_shape() {
-        assert_eq!(Tool::SHAPES[0], Tool::Rectangle);
-        assert!(Tool::SHAPES.iter().all(|tool| tool.is_shape()));
-        for tool in Tool::BAR {
-            assert!(!tool.is_shape(), "{tool:?} has its own button");
+    fn the_groups_are_tools_only_in_order() {
+        let tiles: Vec<Tool> = ToolGroup::BAR.iter().map(|group| group.tools[0]).collect();
+        assert_eq!(
+            tiles,
+            [
+                Tool::Select,
+                Tool::Artboard,
+                Tool::Rectangle,
+                Tool::Pen,
+                Tool::Text
+            ]
+        );
+        let names: Vec<&str> = ToolGroup::BAR.iter().map(|group| group.name).collect();
+        assert_eq!(names, ["Select", "Scene", "Shapes", "Pen", "Text"]);
+        // No Ask AI, and the image tool is in the shapes menu, not a tile.
+        for group in &ToolGroup::BAR {
+            assert!(!group.entries().any(|id| id == CommandId::AskAi));
+            assert!(!group.tools.contains(&Tool::Image), "{}", group.name);
         }
+    }
+
+    #[test]
+    fn only_a_group_with_more_than_one_entry_has_a_caret() {
+        let with_menu: Vec<&str> = ToolGroup::BAR
+            .iter()
+            .filter(|group| group.has_menu())
+            .map(|group| group.name)
+            .collect();
+        assert_eq!(with_menu, ["Shapes"]);
+        let one_import = ToolGroup {
+            name: "Pen",
+            tools: &[Tool::Pen],
+            imports: &[CommandId::ImportImage],
+        };
+        assert!(one_import.has_menu());
+    }
+
+    #[test]
+    fn the_shapes_menu_lists_the_shapes_then_what_brings_files_in() {
+        let entries: Vec<CommandId> = ToolGroup::SHAPES.entries().collect();
         assert_eq!(
-            Tool::shown_shape(Tool::Select, Tool::Rectangle),
-            Tool::Rectangle
+            entries,
+            [
+                CommandId::ToolRectangle,
+                CommandId::ToolEllipse,
+                CommandId::ToolStar,
+                CommandId::ToolImage,
+                CommandId::ImportMedia,
+            ]
         );
-        // Choosing a shape, from the menu or its key, becomes what the
-        // button shows.
-        assert_eq!(
-            Tool::shown_shape(Tool::Ellipse, Tool::Rectangle),
-            Tool::Ellipse
-        );
-        // Leaving the shape tool keeps that icon on the button.
-        assert_eq!(Tool::shown_shape(Tool::Select, Tool::Star), Tool::Star);
-        assert_eq!(Tool::shown_shape(Tool::Pen, Tool::Star), Tool::Star);
-        // A remembered value that is not a shape falls back to the rectangle.
-        assert_eq!(Tool::shown_shape(Tool::Text, Tool::Select), Tool::Rectangle);
+        for id in entries {
+            assert!(id.shortcut().is_some() && id.icon().is_some(), "{id:?}");
+        }
+    }
+
+    #[test]
+    fn the_shapes_tile_shows_the_last_shape_or_the_active_image_tool() {
+        let shapes = ToolGroup::SHAPES;
+        assert_eq!(shapes.shown(Tool::Select, Tool::Rectangle), Tool::Rectangle);
+        // Choosing a shape, from the menu or its key, is what the tile shows.
+        assert_eq!(shapes.shown(Tool::Ellipse, Tool::Ellipse), Tool::Ellipse);
+        // Leaving the shape tool keeps that shape on the tile.
+        assert_eq!(shapes.shown(Tool::Select, Tool::Star), Tool::Star);
+        assert_eq!(shapes.shown(Tool::Pen, Tool::Star), Tool::Star);
+        // The image tool shows while it is active, then the last shape again.
+        assert_eq!(shapes.shown(Tool::Image, Tool::Star), Tool::Image);
+        assert!(shapes.holds(Tool::Image));
+        assert_eq!(shapes.shown(Tool::Select, Tool::Star), Tool::Star);
+        // A remembered tool that is not a shape falls back to the first.
+        assert_eq!(shapes.shown(Tool::Text, Tool::Select), Tool::Rectangle);
+        // A group of one always shows its tool.
+        let pen = ToolGroup::BAR[3];
+        assert_eq!(pen.shown(Tool::Select, Tool::Star), Tool::Pen);
+        assert!(pen.holds(Tool::Pen) && !pen.holds(Tool::Image));
     }
 
     #[test]

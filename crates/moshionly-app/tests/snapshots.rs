@@ -947,6 +947,68 @@ fn timeline() {
     }
 }
 
+/// The tool bar with its shapes menu open, cut out of the whole window: the
+/// tiles, the caret held highlighted, and the menu above the bar with the
+/// current shape checked.
+#[test]
+fn tool_bar_menu() {
+    use egui_kittest::{Harness, kittest::Queryable as _};
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1440.0, 900.0);
+    for variant in Variant::ALL {
+        let mut harness = Harness::builder()
+            .with_size(size)
+            .with_pixels_per_point(variant.pixels_per_point)
+            .with_theme(if variant.dark {
+                egui::Theme::Dark
+            } else {
+                egui::Theme::Light
+            })
+            .with_context_setup(moshionly_app::theme::install)
+            .wgpu()
+            .build_ui_state(
+                |root, shell: &mut Shell| {
+                    // The whole surface, as the window has it (see `common`).
+                    let full = root.ctx().content_rect();
+                    let mut window = root.new_child(egui::UiBuilder::new().max_rect(full));
+                    window.set_clip_rect(full);
+                    shell.show(&mut window);
+                },
+                demo_shell(),
+            );
+        harness.run_steps(4);
+        harness.get_by_label("Shapes").click();
+        // The pointer leaves, so the picture shows the menu at rest.
+        harness.hover_at(egui::pos2(4.0, size.y - 4.0));
+        harness.run_steps(4);
+        let bar = harness
+            .get_by_label("Select")
+            .rect()
+            .union(harness.get_by_label("Text").rect());
+        let menu = harness
+            .get_all_by_label("Rectangle")
+            .map(|node| node.rect())
+            .fold(bar, egui::Rect::union);
+        let area = menu.expand(40.0);
+        let image = harness.render().expect("render snapshot");
+        assert_rendered(&image, size, variant);
+        let ppp = variant.pixels_per_point;
+        let crop = image::imageops::crop_imm(
+            &image,
+            (area.left() * ppp) as u32,
+            (area.top() * ppp) as u32,
+            (area.width() * ppp) as u32,
+            (area.height() * ppp) as u32,
+        )
+        .to_image();
+        let path = common::output_dir().join(format!("tool-bar-menu-{}.png", variant.suffix()));
+        crop.save(&path).expect("write snapshot");
+        println!("wrote {}", path.display());
+    }
+}
+
 /// The command palette over the window, with something typed.
 #[test]
 fn command_palette() {

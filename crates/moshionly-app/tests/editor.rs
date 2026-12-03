@@ -2334,9 +2334,9 @@ fn the_tool_bar_sits_in_the_clear_part_of_the_canvas_not_under_the_timeline() {
         &theme.size,
         shell.settings().layout,
     );
-    // The canvas runs under the floating panels, so the bar is placed in
-    // what they leave clear, where it can be seen and clicked.
-    let bar = harness.get_by_label("Ask AI").rect();
+    // The bar is placed in the part of the canvas the panels leave clear,
+    // where it can be seen and clicked.
+    let bar = harness.get_by_label("Pen").rect();
     assert!(
         layout.clear.contains_rect(bar),
         "{bar:?} is not in {:?}",
