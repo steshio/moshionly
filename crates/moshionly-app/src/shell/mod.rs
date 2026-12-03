@@ -1468,19 +1468,18 @@ impl Shell {
             limits.left,
             defaults.left,
         );
-        // The right panel has a width for each of its tabs: the splitter
-        // changes the one of the tab showing.
+        // The right panel has one width for all its tabs, so this splitter
+        // is the same whichever tab shows.
         let right = layout.right;
-        let vibe = panels.chat_open;
         drag(
             ui,
-            if vibe { "split-vibe" } else { "split-right" },
+            "split-right",
             Rect::from_min_max(right.left_top(), right.left_bottom()),
             Grow::Left,
             right.width(),
-            panels.right_panel_mut(),
+            &mut panels.right,
             limits.right,
-            if vibe { defaults.chat } else { defaults.right },
+            defaults.right,
         );
         let timeline = layout.timeline;
         drag(

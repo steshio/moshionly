@@ -228,10 +228,12 @@ pub struct Size {
     pub tool_bar_inset: f32,
     /// Default width of the layers panel.
     pub left_panel: f32,
-    /// Default width of the right panel while its Design or Animate tab shows.
+    /// Default width of the right panel, whichever tab shows. Wide enough
+    /// for the tab strip to show every tab's icon and name with room to
+    /// spare, and for the chat's message box, model button and starter cards,
+    /// which were drawn for 320. A test in `shell::inspector` measures the
+    /// strip and fails if a label or the font makes this too narrow.
     pub right_panel: f32,
-    /// Default width of the right panel while its Vibe tab shows.
-    pub chat_panel: f32,
     /// Narrowest a side panel can be dragged.
     pub panel_min: f32,
     /// Widest a side panel can be dragged.
@@ -326,8 +328,7 @@ pub(super) const SIZE: Size = Size {
     tool_button: 32.0,
     tool_bar_inset: 12.0,
     left_panel: 248.0,
-    right_panel: 264.0,
-    chat_panel: 320.0,
+    right_panel: 320.0,
     panel_min: 200.0,
     panel_max: 480.0,
     timeline: 248.0,
