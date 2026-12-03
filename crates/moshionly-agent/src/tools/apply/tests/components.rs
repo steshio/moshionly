@@ -409,8 +409,12 @@ fn removing_two_components_counts_the_copies_detached_from_an_instance() {
 fn mistakes_with_components_are_explained() {
     let tools = demo_tools();
     let error = refused(&tools, json!([{ "op": "make_component", "id": "scene" }]));
+    // Agents read the person's word for it too: the scene, by its name.
     assert!(
-        error["message"].as_str().unwrap().contains("artboard"),
+        error["message"]
+            .as_str()
+            .unwrap()
+            .contains("The scene “Launch” cannot be made into a component"),
         "{error}"
     );
     let error = refused(&tools, json!([{ "op": "detach", "id": "card" }]));

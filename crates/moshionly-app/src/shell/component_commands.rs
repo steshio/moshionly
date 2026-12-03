@@ -6,7 +6,7 @@ use egui::Pos2;
 use moshionly_core::build;
 use moshionly_core::{NodeId, Point};
 
-use super::Shell;
+use super::{Shell, files::sentence};
 use crate::{
     commands::{CommandId, CommandRegistry},
     editor::{
@@ -47,7 +47,9 @@ impl Shell {
                     self.editor.selection.select(component);
                 }
             }
-            Err(error) => self.toasts.push(Toast::warning(error.to_string())),
+            Err(error) => self
+                .toasts
+                .push(Toast::warning(sentence(&error.to_string()))),
         }
     }
 

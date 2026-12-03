@@ -5,7 +5,7 @@ use egui::Context;
 use moshionly_core::build::{self, GroupKind, Place, Reorder};
 use moshionly_core::{Document, Edit, Family, Node, NodeId, NodeType};
 
-use super::Shell;
+use super::{Shell, files::sentence};
 use crate::{
     commands::{CommandId, CommandRegistry},
     editor::{Editor, assets, clipboard},
@@ -115,7 +115,9 @@ impl Shell {
                         .set(ids.iter().filter_map(|id| copies.get(id).cloned()));
                 }
             }
-            Err(error) => self.toasts.push(Toast::warning(error.to_string())),
+            Err(error) => self
+                .toasts
+                .push(Toast::warning(sentence(&error.to_string()))),
         }
     }
 
@@ -136,7 +138,9 @@ impl Shell {
                     self.editor.selection.select(group);
                 }
             }
-            Err(error) => self.toasts.push(Toast::warning(error.to_string())),
+            Err(error) => self
+                .toasts
+                .push(Toast::warning(sentence(&error.to_string()))),
         }
     }
 
@@ -162,7 +166,9 @@ impl Shell {
                         edits.extend(more);
                     }
                 }
-                Err(error) => self.toasts.push(Toast::warning(error.to_string())),
+                Err(error) => self
+                    .toasts
+                    .push(Toast::warning(sentence(&error.to_string()))),
             }
         }
         if self.apply_or_toast("Ungroup", &edits) {
