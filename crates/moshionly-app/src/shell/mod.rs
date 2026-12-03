@@ -116,6 +116,11 @@ pub struct Shell {
     /// frame. egui drops a field's focus as soon as Escape arrives, so on
     /// that frame this is what says the Escape cancelled typing.
     typed_last_frame: bool,
+    /// Whether a menu, the palette, a dialog or a drag was open as this
+    /// frame began. Escape closes such a thing in the frame it is pressed,
+    /// so by the time the chat is drawn it may already be gone: the chat
+    /// asks this as well, so the same Escape does not also stop the AI.
+    overlay_at_frame_start: bool,
     /// The open document and the editor's state around it.
     editor: Editor,
     /// The primitive shape last chosen, shown on the shape button while
@@ -304,6 +309,7 @@ impl Shell {
             fitted: false,
             title_inset: None,
             typed_last_frame: false,
+            overlay_at_frame_start: false,
             editor: Editor::new(session, renderer),
             shape: Tool::Rectangle,
             pictures,
@@ -539,17 +545,8 @@ impl Shell {
         let mut requested: Vec<CommandId> = Vec::new();
         // Escape closes an open menu or the palette, and ends a path or text
         // being edited, before it means anything else.
-        let overlay_open = egui::Popup::is_any_open(&ctx)
-            || self.palette.is_open()
-            || self.pending.is_some()
-            || self.text_edit.is_some()
-            || self.pen.is_some()
-            || self.renaming.is_some()
-            || self.list_drag.is_some()
-            || self.component_drag.is_some()
-            || self.connect_open
-            || self.export.is_some()
-            || self.path_prompt.is_some();
+        let overlay_open = self.overlay_open(&ctx);
+        self.overlay_at_frame_start = overlay_open;
 
         self.now = ctx.input(|i| i.time);
         self.editor.attach(&ctx);
@@ -739,6 +736,22 @@ impl Shell {
         }
         output.close_window = self.closing;
         output
+    }
+
+    /// Whether a menu, the palette, a dialog or an edit in progress is open
+    /// over the window: Escape belongs to it before it means anything else.
+    fn overlay_open(&self, ctx: &Context) -> bool {
+        egui::Popup::is_any_open(ctx)
+            || self.palette.is_open()
+            || self.pending.is_some()
+            || self.text_edit.is_some()
+            || self.pen.is_some()
+            || self.renaming.is_some()
+            || self.list_drag.is_some()
+            || self.component_drag.is_some()
+            || self.connect_open
+            || self.export.is_some()
+            || self.path_prompt.is_some()
     }
 
     /// Who has the keyboard right now: the editor, or a field or the

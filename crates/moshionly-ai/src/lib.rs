@@ -89,6 +89,7 @@ mod tool;
 
 pub use api::anthropic::{
     ANTHROPIC_API_URL, ANTHROPIC_DEFAULT_MODEL, ANTHROPIC_ID, Anthropic, AnthropicOptions, Effort,
+    model_takes_effort,
 };
 pub use api::openai::presets::{OPENAI_PRESETS, OpenAiPreset, openai_preset};
 pub use api::openai::{OpenAiCompatible, OpenAiCompatibleOptions};
@@ -108,9 +109,11 @@ pub use provider::{
 pub use redact::ApiKey;
 pub use registry::{
     ProviderDescriptor, ProviderRegistry, ProviderStatus, RegistryError, choose_provider,
-    known_providers,
+    known_providers, offers_effort,
 };
-pub use settings::{AiSettings, ProviderSettings, SETTINGS_FILE, SettingsError};
+pub use settings::{
+    AiSettings, FavoriteModel, MAX_FAVORITE_MODELS, ProviderSettings, SETTINGS_FILE, SettingsError,
+};
 pub use tool::{ToolContent, ToolExecutor, ToolOutput, ToolSpec};
 
 /// The token used to cancel a request, re-exported so that callers do not

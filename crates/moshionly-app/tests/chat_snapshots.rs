@@ -24,7 +24,7 @@ use moshionly_ai::{
     ProviderStatus, ReadyState,
 };
 use moshionly_app::chat::testing::{ScriptedProvider, ScriptedSource, Step, status, statuses};
-use moshionly_app::chat::{Chat, ChatInputs, Focus};
+use moshionly_app::chat::{AgentLight, AgentStatus, Chat, ChatInputs, Focus};
 use moshionly_app::theme::Theme;
 use moshionly_core::{Document, NodeId, NodeType, build};
 use serde_json::json;
@@ -111,6 +111,29 @@ fn wait_until(chat: &mut Chat, done: impl Fn(&Chat) -> bool) {
 /// of a picture of `size`, with the canvas colour left of it when the
 /// picture is wider than the panel.
 fn render(name: &str, size: Vec2, make: impl Fn() -> (Chat, Tools, NodeId)) {
+    render_at(name, size, PANEL.x, make);
+}
+
+/// Like [`render`], with a panel `panel_width` wide.
+fn render_at(name: &str, size: Vec2, panel_width: f32, make: impl Fn() -> (Chat, Tools, NodeId)) {
+    render_with(name, size, panel_width, AgentLight::Running, false, make);
+}
+
+/// Like [`render_at`], with the light of the agent connection as given and,
+/// when `selected`, the document's layer selected.
+fn render_with(
+    name: &str,
+    size: Vec2,
+    panel_width: f32,
+    light: AgentLight,
+    selected: bool,
+    make: impl Fn() -> (Chat, Tools, NodeId),
+) {
+    let headline = match light {
+        AgentLight::Running => "Agents can connect",
+        AgentLight::Off => "Agents cannot connect: turned off",
+        AgentLight::Unavailable => "Agents cannot connect: port 47821 is busy",
+    };
     if !can_render() {
         return;
     }
@@ -120,7 +143,7 @@ fn render(name: &str, size: Vec2, make: impl Fn() -> (Chat, Tools, NodeId)) {
         let (path, image) = snapshot(name, size, variant, |ui| {
             frame += 1;
             let full = ui.max_rect();
-            let panel = Rect::from_min_max(pos2(full.right() - PANEL.x, full.top()), full.max);
+            let panel = Rect::from_min_max(pos2(full.right() - panel_width, full.top()), full.max);
             if panel.left() > full.left() {
                 let canvas = Rect::from_min_max(full.min, pos2(panel.left(), full.bottom()));
                 ui.painter()
@@ -134,7 +157,19 @@ fn render(name: &str, size: Vec2, make: impl Fn() -> (Chat, Tools, NodeId)) {
                     .layout(egui::Layout::top_down(egui::Align::Min)),
             );
             child.spacing_mut().item_spacing.y = 0.0;
-            let selection = [];
+            let selection: Vec<NodeId> = if selected {
+                // The first layer that is not the artboard.
+                tools
+                    .session()
+                    .document()
+                    .nodes()
+                    .filter(|node| node.id != artboard && node.node_type() == NodeType::Rect)
+                    .map(|node| node.id.clone())
+                    .take(1)
+                    .collect()
+            } else {
+                Vec::new()
+            };
             chat.show(
                 &mut child,
                 ChatInputs {
@@ -146,6 +181,8 @@ fn render(name: &str, size: Vec2, make: impl Fn() -> (Chat, Tools, NodeId)) {
                         time_ms: Some(0.0),
                     },
                     dialogs: None,
+                    agents: Some(AgentStatus { light, headline }),
+                    keyboard_elsewhere: false,
                 },
             );
         });
@@ -168,6 +205,8 @@ fn send(chat: &mut Chat, tools: &Tools, artboard: &NodeId, text: &str) {
                 time_ms: None,
             },
             dialogs: None,
+            agents: None,
+            keyboard_elsewhere: false,
         },
     )
     .expect("the message is sent");
@@ -263,6 +302,196 @@ fn chat_streaming_with_tools() {
     });
 }
 
+/// The chat as the model picker is seen: Claude Code and the Anthropic API
+/// ready, one model starred, another AI not ready.
+fn picker_chat(effort: bool) -> (Chat, Tools, NodeId) {
+    let claude = ScriptedProvider::new("claude-code", Vec::new()).with_models(vec![
+        ModelInfo::new("default", "Default (as set in Claude Code)"),
+        ModelInfo::new("opus", "Opus"),
+        ModelInfo::new("sonnet", "Sonnet"),
+        ModelInfo::new("haiku", "Haiku"),
+    ]);
+    let api = ScriptedProvider::new("anthropic", Vec::new()).with_models(vec![
+        ModelInfo::new("claude-opus-5-5", "Claude Opus 5.5"),
+        ModelInfo::new("claude-sonnet-5-5", "Claude Sonnet 5.5"),
+        ModelInfo::new("claude-haiku-5-5", "Claude Haiku 5.5"),
+    ]);
+    let mut ready = statuses(&["claude-code", "anthropic"]);
+    ready
+        .iter_mut()
+        .for_each(|s| s.key_stored = s.info.id == "anthropic");
+    if effort {
+        ready = moshionly_app::chat::testing::offering_effort(ready, &["claude-code", "anthropic"]);
+    }
+    let mut chat = chat(
+        ScriptedSource::new(ready)
+            .with_provider(claude)
+            .with_provider(api),
+    );
+    chat.controller_mut()
+        .select("anthropic", Some("claude-sonnet-5-5".into()));
+    chat.controller_mut()
+        .toggle_favorite("anthropic", Some("claude-sonnet-5-5"), "Sonnet 5.5");
+    chat.controller_mut()
+        .toggle_favorite("anthropic", Some("claude-opus-5-5"), "Opus 5.5");
+    assert!(chat.controller_mut().settle(WAIT));
+    chat.controller_mut().ensure_models("claude-code");
+    assert!(chat.controller_mut().settle(WAIT));
+    chat.open_model_picker();
+    let (tools, artboard, _) = document();
+    (chat, tools, artboard)
+}
+
+#[test]
+fn chat_empty_with_a_selection_and_the_agents_light_off() {
+    render_with(
+        "chat-empty-selection",
+        PANEL,
+        PANEL.x,
+        AgentLight::Off,
+        true,
+        || {
+            let provider = ScriptedProvider::new("claude-code", Vec::new())
+                .with_models(vec![ModelInfo::new("sonnet", "Sonnet")]);
+            let chat = chat(ScriptedSource::new(ready_claude()).with_provider(provider));
+            let (tools, artboard, _) = document();
+            (chat, tools, artboard)
+        },
+    );
+}
+
+#[test]
+fn chat_long_prompt_at_its_maximum_height() {
+    render_with(
+        "chat-long-prompt",
+        PANEL,
+        PANEL.x,
+        AgentLight::Running,
+        true,
+        || {
+            let provider = ScriptedProvider::new("anthropic", Vec::new());
+            let mut chat =
+                chat(ScriptedSource::new(statuses(&["anthropic"])).with_provider(provider));
+            chat.draft_mut().push_str(
+                "Make the timer ring draw itself from 12 o'clock all the way around. Add soft \
+             numbers counting down from 25:00, a gentle pulse on the start button, and a \
+             last scene where the app name slides up from the bottom. Keep it calm: slow \
+             easing, no bounce, about 12 seconds in total. Use the same blue as my reference \
+             picture. Then fade everything out together at the end, over half a second, \
+             and hold the last frame for a moment before the loop starts again.",
+            );
+            let (tools, artboard, _) = document();
+            (chat, tools, artboard)
+        },
+    );
+}
+
+#[test]
+fn chat_agents_unavailable_at_280() {
+    render_with(
+        "chat-agents-unavailable-280",
+        vec2(280.0, 520.0),
+        280.0,
+        AgentLight::Unavailable,
+        false,
+        || {
+            let provider = ScriptedProvider::new("claude-code", Vec::new());
+            let chat = chat(ScriptedSource::new(ready_claude()).with_provider(provider));
+            let (tools, artboard, _) = document();
+            (chat, tools, artboard)
+        },
+    );
+}
+
+#[test]
+fn chat_busy_with_a_message_waiting_and_a_long_answer_above() {
+    render("chat-busy-queue", PANEL, || {
+        let first = vec![
+            Step::text("I'll fade the card in first."),
+            Step::call("c1", "get_overview", json!({})),
+            Step::text("Now the slide."),
+            Step::WaitForStop,
+        ];
+        let provider = ScriptedProvider::new("anthropic", first);
+        let mut chat = chat(ScriptedSource::new(statuses(&["anthropic"])).with_provider(provider));
+        let (tools, artboard, _) = document();
+        send(
+            &mut chat,
+            &tools,
+            &artboard,
+            "Fade the launch card in, then slide it up",
+        );
+        wait_until(&mut chat, |chat| {
+            chat.controller()
+                .conversation()
+                .messages()
+                .last()
+                .is_some_and(|answer| answer.text().contains("Now the slide"))
+        });
+        chat.hold_message("Then make the dot pop in after it");
+        (chat, tools, artboard)
+    });
+}
+
+#[test]
+fn chat_picker_with_a_list_loading_one_failed_and_an_ai_not_ready() {
+    render("chat-picker-states", vec2(320.0, 640.0), || {
+        let loading = ScriptedProvider::new("openrouter", Vec::new());
+        loading.hold_models();
+        let broken = ScriptedProvider::new("anthropic", Vec::new());
+        broken.fail_models("no answer");
+        let mut ready = statuses(&["anthropic", "openrouter"]);
+        ready
+            .iter_mut()
+            .for_each(|s| s.key_stored = s.capabilities.needs_api_key);
+        for status in &mut ready {
+            if status.info.id == "codex" {
+                status.readiness =
+                    moshionly_ai::Readiness::not_ready(ReadyState::NotSignedIn, "Sign in first.");
+            }
+        }
+        let source = ScriptedSource::new(ready)
+            .with_provider(broken)
+            .with_provider(loading);
+        let registry =
+            ProviderRegistry::new(AiSettings::default(), Arc::new(MemoryKeyStore::new()));
+        let mut chat = Chat::with_source(registry, Arc::new(source), None);
+        chat.controller_mut().ensure_checked();
+        while chat.controller().statuses().is_none() {
+            chat.controller_mut().poll();
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        chat.controller_mut().ensure_models("anthropic");
+        chat.controller_mut().ensure_models("openrouter");
+        for _ in 0..200 {
+            chat.controller_mut().poll();
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        chat.open_model_picker();
+        let (tools, artboard, _) = document();
+        (chat, tools, artboard)
+    });
+}
+
+#[test]
+fn chat_picker_320() {
+    render("chat-picker-320", vec2(320.0, 640.0), || picker_chat(false));
+}
+
+#[test]
+fn chat_picker_480() {
+    render_at("chat-picker-480", vec2(480.0, 640.0), 480.0, || {
+        picker_chat(true)
+    });
+}
+
+#[test]
+fn chat_picker_short() {
+    render_at("chat-picker-280x380", vec2(280.0, 380.0), 280.0, || {
+        picker_chat(true)
+    });
+}
+
 #[test]
 fn chat_error() {
     render("chat-error", PANEL, || {
@@ -310,6 +539,11 @@ fn chat_no_provider_ready() {
                         time_ms: None,
                     },
                     dialogs: None,
+                    agents: Some(AgentStatus {
+                        light: AgentLight::Off,
+                        headline: "Agents cannot connect: turned off",
+                    }),
+                    keyboard_elsewhere: false,
                 },
             );
             if chat.is_settings_open() {

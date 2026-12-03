@@ -121,6 +121,12 @@ pub struct Readiness {
     pub message: String,
     /// The CLI version, when the provider is a CLI and it answered.
     pub version: Option<String>,
+    /// The provider can be asked for a thinking level: an agent CLI whose
+    /// help lists the flag for it, or an API with models that take one.
+    /// For the API this still depends on the model; see
+    /// [`offers_effort`](crate::offers_effort).
+    #[serde(default)]
+    pub effort: bool,
 }
 
 impl Readiness {
@@ -130,6 +136,7 @@ impl Readiness {
             state: ReadyState::Ready,
             message: message.into(),
             version: None,
+            effort: false,
         }
     }
 
@@ -139,12 +146,19 @@ impl Readiness {
             state,
             message: message.into(),
             version: None,
+            effort: false,
         }
     }
 
     /// Records the CLI version.
     pub fn with_version(mut self, version: impl Into<String>) -> Self {
         self.version = Some(version.into());
+        self
+    }
+
+    /// Records whether the provider can be asked for a thinking level.
+    pub fn with_effort(mut self, effort: bool) -> Self {
+        self.effort = effort;
         self
     }
 

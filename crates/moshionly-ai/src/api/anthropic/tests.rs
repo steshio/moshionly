@@ -383,6 +383,31 @@ async fn anthropics_own_api_gets_fallbacks_and_their_beta_header() {
 }
 
 #[tokio::test]
+async fn the_chosen_level_is_sent_only_with_models_that_take_one() {
+    let server = MockServer::start(vec![text_response(&["ok"]), text_response(&["ok"])]).await;
+    let options = AnthropicOptions {
+        effort: Some(Effort::Max),
+        ..AnthropicOptions::default()
+    };
+    for model in ["claude-opus-5-5", "claude-haiku-4-5"] {
+        let request = ChatRequest {
+            model: Some(model.to_owned()),
+            ..ChatRequest::from_prompt("hi")
+        };
+        collect_events(&provider_with(&server, options.clone()), request).await;
+    }
+    let sent = server.requests();
+    assert_eq!(sent[0].body["output_config"], json!({ "effort": "max" }));
+    assert!(sent[1].body.get("output_config").is_none());
+    assert!(sent[1].body.get("thinking").is_none());
+
+    // No level chosen: nothing is sent, whatever the model.
+    let server = MockServer::start(vec![text_response(&["ok"])]).await;
+    collect_events(&provider(&server), ChatRequest::from_prompt("hi")).await;
+    assert!(server.requests()[0].body.get("output_config").is_none());
+}
+
+#[tokio::test]
 async fn a_rejected_key_is_reported_once_and_never_shown() {
     let server = MockServer::start(vec![api_error(
         401,
@@ -751,6 +776,9 @@ async fn readiness_reflects_what_the_api_says_about_the_key() {
     let provider = provider(&server);
     let ready = provider.check_ready().await;
     assert_eq!(ready.state, ReadyState::Ready);
+    // A working key means thinking levels can be offered, for the models
+    // that take them.
+    assert!(ready.effort);
     assert_eq!(provider.check_ready().await.state, ReadyState::InvalidKey);
     let gateway = provider.check_ready().await;
     assert_eq!(gateway.state, ReadyState::Unknown);
@@ -793,6 +821,15 @@ fn the_provider_describes_itself() {
     // Keys never show up in debug output.
     let debug = format!("{:?}", Anthropic::new(Some(ApiKey::new(KEY))));
     assert!(!debug.contains(KEY));
+}
+
+#[test]
+fn only_models_with_adaptive_thinking_take_a_level() {
+    assert!(model_takes_effort(None), "the default model takes one");
+    assert!(model_takes_effort(Some("claude-opus-5-5")));
+    assert!(model_takes_effort(Some("claude-sonnet-5-5")));
+    assert!(!model_takes_effort(Some("claude-haiku-4-5")));
+    assert!(!model_takes_effort(Some("claude-sonnet-4-5-20250929")));
 }
 
 #[test]

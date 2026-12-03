@@ -272,12 +272,16 @@ fn ask_ai_on_the_tool_bar_shows_vibe() {
 }
 
 #[test]
-fn the_chats_close_button_goes_back_to_the_last_tab() {
+fn the_chat_has_no_close_button_the_tab_strip_leaves_it() {
     let mut harness = harness();
     harness.state_mut().inspector_mut().tab = InspectorTab::Animate;
     cmd_j(&mut harness);
-    harness.get_by_label("Close chat").click();
-    harness.run();
+    assert!(
+        harness.query_by_label("Close chat").is_none(),
+        "the tab strip shows and hides the chat"
+    );
+    // Command J goes back to the last Design or Animate tab.
+    cmd_j(&mut harness);
     assert!(!harness.state().is_vibe_showing());
     assert_eq!(harness.state().inspector_tab(), InspectorTab::Animate);
 }
@@ -818,4 +822,365 @@ fn an_answer_goes_on_while_another_tab_shows() {
     harness.key_press_modifiers(Modifiers::COMMAND, Key::J);
     harness.run_steps(3);
     assert!(harness.query_by_label("On it.").is_some());
+}
+
+#[test]
+fn a_message_held_back_goes_when_the_answer_ends_while_another_tab_shows() {
+    let (mut harness, provider) = harness_in(
+        Settings::default(),
+        vec2(1440.0, 900.0),
+        vec![
+            Step::Pause(Duration::from_millis(400)),
+            Step::text("On it."),
+        ],
+    );
+    cmd_j(&mut harness);
+    harness.get_by_label("Message").click();
+    harness.run();
+    harness.get_by_label("Message").type_text("Fade in");
+    harness.run();
+    harness.key_press(Key::Enter);
+    harness.run_steps(2);
+    // A second message waits for the first answer to end.
+    harness.get_by_label("Message").click();
+    harness.run_steps(2);
+    harness.get_by_label("Message").type_text("Then bounce");
+    harness.run_steps(2);
+    harness.key_press(Key::Enter);
+    harness.run_steps(2);
+    let held = |harness: &Harness<'_, Shell>| {
+        harness
+            .state()
+            .chat()
+            .and_then(|chat| chat.queued())
+            .map(|queued| queued.text.clone())
+    };
+    assert_eq!(held(&harness).as_deref(), Some("Then bounce"));
+    assert_eq!(provider.requests().len(), 1);
+
+    // The person goes to watch the design while the answer comes.
+    harness.get_by_label("Design").click();
+    harness.run_steps(2);
+    assert!(!harness.state().is_vibe_showing());
+    let sent_both = |harness: &Harness<'_, Shell>| {
+        let chat = harness.state().chat().unwrap();
+        chat.controller().conversation().messages().len() == 4 && !chat.controller().is_busy()
+    };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !sent_both(&harness) {
+        assert!(Instant::now() < deadline, "the held message was never sent");
+        harness.step();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(
+        !harness.state().is_vibe_showing(),
+        "it stayed out of the way"
+    );
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 2, "the held message went by itself");
+    assert_eq!(requests[1].messages.last().unwrap().text, "Then bounce");
+    assert_eq!(held(&harness), None);
+}
+
+#[test]
+fn the_chats_agent_button_opens_the_connect_window() {
+    let mut harness = harness();
+    cmd_j(&mut harness);
+    assert!(!harness.state().is_connect_dialog_open());
+    // The chat asks for the agents' light in the header, and its press
+    // opens the same window as the "Connect an agent…" command.
+    harness
+        .get_by_label_contains("Connect an agent. Agents")
+        .click();
+    harness.run();
+    assert!(harness.state().is_connect_dialog_open());
+}
+
+#[test]
+fn the_chats_keys_work_only_while_vibe_shows() {
+    let mut harness = harness();
+    let picker_open = |harness: &Harness<'_, Shell>| {
+        harness
+            .state()
+            .chat()
+            .is_some_and(|chat| chat.is_model_picker_open())
+    };
+    // On the Design tab the chat is not drawn and its keys do nothing.
+    harness.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::M);
+    harness.run();
+    assert!(!picker_open(&harness));
+
+    cmd_j(&mut harness);
+    assert!(chat_shown(&harness));
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::L);
+    harness.run();
+    assert!(harness.get_by_label("Message").is_focused());
+    harness.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::M);
+    harness.run();
+    assert!(picker_open(&harness));
+    harness.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::M);
+    harness.run();
+    assert!(!picker_open(&harness));
+}
+
+#[test]
+fn the_chats_keys_leave_another_field_alone() {
+    let mut harness = harness();
+    cmd_j(&mut harness);
+    // The command palette's field has the keyboard.
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::K);
+    harness.run();
+    let picker_open = |harness: &Harness<'_, Shell>| {
+        harness
+            .state()
+            .chat()
+            .is_some_and(|chat| chat.is_model_picker_open())
+    };
+    harness.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::M);
+    harness.run();
+    assert!(
+        !picker_open(&harness),
+        "Command Shift M is not for the chat now"
+    );
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::L);
+    harness.run();
+    assert!(!harness.get_by_label("Message").is_focused());
+}
+
+#[test]
+fn the_sheets_keys_leave_the_command_palette_its_arrows_enter_and_escape() {
+    let mut harness = harness();
+    cmd_j(&mut harness);
+    let picker_open = |harness: &Harness<'_, Shell>| {
+        harness
+            .state()
+            .chat()
+            .is_some_and(|chat| chat.is_model_picker_open())
+    };
+    let chosen = |harness: &Harness<'_, Shell>| {
+        harness
+            .state()
+            .chat()
+            .and_then(|chat| chat.controller().settings().provider("anthropic").model())
+            .map(str::to_owned)
+    };
+    harness.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::M);
+    harness.run();
+    assert!(picker_open(&harness));
+    // The palette opens over the open sheet and takes the keyboard.
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::K);
+    harness.run();
+    assert!(harness.state_mut().palette_mut().is_open());
+
+    // Escape is the palette's: it closes, and the sheet stays.
+    harness.key_press(Key::Escape);
+    harness.run();
+    assert!(!harness.state_mut().palette_mut().is_open());
+    assert!(picker_open(&harness), "Escape closed the palette only");
+
+    // Down and Enter run the palette's command. They are not a pick.
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::K);
+    harness.run();
+    harness.event(egui::Event::Text("zoom".to_owned()));
+    harness.run();
+    harness.key_press(Key::ArrowDown);
+    harness.key_press(Key::Enter);
+    harness.run();
+    assert!(
+        !harness.state_mut().palette_mut().is_open(),
+        "Enter ran the highlighted command"
+    );
+    assert!(picker_open(&harness), "and left the sheet as it was");
+    assert_eq!(chosen(&harness), None);
+
+    // The number keys, typed into the palette's field, are not a pick.
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::K);
+    harness.run();
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Num1);
+    harness.run();
+    assert!(picker_open(&harness));
+    assert_eq!(chosen(&harness), None);
+}
+
+#[test]
+fn escape_stops_the_answer_while_vibe_shows_and_keeps_the_selection() {
+    let (mut harness, provider) = harness_in(
+        Settings::default(),
+        vec2(1440.0, 900.0),
+        vec![Step::text("On it."), Step::WaitForStop],
+    );
+    select(&mut harness, "accent");
+    cmd_j(&mut harness);
+    harness.get_by_label("Message").click();
+    harness.run();
+    harness.get_by_label("Message").type_text("Fade in");
+    harness.run();
+    harness.key_press(Key::Enter);
+    let busy = |harness: &Harness<'_, Shell>| {
+        harness
+            .state()
+            .chat()
+            .is_some_and(|chat| chat.controller().is_busy())
+    };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !harness.query_by_label("On it.").is_some() {
+        assert!(Instant::now() < deadline, "the answer never came");
+        harness.step();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(busy(&harness));
+    // The keyboard is not in the box: the model button has it.
+    harness.get_by_label_contains("Model: ").focus();
+    harness.run_steps(2);
+    assert!(!harness.get_by_label("Message").is_focused());
+
+    // The command palette opens over it: Escape is the palette's.
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::K);
+    harness.run_steps(2);
+    assert!(harness.state_mut().palette_mut().is_open());
+    harness.key_press(Key::Escape);
+    harness.run_steps(3);
+    assert!(!harness.state_mut().palette_mut().is_open());
+    assert!(busy(&harness), "Escape closed the palette only");
+    assert!(!provider.was_stopped());
+
+    // Nothing else has the keyboard: Escape does what the line under the
+    // box says, and is spent on it, so the selection stays.
+    harness.key_press(Key::Escape);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while busy(&harness) {
+        assert!(Instant::now() < deadline, "Escape did not stop it");
+        harness.step();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(provider.was_stopped());
+    harness.run_steps(2);
+    assert!(!harness.state().editor().selection.ids().is_empty());
+    // With nothing running, Escape is the editor's again.
+    harness.key_press(Key::Escape);
+    harness.run_steps(3);
+    assert!(harness.state().editor().selection.ids().is_empty());
+}
+
+/// Sends a message from the Vibe tab with "accent" selected and waits
+/// until the answer has begun. The keyboard is then moved off the box.
+fn answer_running(script: Vec<Step>) -> (Harness<'static, Shell>, ScriptedProvider) {
+    let (mut harness, provider) = harness_in(Settings::default(), vec2(1440.0, 900.0), script);
+    select(&mut harness, "accent");
+    cmd_j(&mut harness);
+    harness.get_by_label("Message").click();
+    harness.run();
+    harness.get_by_label("Message").type_text("Fade in");
+    harness.run();
+    harness.key_press(Key::Enter);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while harness.query_by_label("On it.").is_none() {
+        assert!(Instant::now() < deadline, "the answer never came");
+        harness.step();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    harness.get_by_label_contains("Model: ").focus();
+    harness.run_steps(2);
+    (harness, provider)
+}
+
+fn answering(harness: &Harness<'_, Shell>) -> bool {
+    harness
+        .state()
+        .chat()
+        .is_some_and(|chat| chat.controller().is_busy())
+}
+
+#[test]
+fn escape_that_closes_a_menu_or_leaves_a_field_does_not_also_stop_the_ai() {
+    let (mut harness, provider) = answer_running(vec![Step::text("On it."), Step::WaitForStop]);
+
+    // A top-bar menu closes on Escape in the same frame it is pressed,
+    // before the chat is drawn. The Escape was the menu's.
+    // (Frames are stepped by hand: the answer keeps the window busy.)
+    let menu = harness.get_by_label_contains("Main menu:").rect().center();
+    harness.hover_at(menu);
+    harness.drag_at(menu);
+    harness.drop_at(menu);
+    harness.run_steps(3);
+    assert!(egui::Popup::is_any_open(&harness.ctx), "the menu is open");
+    harness.key_press(Key::Escape);
+    harness.run_steps(3);
+    assert!(!egui::Popup::is_any_open(&harness.ctx));
+    assert!(answering(&harness), "Escape closed the menu only");
+    assert!(!provider.was_stopped());
+
+    // A field drawn before the chat (the layer search) loses the keyboard
+    // on Escape before the chat asks who has it. The Escape was the field's.
+    harness.get_by_label("Search").click();
+    harness.run_steps(2);
+    harness.get_by_label("Search").type_text("acc");
+    harness.run_steps(2);
+    harness.key_press(Key::Escape);
+    harness.run_steps(3);
+    assert!(answering(&harness), "Escape left the field only");
+    assert!(!provider.was_stopped());
+    assert!(!harness.state().editor().selection.ids().is_empty());
+
+    // The next Escape is the chat's.
+    harness.key_press(Key::Escape);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while answering(&harness) {
+        assert!(Instant::now() < deadline, "Escape did not stop it");
+        harness.step();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(provider.was_stopped());
+}
+
+#[test]
+fn a_second_escape_while_the_ai_stops_is_spent_and_keeps_the_selection() {
+    let (mut harness, provider) = answer_running(vec![
+        Step::text("On it."),
+        Step::SlowStop(Duration::from_millis(600)),
+    ]);
+    harness.key_press(Key::Escape);
+    harness.run_steps(2);
+    let stopping = |harness: &Harness<'_, Shell>| {
+        harness
+            .state()
+            .chat()
+            .is_some_and(|chat| chat.controller().is_stopping())
+    };
+    assert!(stopping(&harness), "the first Escape asked it to stop");
+    // Pressed again because the answer has not ended yet: spent on the
+    // chat, so the editor does not take it to clear the selection.
+    harness.key_press(Key::Escape);
+    harness.run_steps(2);
+    assert!(stopping(&harness));
+    assert!(!harness.state().editor().selection.ids().is_empty());
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while answering(&harness) {
+        assert!(Instant::now() < deadline, "the answer never ended");
+        harness.step();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(provider.was_stopped());
+    assert!(!harness.state().editor().selection.ids().is_empty());
+}
+
+#[test]
+fn escape_in_the_box_leaves_the_field_and_keeps_the_selection() {
+    let mut harness = harness();
+    select(&mut harness, "accent");
+    cmd_j(&mut harness);
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::L);
+    harness.run();
+    assert!(harness.get_by_label("Message").is_focused());
+    harness.key_press(Key::Escape);
+    harness.run();
+    assert!(!harness.get_by_label("Message").is_focused());
+    assert!(
+        !harness.state().editor().selection.ids().is_empty(),
+        "Escape ended the typing and did not clear the selection"
+    );
+    // A second Escape, outside any field, is the editor's: it clears.
+    harness.key_press(Key::Escape);
+    harness.run();
+    assert!(harness.state().editor().selection.ids().is_empty());
 }

@@ -14,7 +14,7 @@ use egui::{Align, Context, Layout, Ui, UiBuilder};
 
 use super::Shell;
 use crate::{
-    chat::{Chat, ChatInputs, Focus},
+    chat::{AgentStatus, Chat, ChatInputs, Focus},
     theme::{Theme, icons},
     widgets::{IconButton, divider, empty_state, section_header},
 };
@@ -47,12 +47,37 @@ impl Shell {
     }
 
     /// Keeps a chat that is not showing moving: an answer in progress goes
-    /// on, and what the AI changed in the document is drawn. The window
-    /// calls this every frame the Vibe tab is not drawn.
+    /// on, a message held back for its end goes when it ends, and what the
+    /// AI changed in the document is drawn. The window calls this every
+    /// frame the Vibe tab is not drawn.
     pub(super) fn poll_hidden_chat(&mut self, ctx: &Context) {
-        if let Some(chat) = self.chat.as_deref_mut()
-            && chat.poll(ctx).document_changed
-        {
+        // The chat is taken out for a moment so the inputs can borrow the
+        // rest of the window.
+        let Some(mut chat) = self.chat.take() else {
+            return;
+        };
+        let (light, headline) = self.agent_status();
+        let selection = self.editor.selection.ids();
+        let output = chat.poll_hidden(
+            ctx,
+            &ChatInputs {
+                tools: &self.tools,
+                mcp_url: self.server.url(),
+                focus: Focus {
+                    artboard: self.editor.artboard(),
+                    selection,
+                    time_ms: self.editor.view_time(),
+                },
+                dialogs: Some(self.dialogs.as_ref()),
+                agents: Some(AgentStatus {
+                    light,
+                    headline: &headline,
+                }),
+                keyboard_elsewhere: self.overlay_at_frame_start || self.overlay_open(ctx),
+            },
+        );
+        self.chat = Some(chat);
+        if output.document_changed {
             ctx.request_repaint();
         }
     }
@@ -68,6 +93,10 @@ impl Shell {
         };
         let mcp_url = self.server.url();
         let dialogs = Some(self.dialogs.as_ref());
+        let (light, headline) = self.agent_status();
+        // Escape may have closed a menu or ended a drag earlier in this
+        // frame; it was meant for that, not for stopping the AI.
+        let keyboard_elsewhere = self.overlay_at_frame_start || self.overlay_open(&ctx);
         let tools = &self.tools;
         let chat = self.chat.as_deref_mut();
         let rect = ui.available_rect_before_wrap();
@@ -87,10 +116,18 @@ impl Shell {
                         mcp_url,
                         focus,
                         dialogs,
+                        agents: Some(AgentStatus {
+                            light,
+                            headline: &headline,
+                        }),
+                        keyboard_elsewhere,
                     },
                 );
                 if output.document_changed {
                     repaint(&ctx);
+                }
+                if output.connect_agent {
+                    self.open_connect_dialog();
                 }
                 ChatFrame {
                     close: output.close,

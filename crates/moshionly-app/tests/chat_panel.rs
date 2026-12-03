@@ -5,119 +5,21 @@
 //! Providers are scripted stand-ins and keys live in memory, so nothing
 //! reaches a real AI and the system's keychain is never touched.
 
+mod chat_support;
+
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use egui::{Key, Modifiers, vec2};
-use egui_kittest::{Harness, kittest::Queryable as _};
-use moshionly_agent::{Host, SessionHandle, Tools};
+use egui_kittest::kittest::Queryable as _;
 use moshionly_ai::{
-    AiSettings, ChatEvent, ErrorKind, ImageData, KeyStore as _, MemoryKeyStore, ModelInfo,
-    ProviderRegistry, ReadyState, StopReason,
+    ChatEvent, ErrorKind, ImageData, KeyStore as _, MemoryKeyStore, ModelInfo, ReadyState,
+    StopReason,
 };
-use moshionly_app::chat::testing::{ScriptedProvider, ScriptedSource, Step, status, statuses};
-use moshionly_app::chat::{AnswerState, Chat, ChatInputs, Focus, KeyNote, MAX_ATTACHMENTS};
-use moshionly_app::theme;
-use moshionly_core::{Document, NodeId, build};
+use moshionly_app::chat::testing::{ScriptedProvider, ScriptedSource, Step, status};
+use moshionly_app::chat::{AnswerState, KeyNote, MAX_ATTACHMENTS};
 
-const WAIT: Duration = Duration::from_secs(10);
-/// Frames for a dialog to appear and settle into its size and place.
-const DIALOG_FRAMES: usize = 6;
-
-/// What the test harness keeps between frames.
-struct State {
-    chat: Chat,
-    tools: Tools,
-    artboard: NodeId,
-    closed: bool,
-    changed: bool,
-}
-
-/// The chat over `source`, with keys in `keys`, filling a window wide
-/// enough for the settings dialog.
-fn harness(source: ScriptedSource, keys: Arc<MemoryKeyStore>) -> Harness<'static, State> {
-    harness_sized(source, keys, vec2(900.0, 800.0))
-}
-
-/// The chat over `source`, with keys in `keys`, filling a window of `size`.
-fn harness_sized(
-    source: ScriptedSource,
-    keys: Arc<MemoryKeyStore>,
-    size: egui::Vec2,
-) -> Harness<'static, State> {
-    let registry = ProviderRegistry::new(AiSettings::default(), keys);
-    let chat = Chat::with_source(registry, Arc::new(source), None);
-    let mut document = Document::new("Test");
-    let (artboard, edits) = build::add_artboard(&document, "Launch", 800.0, 500.0).unwrap();
-    document.apply(&edits).unwrap();
-    let tools = Tools::new(SessionHandle::from_document(document), Host::new());
-    let state = State {
-        chat,
-        tools,
-        artboard,
-        closed: false,
-        changed: false,
-    };
-    let mut harness = Harness::builder()
-        .with_size(size)
-        .with_context_setup(theme::install)
-        .build_ui_state(
-            |ui, state: &mut State| {
-                let selection = [];
-                let output = state.chat.show(
-                    ui,
-                    ChatInputs {
-                        tools: &state.tools,
-                        mcp_url: Some("http://127.0.0.1:47821/mcp"),
-                        focus: Focus {
-                            artboard: Some(&state.artboard),
-                            selection: &selection,
-                            time_ms: None,
-                        },
-                        dialogs: None,
-                    },
-                );
-                state.closed |= output.close;
-                state.changed |= output.document_changed;
-            },
-            state,
-        );
-    settle(&mut harness, |state| {
-        state.chat.controller().statuses().is_some()
-    });
-    harness
-}
-
-/// Runs frames until `done` holds. Spinners keep asking for frames, so the
-/// harness's own `run` would never settle while an answer arrives.
-fn settle(harness: &mut Harness<'static, State>, done: impl Fn(&State) -> bool) {
-    let deadline = Instant::now() + WAIT;
-    loop {
-        harness.run_steps(1);
-        if done(harness.state()) {
-            harness.run_steps(2);
-            return;
-        }
-        assert!(Instant::now() < deadline, "timed out");
-        std::thread::sleep(Duration::from_millis(2));
-    }
-}
-
-fn idle(state: &State) -> bool {
-    !state.chat.controller().is_busy()
-}
-
-fn ready(ids: &[&str]) -> ScriptedSource {
-    ScriptedSource::new(statuses(ids))
-}
-
-/// Types `text` into the composer.
-fn type_message(harness: &mut Harness<'static, State>, text: &str) {
-    harness.get_by_label("Message").click();
-    harness.run_steps(1);
-    harness.get_by_label("Message").type_text(text);
-    harness.run_steps(1);
-}
+use chat_support::{DIALOG_FRAMES, harness, harness_sized, idle, ready, settle, type_message};
 
 #[test]
 fn enter_sends_and_shift_enter_starts_a_new_line() {
@@ -208,10 +110,13 @@ fn the_composer_leaves_the_keyboard_alone_after_a_click_elsewhere() {
 }
 
 #[test]
-fn the_composer_leaves_the_keyboard_alone_after_a_key_press_elsewhere() {
+fn the_box_keeps_the_keyboard_while_the_answer_arrives_and_after() {
     let provider = ScriptedProvider::new(
         "anthropic",
-        vec![Step::text("Working on it"), Step::WaitForStop],
+        vec![
+            Step::text("Working on it"),
+            Step::Pause(Duration::from_millis(300)),
+        ],
     );
     let mut harness = harness(
         ready(&["anthropic"]).with_provider(provider.clone()),
@@ -220,21 +125,31 @@ fn the_composer_leaves_the_keyboard_alone_after_a_key_press_elsewhere() {
     type_message(&mut harness, "Make it bounce");
     harness.key_press(Key::Enter);
     settle(&mut harness, |state| {
-        let messages = state.chat.controller().conversation().messages();
-        messages.len() == 2 && messages[1].text() == "Working on it"
+        state.chat.controller().conversation().messages().len() == 2
+            && state.chat.controller().is_busy()
     });
+    // The box was not taken away: it has the keyboard and takes text.
+    assert!(harness.get_by_label("Message").is_focused());
+    harness.get_by_label("Message").type_text("and then fade");
+    harness.run_steps(2);
+    assert_eq!(
+        harness.state_mut().chat.draft_mut().as_str(),
+        "and then fade"
+    );
 
-    // The person nudges a layer on the canvas while the answer arrives,
-    // then the answer ends: arrows and undo must keep working there.
-    harness.key_press(Key::ArrowLeft);
-    harness.run_steps(1);
-    harness.get_by_label("Stop").click();
-    settle(&mut harness, idle);
-    assert!(!harness.get_by_label("Message").is_focused());
+    settle(&mut harness, |state| {
+        state.chat.controller().conversation().messages()[1].text() == "Working on it"
+            && idle(state)
+    });
+    assert!(harness.get_by_label("Message").is_focused());
+    assert_eq!(
+        harness.state_mut().chat.draft_mut().as_str(),
+        "and then fade"
+    );
 }
 
 #[test]
-fn stop_ends_a_running_answer_and_the_composer_waits_meanwhile() {
+fn stop_ends_a_running_answer() {
     let provider = ScriptedProvider::new(
         "anthropic",
         vec![Step::text("Working on it"), Step::WaitForStop],
@@ -250,14 +165,10 @@ fn stop_ends_a_running_answer_and_the_composer_waits_meanwhile() {
             && state.chat.controller().conversation().messages()[1].text() == "Working on it"
     });
     assert!(harness.state().chat.controller().is_busy());
-    assert!(harness.query_by_label("Send").is_none());
-
-    // Typing while the answer arrives does nothing: the box is disabled.
-    harness.get_by_label("Message").type_text("more");
-    harness.run_steps(1);
-    harness.key_press(Key::Enter);
-    harness.run_steps(1);
-    assert_eq!(provider.requests().len(), 1);
+    assert!(
+        harness.query_by_label("Send").is_none(),
+        "Stop takes its place"
+    );
 
     harness.get_by_label("Stop").click();
     settle(&mut harness, idle);
@@ -265,10 +176,11 @@ fn stop_ends_a_running_answer_and_the_composer_waits_meanwhile() {
     assert_eq!(answer.state, AnswerState::Finished(StopReason::Cancelled));
     assert!(provider.was_stopped());
     assert!(harness.query_by_label("Send").is_some());
+    assert!(harness.query_by_label("Stop").is_none());
 }
 
 #[test]
-fn a_suggestion_is_sent_when_clicked() {
+fn a_starter_fills_the_box_and_waits_for_enter() {
     let provider = ScriptedProvider::new("anthropic", vec![Step::text("It holds one artboard.")]);
     let mut harness = harness(
         ready(&["anthropic"]).with_provider(provider.clone()),
@@ -277,6 +189,16 @@ fn a_suggestion_is_sent_when_clicked() {
     harness
         .get_by_label("Describe what is on this artboard")
         .click();
+    harness.run_steps(3);
+    // Nothing was sent: the text is in the box, which has the keyboard.
+    assert!(provider.requests().is_empty());
+    assert_eq!(
+        harness.state_mut().chat.draft_mut().as_str(),
+        "Describe what is on this artboard"
+    );
+    assert!(harness.get_by_label("Message").is_focused());
+
+    harness.key_press(Key::Enter);
     settle(&mut harness, |state| {
         idle(state) && !state.chat.controller().conversation().is_empty()
     });
@@ -342,7 +264,8 @@ fn an_error_offers_settings_and_another_try() {
         "the way forward is shown"
     );
 
-    harness.get_by_label("Open AI settings").click();
+    // Signed out: the way forward is to reconnect, which opens the settings.
+    harness.get_by_label("Reconnect").click();
     harness.run_steps(DIALOG_FRAMES);
     assert!(harness.state().chat.is_settings_open());
     harness.get_by_label("Done").click();
@@ -501,7 +424,13 @@ fn with_no_ai_ready_the_panel_says_so_and_opens_the_settings() {
     // They do not open by themselves again, but the panel offers them.
     harness.run_steps(2);
     assert!(!harness.state().chat.is_settings_open());
-    harness.get_by_label("Set up AI").click();
+    // Both the panel and the box offer it: send becomes "Set up AI".
+    assert_eq!(harness.query_all_by_label("Set up AI").count(), 2);
+    harness
+        .query_all_by_label("Set up AI")
+        .next()
+        .unwrap()
+        .click();
     harness.run_steps(2);
     assert!(harness.state().chat.is_settings_open());
 }
@@ -590,7 +519,7 @@ fn turning_a_provider_off_saves_it_in_the_settings() {
 }
 
 #[test]
-fn the_picker_switches_the_ai_and_its_model() {
+fn the_model_button_switches_the_ai_and_its_model() {
     let source = ready(&["claude-code", "anthropic"])
         .with_provider(ScriptedProvider::new("claude-code", Vec::new()))
         .with_provider(
@@ -600,9 +529,15 @@ fn the_picker_switches_the_ai_and_its_model() {
             ]),
         );
     let mut harness = harness(source, Arc::default());
-    harness.get_by_label_contains("AI: Claude Code").click();
+    harness.get_by_label_contains("Model: Claude Code").click();
     harness.run_steps(2);
-    harness.get_by_label("Anthropic").click();
+    settle(&mut harness, |state| {
+        matches!(
+            state.chat.controller().models("anthropic"),
+            Some(moshionly_app::chat::ModelList::Loaded(_))
+        )
+    });
+    harness.get_by_label_contains("Sonnet, Anthropic").click();
     settle(&mut harness, |state| {
         state
             .chat
@@ -610,46 +545,27 @@ fn the_picker_switches_the_ai_and_its_model() {
             .selected()
             .is_some_and(|s| s.info.id == "anthropic")
     });
+    let settings = harness.state().chat.controller().settings();
+    assert_eq!(settings.default_provider(), Some("anthropic"));
     assert_eq!(
-        harness
-            .state()
-            .chat
-            .controller()
-            .settings()
-            .default_provider(),
-        Some("anthropic")
-    );
-
-    settle(&mut harness, |state| {
-        matches!(
-            state.chat.controller().models("anthropic"),
-            Some(moshionly_app::chat::ModelList::Loaded(_))
-        )
-    });
-    harness.get_by_label_contains("AI: Anthropic").click();
-    harness.run_steps(2);
-    harness.get_by_label("Sonnet").click();
-    harness.run_steps(2);
-    assert_eq!(
-        harness
-            .state()
-            .chat
-            .controller()
-            .settings()
-            .provider("anthropic")
-            .model(),
+        settings.provider("anthropic").model(),
         Some("claude-sonnet-5-5")
     );
-    assert!(harness.query_by_label("AI: Anthropic · Sonnet").is_some());
+    assert!(
+        harness
+            .query_by_label("Model: Anthropic Sonnet. Change")
+            .is_some()
+    );
 }
 
 #[test]
-fn new_chat_starts_over_and_close_is_reported() {
+fn new_chat_starts_over_and_the_panel_has_no_close_button() {
     let provider = ScriptedProvider::new("anthropic", vec![Step::text("Hello.")]);
     let mut harness = harness(
         ready(&["anthropic"]).with_provider(provider),
         Arc::default(),
     );
+    assert!(harness.query_by_label("Close chat").is_none());
     type_message(&mut harness, "Hi");
     harness.key_press(Key::Enter);
     settle(&mut harness, |state| {
@@ -658,9 +574,6 @@ fn new_chat_starts_over_and_close_is_reported() {
     harness.get_by_label("New chat").click();
     harness.run_steps(2);
     assert!(harness.state().chat.controller().conversation().is_empty());
-
-    harness.get_by_label("Close chat").click();
-    harness.run_steps(1);
-    assert!(harness.state().closed);
+    assert!(!harness.state().closed);
     assert!(!harness.state().changed);
 }

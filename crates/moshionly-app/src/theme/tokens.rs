@@ -366,7 +366,7 @@ pub(super) const LIGHT_PALETTE: Palette = Palette {
     border_strong: rgb(0xD0D0D6),
 
     text: rgb(0x1C1C20),
-    text_secondary: rgb(0x74747C),
+    text_secondary: rgb(0x6B6B73),
     text_tertiary: rgb(0xADADB4),
     text_on_accent: rgb(0xFFFFFF),
 

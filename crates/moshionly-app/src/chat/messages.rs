@@ -18,12 +18,28 @@ use crate::theme::{Theme, Tone, icons};
 use crate::widgets::{ButtonKind, TextButton, paint};
 
 /// What the person asked for in the message list.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ListAction {
     /// Open the AI settings.
     OpenSettings,
+    /// Open the AI's details in the settings, to sign in again.
+    Reconnect(String),
+    /// Open the list of models.
+    ChooseModel,
+    /// Open the window that turns the agent connection on.
+    ConnectAgent,
     /// Send the last message again.
     TryAgain,
+}
+
+/// What the list needs to know besides the messages.
+#[derive(Debug, Clone, Copy)]
+pub struct ListView {
+    /// No answer is arriving: the newest can be asked for again.
+    pub idle: bool,
+    /// The newest answer's AI reaches the tools only through the agent
+    /// connection, and that is off: a failed answer offers to turn it on.
+    pub needs_connection: bool,
 }
 
 /// The longest tool input shown when a chip is opened, in characters.
@@ -34,6 +50,7 @@ pub fn message_list(
     ui: &mut Ui,
     messages: &[Message],
     images: &mut ImageCache,
+    view: ListView,
 ) -> Option<ListAction> {
     let theme = Theme::of(ui);
     let mut action = None;
@@ -47,7 +64,7 @@ pub fn message_list(
                 person_message(ui, message, images);
                 None
             }
-            Author::Assistant => answer(ui, message, index == last, images),
+            Author::Assistant => answer(ui, message, index == last, view, images),
         };
         action = action.or(found);
     }
@@ -101,11 +118,14 @@ fn answer(
     ui: &mut Ui,
     message: &Message,
     is_last: bool,
+    view: ListView,
     images: &mut ImageCache,
 ) -> Option<ListAction> {
     let theme = Theme::of(ui);
     let c = &theme.color;
     let mut action = None;
+    let idle = view.idle;
+    let answer_top = ui.cursor().top();
     let running = message.is_running();
     let name = message.provider.as_deref().unwrap_or("The AI");
     let last_part = message.parts.len().saturating_sub(1);
@@ -126,7 +146,17 @@ fn answer(
                 // The advice is about the provider that failed, not the
                 // one chosen since.
                 let provider_id = message.provider_id.as_deref().unwrap_or_default();
-                let found = error_card(ui, error, provider_id, name, is_last);
+                let found = error_card(
+                    ui,
+                    ErrorCard {
+                        message,
+                        error,
+                        provider_id,
+                        provider_name: name,
+                        actionable: is_last,
+                        needs_connection: is_last && view.needs_connection,
+                    },
+                );
                 action = action.or(found);
             }
         }
@@ -166,7 +196,7 @@ fn answer(
             Vec2::new(ui.available_width(), theme.type_scale.caption * 1.6),
             Sense::hover(),
         );
-        let galley = paint::elided(ui, &footer, theme.caption(), c.text_tertiary, rect.width());
+        let galley = paint::elided(ui, &footer, theme.caption(), c.text_secondary, rect.width());
         let place = Align2::LEFT_CENTER.align_size_within_rect(galley.size(), rect);
         ui.place(place, egui::Label::new(galley).selectable(false));
         // With nothing to read, the way forward is to ask again.
@@ -175,6 +205,116 @@ fn answer(
             let again =
                 TextButton::new(help::remedy_label(Remedy::TryAgain)).kind(ButtonKind::Secondary);
             if ui.add(again).clicked() {
+                action = Some(ListAction::TryAgain);
+            }
+        }
+    }
+    // Copy it, and for the newest answer ask for it again.
+    if !running && !message.text().trim().is_empty() {
+        let can_retry = is_last && idle && message.errors().next().is_none();
+        let found = message_actions(ui, message, answer_top, is_last, can_retry);
+        action = action.or(found);
+    }
+    action
+}
+
+/// How long the check mark stays on the copy button, in seconds.
+const COPIED_SECONDS: f64 = 1.5;
+
+/// The small buttons under an answer: copy it, and for the newest answer
+/// try again. They show while the pointer is over the answer or the
+/// keyboard is on one of them, and quietly always under the newest answer.
+fn message_actions(
+    ui: &mut Ui,
+    message: &Message,
+    answer_top: f32,
+    is_last: bool,
+    can_retry: bool,
+) -> Option<ListAction> {
+    let theme = Theme::of(ui);
+    let c = &theme.color;
+    let (row, _) = ui.allocate_exact_size(
+        Vec2::new(ui.available_width(), theme.size.control + theme.space.xs),
+        Sense::hover(),
+    );
+    let whole = Rect::from_min_max(
+        egui::pos2(row.left(), answer_top),
+        egui::pos2(row.right(), row.bottom()),
+    );
+    let over = ui.rect_contains_pointer(whole);
+    let now = ui.input(|input| input.time);
+    let copied_key = ui.make_persistent_id(("chat-copied", message.id));
+    let copied = ui
+        .data(|d| d.get_temp::<f64>(copied_key))
+        .is_some_and(|until| until > now);
+    if copied {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(200));
+    }
+    let mut action = None;
+    let buttons: &[(&str, &str, &str, bool)] = &[
+        ("Copy answer", "Copy answer", icons::COPY, true),
+        (
+            "Try again",
+            "Try again. Changes already made stay.",
+            icons::ARROW_CLOCKWISE,
+            can_retry,
+        ),
+    ];
+    let mut x = row.left();
+    for (index, (name, tip, icon, shown)) in buttons.iter().enumerate() {
+        if !shown {
+            continue;
+        }
+        let rect = Rect::from_min_size(
+            egui::pos2(x, row.top() + theme.space.xs / 2.0),
+            Vec2::splat(theme.size.control),
+        );
+        x += theme.size.control + theme.space.xxs;
+        let response = ui.interact(
+            rect,
+            ui.make_persistent_id(("chat-message-action", message.id, index)),
+            Sense::click(),
+        );
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, *name));
+        let emphasis = if over || response.has_focus() || response.hovered() {
+            1.0
+        } else if is_last {
+            0.5
+        } else {
+            0.0
+        };
+        if emphasis > 0.0 {
+            if response.hovered() {
+                ui.painter()
+                    .rect_filled(rect, theme.radius.sm, c.well_hover);
+            }
+            if response.has_focus() {
+                paint::focus_ring(ui.painter(), rect, theme.radius.sm, c.focus_ring);
+            }
+            let (glyph, ink) = if index == 0 && copied {
+                (icons::CHECK, c.success)
+            } else {
+                (*icon, c.text_secondary)
+            };
+            icons::paint(
+                ui.painter(),
+                rect.center(),
+                glyph,
+                theme.size.icon - 2.0,
+                ink.gamma_multiply(emphasis),
+            );
+        }
+        let clicked = response.clicked();
+        if emphasis > 0.0 {
+            crate::widgets::tooltip(response, tip, None);
+        }
+        if clicked {
+            if index == 0 {
+                ui.ctx().copy_text(message.text());
+                ui.data_mut(|d| d.insert_temp(copied_key, now + COPIED_SECONDS));
+                ui.ctx().request_repaint();
+            } else {
                 action = Some(ListAction::TryAgain);
             }
         }
@@ -524,7 +664,7 @@ fn detail_line(ui: &mut Ui, label: &str, value: &str, mono: bool) {
         Align2::LEFT_CENTER,
         label,
         theme.small_medium(),
-        c.text_tertiary,
+        c.text_secondary,
     );
     let rect = Rect::from_min_size(
         row.min + Vec2::new(indent + label_width, 1.0),
@@ -556,23 +696,98 @@ fn state_name(state: ToolState) -> &'static str {
     }
 }
 
-/// An error inside an answer: what happened, what to do, and buttons for
-/// it. Only the newest answer offers the buttons.
-fn error_card(
-    ui: &mut Ui,
-    error: &ChatError,
-    provider_id: &str,
-    provider_name: &str,
+/// What an error card is drawn from.
+struct ErrorCard<'a> {
+    /// The answer the error is in, for what it did to the file.
+    message: &'a Message,
+    error: &'a ChatError,
+    provider_id: &'a str,
+    provider_name: &'a str,
+    /// The buttons show: this is the newest answer.
     actionable: bool,
-) -> Option<ListAction> {
+    /// Offer to turn on the agent connection first.
+    needs_connection: bool,
+}
+
+/// The tools whose calls change the person's file.
+fn changes_the_file(name: &str) -> bool {
+    matches!(
+        name.rsplit("__").next().unwrap_or(name),
+        "apply_edits" | "import_image" | "import_media" | "undo_last_agent_change"
+    )
+}
+
+/// Whether the answer has begun to change the file: a tool that changes it
+/// was called and has not reported an error.
+pub fn started_editing(message: &Message) -> bool {
+    message.tool_calls().any(|call| {
+        matches!(call.state, ToolState::Running | ToolState::Succeeded)
+            && changes_the_file(&call.name)
+    })
+}
+
+/// What the failed answer did to the file, from the tool calls it made
+/// before it stopped.
+///
+/// A call that reported back changed the file or did not, and says so. A
+/// call that never reported back (it was still running, or was cut off) may
+/// have gone through all the same: the agent connection goes on with it
+/// after the AI is gone. Then the line says so, rather than that nothing
+/// changed.
+pub fn file_line(message: &Message) -> String {
+    let of = |wanted: &[ToolState]| {
+        message
+            .tool_calls()
+            .filter(|call| wanted.contains(&call.state) && changes_the_file(&call.name))
+            .count()
+    };
+    let made = of(&[ToolState::Succeeded]);
+    let unsure = of(&[ToolState::Running, ToolState::Interrupted]);
+    let changes = |n: usize| match n {
+        1 => "1 change".to_owned(),
+        n => format!("{n} changes"),
+    };
+    let check = "Check your file, and undo if something looks wrong.";
+    match (made, unsure) {
+        (0, 0) => "Nothing in your file was changed.".to_owned(),
+        (1, 0) => "1 change was made before it stopped.".to_owned(),
+        (n, 0) => format!("{n} changes were made before it stopped."),
+        (0, n) => format!(
+            "{} may have been made before it stopped. {check}",
+            changes(n)
+        ),
+        (made, n) => format!(
+            "{} {} made before it stopped, and {} more may have gone through. {check}",
+            changes(made),
+            if made == 1 { "was" } else { "were" },
+            n
+        ),
+    }
+}
+
+/// An error inside an answer: what happened in plain words, what to do,
+/// what it did to the file, the raw message under "Details", and buttons
+/// for the way forward. Only the newest answer offers the buttons.
+fn error_card(ui: &mut Ui, card: ErrorCard<'_>) -> Option<ListAction> {
+    let ErrorCard {
+        message,
+        error,
+        provider_id,
+        provider_name,
+        actionable,
+        needs_connection,
+    } = card;
     let theme = Theme::of(ui);
     let c = &theme.color;
     let tone = c.tone(Tone::Rose);
     let help = help::help(error.kind, provider_id, provider_name);
+    let remedies = help::card_remedies(&help, error.kind, needs_connection);
     let width = ui.available_width();
     let pad = theme.space.lg;
     let text_left = pad + theme.size.icon + theme.space.md;
     let text_width = (width - text_left - pad).max(40.0);
+    let details_id = ui.make_persistent_id(("chat-error-details", message.id));
+    let details_open = ui.data(|d| d.get_temp::<bool>(details_id).unwrap_or(false));
 
     let title = ui.painter().layout_job(LayoutJob::simple(
         help.title.clone(),
@@ -598,13 +813,26 @@ fn error_card(
         advice_job.append(&text, 0.0, format);
     }
     let advice = ui.painter().layout_job(advice_job);
-    let detail = ui.painter().layout_job(LayoutJob::simple(
-        error.message.clone(),
+    let file = file_line(message);
+    let file_galley = ui.painter().layout_job(LayoutJob::simple(
+        file.clone(),
         theme.small(),
         c.text_secondary,
         text_width,
     ));
-    let buttons = actionable && !help.remedies.is_empty();
+    let detail = details_open.then(|| {
+        ui.painter().layout_job(LayoutJob::simple(
+            error.message.clone(),
+            theme.small(),
+            c.text_secondary,
+            text_width,
+        ))
+    });
+    let details_row = theme.size.control;
+    let detail_height = detail.as_ref().map_or(0.0, |galley| {
+        galley.size().y + theme.space.xs + theme.size.control
+    });
+    let buttons = actionable && !remedies.is_empty();
     let buttons_height = if buttons {
         theme.size.control + theme.space.md
     } else {
@@ -615,7 +843,10 @@ fn error_card(
         + theme.space.xs
         + advice.size().y
         + theme.space.xs
-        + detail.size().y
+        + file_galley.size().y
+        + theme.space.xs
+        + details_row
+        + detail_height
         + buttons_height;
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
     paint::panel(
@@ -643,9 +874,58 @@ fn error_card(
     let advice_rect = Rect::from_min_size(egui::pos2(x, y), advice.size());
     y += advice.size().y + theme.space.xs;
     ui.place(advice_rect, egui::Label::new(advice).selectable(true));
-    let detail_rect = Rect::from_min_size(egui::pos2(x, y), detail.size());
-    y += detail.size().y;
-    ui.place(detail_rect, egui::Label::new(detail).selectable(true));
+    let file_rect = Rect::from_min_size(egui::pos2(x, y), file_galley.size());
+    y += file_galley.size().y + theme.space.xs;
+    ui.place(file_rect, egui::Label::new(file_galley).selectable(true));
+
+    // "Details": the raw message, closed until asked for.
+    let row = Rect::from_min_size(egui::pos2(x, y), Vec2::new(text_width, details_row));
+    let response = ui.interact(row, details_id, Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Details"));
+    if response.has_focus() {
+        paint::focus_ring_inset(ui.painter(), row, theme.radius.sm, c.focus_ring);
+    }
+    paint::disclosure(
+        ui.painter(),
+        egui::pos2(row.left() + 6.0, row.center().y),
+        details_open,
+        c.text_secondary,
+    );
+    paint::text_in(
+        ui,
+        Rect::from_min_max(egui::pos2(row.left() + 16.0, row.top()), row.max),
+        Align2::LEFT_CENTER,
+        "Details",
+        theme.small_medium(),
+        if response.hovered() {
+            c.text
+        } else {
+            c.text_secondary
+        },
+    );
+    if response.clicked() {
+        ui.data_mut(|d| d.insert_temp(details_id, !details_open));
+    }
+    y += details_row;
+    if let Some(detail) = detail {
+        let detail_rect = Rect::from_min_size(egui::pos2(x, y), detail.size());
+        y += detail.size().y + theme.space.xs;
+        ui.place(detail_rect, egui::Label::new(detail).selectable(true));
+        let copy = Rect::from_min_size(egui::pos2(x, y), Vec2::new(60.0, theme.size.control));
+        let clicked = ui
+            .put(
+                copy,
+                TextButton::new("Copy")
+                    .kind(ButtonKind::Secondary)
+                    .icon(icons::COPY),
+            )
+            .on_hover_text("Copy the details")
+            .clicked();
+        if clicked {
+            ui.ctx().copy_text(error.message.clone());
+        }
+        y += theme.size.control;
+    }
 
     let mut action = None;
     if buttons {
@@ -659,7 +939,7 @@ fn error_card(
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
         );
         child.spacing_mut().item_spacing.x = theme.space.sm;
-        for (index, remedy) in help.remedies.iter().enumerate() {
+        for (index, remedy) in remedies.iter().enumerate() {
             let kind = if index == 0 {
                 ButtonKind::Primary
             } else {
@@ -670,6 +950,9 @@ fn error_card(
                 action = Some(match remedy {
                     Remedy::OpenSettings => ListAction::OpenSettings,
                     Remedy::TryAgain => ListAction::TryAgain,
+                    Remedy::ChooseModel => ListAction::ChooseModel,
+                    Remedy::Reconnect => ListAction::Reconnect(provider_id.to_owned()),
+                    Remedy::TurnOn => ListAction::ConnectAgent,
                 });
             }
         }
@@ -896,6 +1179,100 @@ mod tests {
         assert!(says_nothing(&answer(vec![Part::Text(" \n".into())])));
         assert!(!says_nothing(&answer(vec![Part::Text("Done.".into())])));
         assert!(!says_nothing(&answer(vec![Part::Thinking("Hmm".into())])));
+    }
+
+    #[test]
+    fn a_failed_answer_says_what_happened_to_the_file() {
+        let call = |name: &str, state: ToolState| {
+            Part::Tool(ToolCall {
+                id: "c".into(),
+                name: name.into(),
+                title: name.into(),
+                summary: String::new(),
+                input: serde_json::json!({}),
+                state,
+                result: None,
+                images: Vec::new(),
+            })
+        };
+        let answer = |parts: Vec<Part>| Message {
+            id: 1,
+            author: Author::Assistant,
+            parts,
+            state: AnswerState::Finished(StopReason::Error),
+            usage: None,
+            provider: Some("Anthropic".into()),
+            provider_id: Some("anthropic".into()),
+        };
+        assert_eq!(
+            file_line(&answer(Vec::new())),
+            "Nothing in your file was changed."
+        );
+        // Looking is not changing, and a failed edit changed nothing.
+        assert_eq!(
+            file_line(&answer(vec![
+                call("get_overview", ToolState::Succeeded),
+                call("apply_edits", ToolState::Failed),
+                call("screenshot", ToolState::Succeeded),
+            ])),
+            "Nothing in your file was changed."
+        );
+        assert_eq!(
+            file_line(&answer(vec![call("apply_edits", ToolState::Succeeded)])),
+            "1 change was made before it stopped."
+        );
+        // A tool as an agent connection names it still counts.
+        assert_eq!(
+            file_line(&answer(vec![
+                call("mcp__moshionly__apply_edits", ToolState::Succeeded),
+                call("import_image", ToolState::Succeeded),
+            ])),
+            "2 changes were made before it stopped."
+        );
+        // A call that never reported back may have gone through: the line
+        // does not say that nothing changed.
+        let hedge = "Check your file, and undo if something looks wrong.";
+        assert_eq!(
+            file_line(&answer(vec![call("apply_edits", ToolState::Interrupted)])),
+            format!("1 change may have been made before it stopped. {hedge}")
+        );
+        assert_eq!(
+            file_line(&answer(vec![
+                call("mcp__moshionly__apply_edits", ToolState::Running),
+                call("import_media", ToolState::Interrupted),
+                call("screenshot", ToolState::Interrupted),
+            ])),
+            format!("2 changes may have been made before it stopped. {hedge}")
+        );
+        assert_eq!(
+            file_line(&answer(vec![
+                call("apply_edits", ToolState::Succeeded),
+                call("apply_edits", ToolState::Interrupted),
+            ])),
+            format!(
+                "1 change was made before it stopped, and 1 more may have gone through. {hedge}"
+            )
+        );
+        assert_eq!(
+            file_line(&answer(vec![
+                call("apply_edits", ToolState::Succeeded),
+                call("apply_edits", ToolState::Succeeded),
+                call("apply_edits", ToolState::Running),
+            ])),
+            format!(
+                "2 changes were made before it stopped, and 1 more may have gone through. {hedge}"
+            )
+        );
+        // Only an edit counts as having begun to change the file.
+        let began = |parts: Vec<Part>| started_editing(&answer(parts));
+        assert!(!began(Vec::new()));
+        assert!(!began(vec![call("get_overview", ToolState::Succeeded)]));
+        assert!(!began(vec![call("apply_edits", ToolState::Failed)]));
+        assert!(began(vec![call("apply_edits", ToolState::Running)]));
+        assert!(began(vec![call(
+            "mcp__moshionly__import_image",
+            ToolState::Succeeded
+        )]));
     }
 
     #[test]

@@ -351,3 +351,9 @@ pub const ARROW_SQUARE_OUT: &str = "\u{e5de}";
 pub const SUN_DIM: &str = "\u{e474}";
 /// The `wind` icon: a directional blur.
 pub const WIND: &str = "\u{e5d2}";
+/// The `pencil-simple` icon.
+pub const PENCIL_SIMPLE: &str = "\u{e3b4}";
+/// The `plug` icon.
+pub const PLUG: &str = "\u{e946}";
+/// The `key` icon.
+pub const KEY: &str = "\u{e2d6}";
