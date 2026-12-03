@@ -196,6 +196,8 @@ fn started(desk: &Desk, recent: Vec<PathBuf>, project: Option<&Path>) -> Harness
 struct Chooser {
     open: Arc<Mutex<Option<PathBuf>>>,
     save: Arc<Mutex<Option<PathBuf>>>,
+    /// There is no file chooser on this computer: files are typed.
+    unavailable: bool,
 }
 
 impl moshionly_app::dialogs::Dialogs for Chooser {
@@ -209,6 +211,27 @@ impl moshionly_app::dialogs::Dialogs for Chooser {
 
     fn import_images(&self) -> Option<Vec<PathBuf>> {
         None
+    }
+
+    fn open_project_answer(&self) -> moshionly_app::dialogs::DialogAnswer<PathBuf> {
+        use moshionly_app::dialogs::DialogAnswer;
+        match (self.unavailable, self.open_project()) {
+            (true, _) => DialogAnswer::Unavailable,
+            (false, Some(path)) => DialogAnswer::Chosen(path),
+            (false, None) => DialogAnswer::Cancelled,
+        }
+    }
+
+    fn save_project_answer(
+        &self,
+        suggested_name: &str,
+    ) -> moshionly_app::dialogs::DialogAnswer<PathBuf> {
+        use moshionly_app::dialogs::DialogAnswer;
+        match (self.unavailable, self.save_project(suggested_name)) {
+            (true, _) => DialogAnswer::Unavailable,
+            (false, Some(path)) => DialogAnswer::Chosen(path),
+            (false, None) => DialogAnswer::Cancelled,
+        }
     }
 }
 
@@ -1769,4 +1792,138 @@ fn tab_goes_along_home_as_it_is_drawn() {
         press(&mut harness, Key::Tab);
         assert_eq!(focused_of(&harness, &in_order), Some(expected));
     }
+}
+
+/// A click at `at`, away from anything that takes it.
+fn click_at(harness: &mut Harness<'_, Shell>, at: Pos2) {
+    harness.hover_at(at);
+    harness.step();
+    for pressed in [true, false] {
+        harness.event(Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+        harness.step();
+    }
+    harness.run();
+}
+
+/// An empty spot in the bar along the top of the window, between what is on
+/// its left and its right.
+fn empty_spot(harness: &Harness<'_, Shell>) -> Pos2 {
+    pos2(harness.ctx.content_rect().center().x, 14.0)
+}
+
+#[test]
+fn clicking_elsewhere_applies_a_name() {
+    // A scene's, as one undo step.
+    let mut harness = demo_harness();
+    let name = scene_name(&harness);
+    double_click(&mut harness, name);
+    assert!(harness.query_by_label("Scene name").is_some());
+    type_keys(&mut harness, "Opening v2");
+    let spot = empty_spot(&harness);
+    click_at(&mut harness, spot);
+    assert!(harness.query_by_label("Scene name").is_none());
+    assert_eq!(scene_state(&harness).0, "Opening v2");
+    assert_eq!(
+        harness.state().editor().undo_label().as_deref(),
+        Some("Undo Rename scene")
+    );
+
+    // The project's, in the top bar.
+    let desk = Desk::new("click-away");
+    let teaser = desk.project(&desk.projects().join("Teaser.moshi"), 60);
+    let logo = desk.project(&desk.projects().join("Logo.moshi"), 120);
+    let mut harness = started(&desk, Vec::new(), Some(&teaser));
+    harness.state_mut().start_project_rename();
+    harness.run();
+    type_keys(&mut harness, "Launch");
+    let spot = empty_spot(&harness);
+    click_at(&mut harness, spot);
+    assert!(!harness.state().is_renaming_project());
+    assert!(desk.projects().join("Launch.moshi").exists());
+    assert!(!teaser.exists());
+    assert_eq!(harness.state().project_name(), "Launch");
+
+    // A card's, on Home.
+    harness.state_mut().go_home();
+    harness.run();
+    card_menu(&mut harness, "Logo", "Rename");
+    type_keys(&mut harness, "Sting");
+    let spot = empty_spot(&harness);
+    click_at(&mut harness, spot);
+    assert!(!harness.state().is_renaming_card());
+    assert!(desk.projects().join("Sting.moshi").exists());
+    assert!(!logo.exists());
+}
+
+#[test]
+fn the_typed_path_of_a_project_with_no_file_starts_in_the_projects_folder() {
+    let desk = Desk::new("typed-base");
+    let teaser = desk.project(&desk.projects().join("Teaser.moshi"), 60);
+    let chooser = Chooser {
+        unavailable: true,
+        ..Chooser::default()
+    };
+    let mut harness = started_choosing(&desk, &chooser);
+    assert_eq!(open_path(&harness), None);
+
+    // Save As (which Home has no key for) offers a path in the Projects
+    // folder.
+    assert!(!harness.state_mut().save_as());
+    harness.run();
+    let offered = harness.get_by_label("Path").value().unwrap_or_default();
+    assert_eq!(
+        PathBuf::from(&offered),
+        desk.projects().join("Untitled.moshi"),
+        "{offered}"
+    );
+    harness.get_by_label("Cancel").click();
+    harness.run();
+
+    // And a name typed without a folder is a project there.
+    shortcut(&mut harness, Modifiers::COMMAND, Key::O);
+    harness.get_by_label("Path").click();
+    harness.run();
+    type_keys(&mut harness, "Teaser.moshi");
+    harness.get_all_by_label("Open").last().unwrap().click();
+    harness.run();
+    assert_eq!(open_path(&harness), Some(teaser));
+}
+
+#[test]
+fn the_more_button_opens_the_cards_menu_by_mouse_and_by_keyboard() {
+    let desk = Desk::new("more-button");
+    desk.project(&desk.projects().join("Teaser.moshi"), 60);
+    let mut harness = started(&desk, Vec::new(), None);
+    let more = "More options for Teaser";
+
+    // By mouse: the pointer on the card, then a click on the button.
+    harness.get_by_label_contains("Teaser, edited").hover();
+    harness.run();
+    harness.get_by_label(more).click();
+    harness.run();
+    assert!(harness.query_by_label("Duplicate").is_some(), "no menu");
+    harness.get_by_label("Duplicate").click();
+    harness.run();
+    assert!(desk.projects().join("Teaser 2.moshi").exists());
+
+    // By keyboard: arrows to the first card (the copy, now the newest),
+    // which shows the button; Tab to it, Enter opens the menu.
+    let more = "More options for Teaser 2";
+    harness.hover_at(pos2(2.0, 2.0));
+    harness.run();
+    press(&mut harness, Key::ArrowRight);
+    assert!(
+        harness
+            .get_by_label_contains("Teaser 2, edited")
+            .is_focused()
+    );
+    press(&mut harness, Key::Tab);
+    assert!(harness.get_by_label(more).is_focused());
+    press(&mut harness, Key::Enter);
+    assert!(harness.query_by_label("Rename").is_some(), "no menu");
 }

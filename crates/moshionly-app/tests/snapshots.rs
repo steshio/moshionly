@@ -1242,6 +1242,7 @@ fn top_bar_rename() {
 /// A scene's name being changed on the canvas, after a double-click on it.
 #[test]
 fn scene_rename() {
+    use egui_kittest::kittest::Queryable as _;
     if !can_render() {
         return;
     }
@@ -1269,6 +1270,8 @@ fn scene_rename() {
             }
         }
         harness.run();
+        // The picture is of the field, not of a click that missed.
+        harness.get_by_label("Scene name");
         save_render(&mut harness, "scene-rename", variant);
     }
 }
