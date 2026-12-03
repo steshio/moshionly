@@ -322,7 +322,7 @@ pub(super) const SIZE: Size = Size {
     icon: 16.0,
     icon_large: 20.0,
     top_bar: 44.0,
-    tool_bar: 44.0,
+    tool_bar: 48.0,
     tool_button: 32.0,
     tool_bar_inset: 12.0,
     left_panel: 248.0,

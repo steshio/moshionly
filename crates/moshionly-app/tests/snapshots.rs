@@ -23,7 +23,7 @@ use egui::vec2;
 use moshionly_app::{
     key::Key,
     settings::Settings,
-    shell::{InspectorTab, LayersTab, Shell},
+    shell::{InspectorTab, LayersTab, LayoutStyle, Shell},
     theme::{Theme, icons},
     timeline::{Timeline, TimelineState},
     viewport::{Artboard, Camera, Measurement, OrientedBox, Overlays, PenOverlay, Viewport},
@@ -421,12 +421,25 @@ const DEMO: &str = concat!(
 /// An editor on the demo project that draws with the bundled fonts on the
 /// test's own thread, so every frame shows finished pictures.
 fn demo_shell() -> Shell {
+    demo_shell_in(Settings::default())
+}
+
+/// [`demo_shell`] with `settings`.
+fn demo_shell_in(settings: Settings) -> Shell {
     let session = moshionly_agent::SessionHandle::open(DEMO).expect("the demo file opens");
     let renderer = moshionly_render::Renderer::new(
         moshionly_render::FontLibrary::bundled(),
         moshionly_render::AssetLoader::default(),
     );
-    Shell::headless(Settings::default(), session, renderer)
+    Shell::headless(settings, session, renderer)
+}
+
+/// Settings with the panels floating over the canvas.
+fn floating() -> Settings {
+    Settings {
+        layout: LayoutStyle::Floating,
+        ..Settings::default()
+    }
 }
 
 /// A chat whose only AI is a scripted stand-in for Claude Code, already
@@ -477,6 +490,123 @@ fn shell() {
         });
         assert_rendered(&image, size, variant);
         println!("wrote {}", path.display());
+    }
+}
+
+/// The whole editor window with floating panels: the timeline has the
+/// rounded corners, hairline and shadow of the side panels, and what it
+/// draws at its corners, such as the grey past the end of the tracks at the
+/// bottom right, stays inside them. `floating_panels_are_round_in_the_picture`
+/// checks the corners' pixels.
+#[test]
+fn shell_floating() {
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1440.0, 900.0);
+    for variant in Variant::ALL {
+        let mut shell = demo_shell_in(floating());
+        shell
+            .editor_mut()
+            .selection
+            .select(moshionly_core::NodeId::from("card"));
+        let (path, image) = snapshot("shell-floating", size, variant, move |ui| {
+            shell.show(ui);
+        });
+        assert_rendered(&image, size, variant);
+        println!("wrote {}", path.display());
+    }
+}
+
+/// The corners of the floating panels, on the pixels of the whole window:
+/// where the curve cuts a corner off the picture shows the canvas, or the
+/// canvas darkened by the panel's shadow, and a little further in it shows
+/// the panel. Nothing the panels draw, such as the grey past the end of the
+/// timeline's tracks, shows outside the curve. The panels are lighter than
+/// the canvas in both themes, so a leak or a square corner is a lighter
+/// pixel where only the canvas or its shadow may be.
+#[test]
+fn floating_panels_are_round_in_the_picture() {
+    use egui::{Pos2, Rect};
+    use moshionly_app::shell::ShellLayout;
+
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1440.0, 900.0);
+    for variant in Variant::ALL {
+        let mut shell = demo_shell_in(floating());
+        shell
+            .editor_mut()
+            .selection
+            .select(moshionly_core::NodeId::from("card"));
+        let theme = if variant.dark {
+            Theme::dark()
+        } else {
+            Theme::light()
+        };
+        let layout = ShellLayout::arrange(
+            Rect::from_min_size(Pos2::ZERO, size),
+            &shell.settings().panels,
+            &theme.size,
+            LayoutStyle::Floating,
+        );
+        let image = common::render(size, variant, move |ui| {
+            shell.show(ui);
+        });
+        let colour = |at: Pos2| {
+            let ppp = variant.pixels_per_point;
+            let pixel = image.get_pixel((at.x * ppp) as u32, (at.y * ppp) as u32);
+            [pixel[0], pixel[1], pixel[2]].map(f32::from)
+        };
+        let lightness = |pixel: [f32; 3]| pixel.iter().sum::<f32>() / 3.0;
+        let is = |pixel: [f32; 3], expected: egui::Color32| {
+            let [r, g, b, _] = expected.to_array();
+            pixel
+                .iter()
+                .zip([r, g, b])
+                .all(|(seen, wanted)| (seen - f32::from(wanted)).abs() <= 2.0)
+        };
+        let canvas = lightness(
+            [
+                theme.color.canvas.r(),
+                theme.color.canvas.g(),
+                theme.color.canvas.b(),
+            ]
+            .map(f32::from),
+        );
+        let radius = theme.radius.lg;
+
+        for (panel, rect) in [
+            ("layers panel", layout.left),
+            ("right panel", layout.right),
+            ("timeline", layout.timeline),
+        ] {
+            for (x, dx) in [(rect.left(), 1.0), (rect.right(), -1.0)] {
+                for (y, dy) in [(rect.top(), 1.0), (rect.bottom(), -1.0)] {
+                    // A point `d` in from the corner along both edges is cut
+                    // off by the curve when d is under 0.29 of the radius.
+                    let from_corner = |d: f32| Pos2::new(x + dx * d, y + dy * d);
+                    let corner = format!("{panel} {} {x},{y}", variant.suffix());
+                    for cut in [0.08 * radius, 0.15 * radius] {
+                        let seen = colour(from_corner(cut));
+                        let brightness = lightness(seen);
+                        assert!(
+                            brightness <= canvas + 1.0 && brightness >= canvas - 14.0,
+                            "{corner}: {seen:?} where the curve cuts the corner off, \
+                             and the canvas is {canvas}"
+                        );
+                    }
+                    // Well inside the curve it is the panel's own: its fill,
+                    // or the grey past the end of the timeline's tracks.
+                    let seen = colour(from_corner(0.6 * radius));
+                    assert!(
+                        is(seen, theme.color.surface) || is(seen, theme.color.timeline_outside),
+                        "{corner}: {seen:?} inside the curve"
+                    );
+                }
+            }
+        }
     }
 }
 
@@ -907,6 +1037,91 @@ fn timeline() {
                 .show(ui, rect);
         });
         assert_rendered(&image, size, variant);
+        println!("wrote {}", path.display());
+    }
+}
+
+/// The tool bar with its shapes menu open, cut out of the whole window: the
+/// tiles, the caret held highlighted, and the menu above the bar with the
+/// current shape checked.
+#[test]
+fn tool_bar_menu() {
+    tool_bar_menu_picture("tool-bar-menu", Settings::default());
+}
+
+/// The same with the docked timeline dragged up to its limit, which leaves
+/// no room above the bar: the menu opens under the bar, over the top of the
+/// timeline.
+#[test]
+fn tool_bar_menu_at_the_timelines_limit() {
+    let settings = Settings {
+        panels: moshionly_app::shell::PanelSizes {
+            timeline: 10_000.0,
+            ..moshionly_app::shell::PanelSizes::default()
+        },
+        ..Settings::default()
+    };
+    tool_bar_menu_picture("tool-bar-menu-squeezed", settings);
+}
+
+/// Opens the shapes menu in the editor with `settings` and writes the bar
+/// and the menu, cut out of the window, as `<name>-<variant>.png`.
+fn tool_bar_menu_picture(name: &str, settings: Settings) {
+    use egui_kittest::{Harness, kittest::Queryable as _};
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1440.0, 900.0);
+    for variant in Variant::ALL {
+        let mut harness = Harness::builder()
+            .with_size(size)
+            .with_pixels_per_point(variant.pixels_per_point)
+            .with_theme(if variant.dark {
+                egui::Theme::Dark
+            } else {
+                egui::Theme::Light
+            })
+            .with_context_setup(moshionly_app::theme::install)
+            .wgpu()
+            .build_ui_state(
+                |root, shell: &mut Shell| {
+                    // The whole surface, as the window has it (see `common`).
+                    let full = root.ctx().content_rect();
+                    let mut window = root.new_child(egui::UiBuilder::new().max_rect(full));
+                    window.set_clip_rect(full);
+                    shell.show(&mut window);
+                },
+                demo_shell_in(settings.clone()),
+            );
+        harness.run_steps(4);
+        harness.get_by_label("Shapes").click();
+        // The pointer leaves, so the picture shows the menu at rest.
+        harness.hover_at(egui::pos2(4.0, size.y - 4.0));
+        harness.run_steps(4);
+        let bar = harness
+            .get_by_label("Select")
+            .rect()
+            .union(harness.get_by_label("Text").rect());
+        // The first and the last row, so that the whole menu is in the cut.
+        let menu = ["Rectangle", "Import video or sound…"]
+            .into_iter()
+            .flat_map(|row| harness.get_all_by_label(row))
+            .map(|node| node.rect())
+            .fold(bar, egui::Rect::union);
+        let area = menu.expand(40.0);
+        let image = harness.render().expect("render snapshot");
+        assert_rendered(&image, size, variant);
+        let ppp = variant.pixels_per_point;
+        let crop = image::imageops::crop_imm(
+            &image,
+            (area.left() * ppp) as u32,
+            (area.top() * ppp) as u32,
+            (area.width() * ppp) as u32,
+            (area.height() * ppp) as u32,
+        )
+        .to_image();
+        let path = common::output_dir().join(format!("{name}-{}.png", variant.suffix()));
+        crop.save(&path).expect("write snapshot");
         println!("wrote {}", path.display());
     }
 }

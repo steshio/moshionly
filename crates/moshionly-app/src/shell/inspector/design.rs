@@ -171,12 +171,12 @@ fn artboard_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspected<'_>)
     let mut open = bind.state.open.artboard;
     section(
         ui,
-        "Artboard",
+        "Scene",
         &mut open,
         |_| {},
         |ui| {
             property_row(ui, "Size", |ui| {
-                if Dropdown::new(&mut preset, "Artboard size", &options)
+                if Dropdown::new(&mut preset, "Scene size", &options)
                     .mixed(size_mixed)
                     .show(ui)
                     .changed()
@@ -236,7 +236,7 @@ fn artboard_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspected<'_>)
                 )
             })
             .collect();
-        bind.apply("Resize artboard", &edits);
+        bind.apply("Resize scene", &edits);
     }
     if let Some((response, seconds)) = seconds_change {
         bind.field(&response, "Change duration", || {

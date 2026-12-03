@@ -252,6 +252,21 @@ fn formats_without_sound_say_it_was_left_out() {
         "{:?}",
         gif.warnings
     );
+    // In the person's words: a scene, not an artboard.
+    assert!(
+        gif.warnings
+            .iter()
+            .any(|warning| warning.contains("so the scene's sound was left out")),
+        "{:?}",
+        gif.warnings
+    );
+    assert!(
+        gif.warnings
+            .iter()
+            .all(|warning| !warning.to_lowercase().contains("artboard")),
+        "{:?}",
+        gif.warnings
+    );
     // Turned off, nothing is said.
     let quiet = export(
         &file,

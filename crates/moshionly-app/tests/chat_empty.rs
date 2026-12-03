@@ -39,7 +39,7 @@ fn an_empty_chat_with_an_ai_says_what_it_is_for_and_offers_three_ideas() {
     );
     assert!(
         harness
-            .query_by_label("Describe what is on this artboard")
+            .query_by_label("Describe what is on this scene")
             .is_some()
     );
     assert!(
@@ -67,7 +67,7 @@ fn a_starter_fills_an_empty_box_and_goes_below_words_already_typed() {
         Arc::default(),
         SIZE,
     );
-    let starter = "Describe what is on this artboard";
+    let starter = "Describe what is on this scene";
     // An empty box: the starter fills it, the box has the keyboard, and
     // nothing is sent.
     harness.get_by_label(starter).click();
@@ -221,7 +221,7 @@ fn while_the_ais_are_looked_for_there_are_bars_and_after_ten_seconds_a_way_to_tr
     assert!(harness.query_by_label("Looking for your AI…").is_none());
     assert!(
         harness
-            .query_by_label("Describe what is on this artboard")
+            .query_by_label("Describe what is on this scene")
             .is_some()
     );
 }

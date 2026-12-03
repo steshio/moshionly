@@ -90,7 +90,7 @@ impl Shell {
                 let picture = self.pictures.picture(id);
                 Artboard {
                     key: crate::key::Key::new(id.as_str()),
-                    name: if name.is_empty() { "Artboard" } else { name },
+                    name: if name.is_empty() { "Scene" } else { name },
                     rect: *rect,
                     texture: picture.map(|p| p.texture.id()),
                     texture_rect: picture

@@ -50,8 +50,10 @@ pub enum BuildError {
     /// The operation needs an animation and got something else.
     #[error("{0} is not an animation, and only animations can be used here")]
     NotAnAnimation(String),
-    /// The operation does not work on artboards.
-    #[error("{0} is an artboard, and an artboard cannot be {1}")]
+    /// The operation does not work on scenes (the file format's artboards).
+    /// The text names the scene the way a person does, by its name, as
+    /// `scene_label` writes it.
+    #[error("{0} cannot be {1}; only layers can")]
     Artboard(String, &'static str),
     /// The operation needs a group and got something else.
     #[error(
@@ -61,8 +63,8 @@ pub enum BuildError {
     /// No ids were passed in.
     #[error("no nodes were given, so there is nothing to do")]
     Empty,
-    /// The nodes passed in are spread over several artboards.
-    #[error("the nodes are in different artboards; pick nodes from one artboard")]
+    /// The nodes passed in are spread over several scenes.
+    #[error("the nodes are in different scenes; pick nodes from one scene")]
     DifferentArtboards,
     /// The nodes passed in are a mix of layers and animations.
     #[error("the nodes are a mix of layers and animations; pick one kind")]
@@ -571,6 +573,16 @@ fn existing<'a>(document: &'a Document, id: &NodeId) -> Result<&'a Node, BuildEr
         .ok_or_else(|| BuildError::UnknownNode(id.clone()))
 }
 
+/// How a message names a scene: by its name, the way the person sees it,
+/// as in `the scene “Scene 1”`, and not by the file format's word and id. A
+/// scene with no name is `a scene`.
+fn scene_label(node: &Node) -> String {
+    match node.name().trim() {
+        "" => "a scene".to_owned(),
+        name => format!("the scene “{name}”"),
+    }
+}
+
 fn layer_of<'a>(document: &'a Document, id: &NodeId) -> Result<&'a Node, BuildError> {
     let node = existing(document, id)?;
     if node.is_layer() {
@@ -841,7 +853,7 @@ pub fn move_node(
     let parent_node = existing(document, parent)?;
     if node.node_type() == NodeType::Artboard {
         return Err(BuildError::Artboard(
-            node.label(),
+            scene_label(node),
             "moved into another node",
         ));
     }
@@ -912,7 +924,7 @@ pub fn group(
     for id in &ids {
         let node = layer_of(document, id)?;
         if node.node_type() == NodeType::Artboard {
-            return Err(BuildError::Artboard(node.label(), "put in a group"));
+            return Err(BuildError::Artboard(scene_label(node), "put in a group"));
         }
         artboards.insert(document.artboard_of(id).map(|artboard| &artboard.id));
     }
@@ -1756,6 +1768,49 @@ mod tests {
         assert!(close(grouped.world_transform(&id("r1")).unwrap(), before));
         // The fade still finds its target.
         assert_eq!(grouped.animations_targeting(&id("r1")).len(), 1);
+    }
+
+    #[test]
+    fn what_is_said_about_scenes_says_scene_and_names_it_by_its_name() {
+        let mut document = sample();
+        let said = |error: BuildError| error.to_string();
+        // A scene without a name is just "a scene", not the file format's
+        // word with an id.
+        assert_eq!(
+            said(group(&document, &[id("ab")], GroupKind::Group).unwrap_err()),
+            "a scene cannot be put in a group; only layers can"
+        );
+        document
+            .apply(&[Edit::set("ab", "name", "Scene 1")])
+            .unwrap();
+        let messages = [
+            said(group(&document, &[id("ab")], GroupKind::Group).unwrap_err()),
+            said(move_node(&document, &id("ab"), &id("ab2"), &Place::Last, true).unwrap_err()),
+            said(make_component(&document, &[id("ab")]).unwrap_err()),
+        ];
+        assert_eq!(
+            messages,
+            [
+                "the scene “Scene 1” cannot be put in a group; only layers can",
+                "the scene “Scene 1” cannot be moved into another node; only layers can",
+                "the scene “Scene 1” cannot be made into a component; only layers can",
+            ]
+        );
+        // The scene's id is not in the words.
+        for message in &messages {
+            assert!(!message.contains("\"ab\"") && !message.contains("artboard"));
+        }
+        let (far, edits) = add_layer(
+            &document,
+            &id("ab2"),
+            default_layer(NodeType::Rect).unwrap(),
+        )
+        .unwrap();
+        document.apply(&edits).unwrap();
+        assert_eq!(
+            said(group(&document, &[id("r1"), far.clone()], GroupKind::Group).unwrap_err()),
+            "the nodes are in different scenes; pick nodes from one scene"
+        );
     }
 
     #[test]

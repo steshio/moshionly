@@ -440,7 +440,7 @@ pub fn suggestions(has_selection: bool) -> [&'static str; 3] {
         ]
     } else {
         [
-            "Describe what is on this artboard",
+            "Describe what is on this scene",
             "Make every layer fade in, one after another",
             "Suggest a smoother way to animate this scene",
         ]

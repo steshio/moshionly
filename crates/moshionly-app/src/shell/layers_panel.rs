@@ -108,8 +108,8 @@ pub(super) fn layers_panel(ui: &mut Ui, panel: &mut LayersPanel<'_>) -> LayersOu
             empty_state(
                 ui,
                 icons::FRAME_CORNERS,
-                "No artboards",
-                "Draw one with the Artboard tool (A), or add one with +.",
+                "No scenes",
+                "Draw one with the Scene tool (A), or add one with +.",
                 None,
             );
         } else {
@@ -344,7 +344,7 @@ fn header(ui: &mut Ui, tab: &mut LayersTab) -> bool {
                 .add(
                     IconButton::new(icons::PLUS)
                         .dimmed(true)
-                        .tooltip("Add artboard"),
+                        .tooltip("Add scene"),
                 )
                 .clicked();
         });
@@ -608,7 +608,7 @@ fn add_artboard(editor: &mut Editor, out: &mut LayersOutput) {
         .map(|node| node.name());
     let name = next_name("Scene", names);
     match build::add_artboard(&document, &name, 1080.0, 1080.0) {
-        Ok((id, edits)) => match editor.apply("Add artboard", &edits) {
+        Ok((id, edits)) => match editor.apply("Add scene", &edits) {
             Ok(_) => editor.selection.select(id),
             Err(error) => out.error = Some(error.problem.message),
         },

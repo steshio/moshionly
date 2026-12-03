@@ -22,7 +22,7 @@ There is nothing to keyframe and nothing breaks when you change the design later
 
 ## What it is built to do
 
-- **Canvas and layers**: artboards, rectangles, ellipses, stars, pen paths, text, images, video, groups and masks.
+- **Canvas and layers**: scenes, rectangles, ellipses, stars, pen paths, text, images, video, groups and masks.
 - **Video and sound**: drop in video clips and sound files, place and trim them on the timeline, hear them in sync while playing, and get the sound in MP4, WebM and ProRes exports (needs [ffmpeg](https://ffmpeg.org)).
 - **Components**: make a reusable piece once, place copies of it anywhere, and edit the main one to change every copy, animations included. Each copy can play the motion a little later, for staggered effects. Copies play the actions of the layers inside the main, not actions on the main itself, because each copy keeps its own place.
 - **Styling**: solid and gradient fills, strokes, corner radius, shadow, blur, blend modes.
@@ -86,7 +86,8 @@ In the editor:
 
 - **Home**: the Moshionly mark at the top left (also File, All projects) shows all your projects.
 - **Rename** the project by double-clicking its name at the top left (or File, Rename…). The file is renamed in its folder, and changes you have not saved stay unsaved. Rename a scene by double-clicking its name above it on the canvas; Enter or a click elsewhere keeps the name, Escape keeps the old one, and ⌘Z undoes it.
-- **Layout**: the layers panel on the left and the right panel (Design, Animate and Vibe) float over the canvas, and the timeline runs across the whole width at the bottom. View, Layout: docked panels tiles them edge to edge instead.
+- **Layout**: the layers panel sits along the left edge and the right panel (Design, Animate and Vibe) along the right edge, with the timeline across the whole width below them. Drag a panel's edge to make it wider or narrower. View, Layout: floating panels floats them over the canvas instead, with rounded corners.
+- **Tools** are in the bar at the bottom of the canvas: Select (V), Scene (A), the shapes, Pen (P) and Text (T). The small arrow beside the shape opens a menu with Rectangle (R), Ellipse (O) and Star (S), and below them Image (I) and Import video or sound…. The bar shows the shape you used last. Ask AI is in the Vibe tab, the Tools menu and the command palette.
 - **Design** in the Design tab: draw shapes and text, style them in the inspector, arrange layers.
 - **Select** on the canvas: a click on a layer inside a group selects the whole group. ⌘-click (Ctrl-click on Linux and Windows) picks the layer inside instead, and Shift-click adds a layer to the selection or takes it away, so ⌘⇧-click (Ctrl+Shift-click) adds a layer from inside a group. The Layers panel reaches every layer too.
 - **Animate** in the Animate tab (press M): pick a layer, choose "Add action", then drag its bar on the timeline. Space plays. The Add action menu groups actions under In, Out, Change, Show and hide, and Text; Change has Move, Rotate, Scale, Opacity, Resize, Fill, Stroke, Corner radius, Blur, Shadow, Glow, Noise and Directional blur.
@@ -101,7 +102,7 @@ In the editor:
 The same `moshionly` command also works without a window:
 
 ```bash
-# Export an artboard (the format comes from the file extension, or --format)
+# Export a scene (the format comes from the file extension, or --format)
 cargo run --release -- export crates/moshionly-core/examples/demo.moshi --out demo.mp4
 
 # Serve a file to an agent over MCP on standard input and output

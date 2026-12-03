@@ -6,7 +6,7 @@
 use moshionly_agent::import::PendingImport;
 use moshionly_core::NodeType;
 
-/// What arrived, in words: "15 layers, 2 artboards".
+/// What arrived, in words: "15 layers, 2 scenes".
 pub fn contents(pending: &PendingImport) -> String {
     let artboards = pending
         .nodes
@@ -17,7 +17,7 @@ pub fn contents(pending: &PendingImport) -> String {
     let mut text = plural(layers, "layer");
     if artboards > 0 {
         text.push_str(", ");
-        text.push_str(&plural(artboards, "artboard"));
+        text.push_str(&plural(artboards, "scene"));
     }
     text
 }
@@ -55,7 +55,7 @@ mod tests {
     fn it_says_what_arrived_and_from_where() {
         let pending = read_envelope(ENVELOPE.as_bytes()).expect("the fixture is a valid envelope");
         assert!(
-            contents(&pending).contains("artboard"),
+            contents(&pending).contains("scene"),
             "{}",
             contents(&pending)
         );
