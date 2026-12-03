@@ -307,6 +307,23 @@ pub(super) fn finish_edit(state: &mut InspectorState, editor: &mut Editor) {
     }
 }
 
+/// The tabs of the strip across the top of the right panel, each with its
+/// icon, its tooltip and, for Vibe, the key (`vibe_key`) that shows it.
+fn tab_segments(vibe_key: &str) -> [Segment<'_, PanelTab>; 3] {
+    [
+        Segment::new(PanelTab::Design, "Design")
+            .icon(icons::PALETTE)
+            .tooltip("How layers look"),
+        Segment::new(PanelTab::Animate, "Animate")
+            .icon(icons::WAVE_SINE)
+            .tooltip("How layers move"),
+        Segment::new(PanelTab::Vibe, "Vibe")
+            .icon(icons::CHAT_TEARDROP_TEXT)
+            .tooltip("Ask the AI for changes")
+            .shortcut(vibe_key),
+    ]
+}
+
 /// Draws the strip of tabs across the top of the right panel, whichever of
 /// them shows, and returns the tab the person chose, if it is not `shown`.
 ///
@@ -318,23 +335,7 @@ pub(super) fn tab_strip(ui: &mut Ui, shown: PanelTab) -> Option<PanelTab> {
     let chat_key = CommandId::ToggleChat.shortcut_label().unwrap_or_default();
     ui.add_space(theme.space.md);
     padded(ui, |ui| {
-        segmented_segments(
-            ui,
-            &mut chosen,
-            &[
-                Segment::new(PanelTab::Design, "Design")
-                    .icon(icons::PALETTE)
-                    .tooltip("How layers look"),
-                Segment::new(PanelTab::Animate, "Animate")
-                    .icon(icons::WAVE_SINE)
-                    .tooltip("How layers move"),
-                Segment::new(PanelTab::Vibe, "Vibe")
-                    .icon(icons::CHAT_TEARDROP_TEXT)
-                    .tooltip("Ask the AI for changes")
-                    .shortcut(&chat_key),
-            ],
-            false,
-        );
+        segmented_segments(ui, &mut chosen, &tab_segments(&chat_key), false);
     });
     ui.add_space(theme.space.md);
     divider(ui);
@@ -427,10 +428,92 @@ pub(super) fn inspector(
 
 #[cfg(test)]
 mod tests {
+    use egui::Color32;
     use moshionly_core::NodeId;
 
     use super::*;
-    use crate::editor::view::tests::editor;
+    use crate::{
+        editor::view::tests::editor, shell::layout::PanelSizes, widgets::width_for_all_labels,
+    };
+
+    /// What the chat's message box, model button and starter cards were
+    /// drawn for: the default width is never less than this.
+    const CHAT_COMFORTABLE_WIDTH: f32 = 320.0;
+
+    /// The screen densities the app runs at, from a plain screen to the
+    /// densest laptop and monitor screens. Text is laid out on the grid of
+    /// the screen's pixels, so it is not the same width at each.
+    const DENSITIES: [f32; 6] = [1.0, 1.25, 1.5, 2.0, 2.5, 3.0];
+
+    /// Runs `body` in a frame of a window at `density` pixels per point
+    /// that has the app's fonts and theme, and returns what it makes.
+    fn measured<R>(density: f32, body: impl Fn(&mut Ui) -> R) -> R {
+        let made = std::cell::RefCell::new(None);
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(400.0, 100.0))
+            .with_pixels_per_point(density)
+            .with_context_setup(crate::theme::install)
+            .build_ui(|ui| *made.borrow_mut() = Some(body(ui)));
+        harness.run();
+        drop(harness);
+        made.into_inner().expect("the frame ran")
+    }
+
+    /// What the right panel's tab strip needs at `density`, at the app's
+    /// font: the width of the control that shows every icon and name, one
+    /// more average letter in every cell, and the padding either side of
+    /// the strip. Returns the strip's own width and the whole panel's.
+    fn tab_strip_needs_at(density: f32) -> (f32, f32) {
+        measured(density, |ui| {
+            let theme = Theme::of(ui);
+            let segments = tab_segments("⌘J");
+            let strip = width_for_all_labels(ui, &segments);
+            let names: String = segments.iter().map(|segment| segment.label).collect();
+            let letters = names.chars().count() as f32;
+            let width = ui
+                .painter()
+                .layout_no_wrap(names, theme.body_medium(), Color32::PLACEHOLDER)
+                .size()
+                .x;
+            let spare = segments.len() as f32 * width / letters;
+            (strip, strip + spare + 2.0 * theme.space.xl)
+        })
+    }
+
+    /// The most the strip and the panel need at any of the [`DENSITIES`].
+    fn tab_strip_needs() -> (f32, f32) {
+        DENSITIES
+            .map(tab_strip_needs_at)
+            .into_iter()
+            .fold((0.0, 0.0), |(strip, panel), (s, p)| {
+                (strip.max(s), panel.max(p))
+            })
+    }
+
+    #[test]
+    fn the_default_width_shows_every_tab_with_icon_and_name_and_room_to_spare() {
+        let (strip, needed) = tab_strip_needs();
+        let default = PanelSizes::default().right;
+        eprintln!("most: strip {strip:.1}, with spare and padding {needed:.1}, default {default}");
+        assert!(
+            default >= needed,
+            "the default right panel is {default} wide, and its tab strip needs {needed}: \
+             a label or the font got wider; raise `right_panel` in the theme's sizes"
+        );
+        // The chat is comfortable at it too, and it can still be dragged.
+        assert!(default >= CHAT_COMFORTABLE_WIDTH);
+        assert!(default <= Theme::light().size.panel_max);
+    }
+
+    #[test]
+    fn at_the_narrowest_the_tab_strip_cannot_show_every_name() {
+        // So the narrow rule is what the least width shows, and the default
+        // really is what gives the names room.
+        let (strip, _) = tab_strip_needs();
+        let size = &Theme::light().size;
+        let at_the_least = size.panel_min - 2.0 * Theme::light().space.xl;
+        assert!(strip > at_the_least, "{strip} fits in {at_the_least}");
+    }
 
     fn id(text: &str) -> NodeId {
         NodeId::from(text)

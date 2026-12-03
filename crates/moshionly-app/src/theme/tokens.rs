@@ -231,7 +231,8 @@ pub struct Size {
     /// Default width of the right panel, whichever tab shows. Wide enough
     /// for the tab strip to show every tab's icon and name with room to
     /// spare, and for the chat's message box, model button and starter cards,
-    /// which were drawn for 320.
+    /// which were drawn for 320. A test in `shell::inspector` measures the
+    /// strip and fails if a label or the font makes this too narrow.
     pub right_panel: f32,
     /// Narrowest a side panel can be dragged.
     pub panel_min: f32,

@@ -478,6 +478,31 @@ fn the_right_panel_is_where_it_was_whichever_tab_shows() {
 }
 
 #[test]
+fn the_tab_strip_has_the_width_the_default_is_measured_for() {
+    // The measurement of the default width (in `shell::inspector`) takes the
+    // strip to be the panel less 16 points of padding either side and the
+    // well's 2 points round the cells. This is what is drawn, in both
+    // layouts.
+    for style in LayoutStyle::ALL {
+        let settings = Settings {
+            layout: style,
+            ..Settings::default()
+        };
+        let (harness, _) = harness_in(settings, vec2(1440.0, 900.0), Vec::new());
+        let panel = layout_of(&harness).right;
+        let cells = tab_cells(&harness);
+        let drawn = cells[2].right() - cells[0].left();
+        let theme = theme::Theme::of_ctx(&harness.ctx);
+        let assumed = panel.width() - 2.0 * theme.space.xl - 4.0;
+        assert!(
+            (drawn - assumed).abs() < 0.01,
+            "{style:?}: {drawn}, {assumed}"
+        );
+        assert_eq!(cells[0].left() - panel.left(), theme.space.xl + 2.0);
+    }
+}
+
+#[test]
 fn resizing_the_right_panel_on_any_tab_sets_the_width_for_all() {
     for style in LayoutStyle::ALL {
         let settings = Settings {
