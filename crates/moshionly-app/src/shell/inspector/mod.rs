@@ -30,8 +30,8 @@ use crate::{
     },
     theme::{Theme, icons},
     widgets::{
-        ColorResponse, NumericField, NumericResponse, Segment, divider, empty_state, padded,
-        section_header, segmented_segments,
+        ColorResponse, NumericField, NumericResponse, Segment, WhenNarrow, divider, empty_state,
+        padded, section_header, segmented_segments_with,
     },
 };
 
@@ -327,15 +327,24 @@ fn tab_segments(vibe_key: &str) -> [Segment<'_, PanelTab>; 3] {
 /// Draws the strip of tabs across the top of the right panel, whichever of
 /// them shows, and returns the tab the person chose, if it is not `shown`.
 ///
-/// Each tab has an icon and its name; in a panel too narrow for both, the
-/// icons stand alone and their tooltips give the names.
+/// Each tab has an icon and its name. In a panel too narrow for every name,
+/// the tab showing keeps its icon and its name and the others show their
+/// icons alone, with their names in their tooltips (and, for Vibe, its key).
+/// In a panel too narrow even for that, which only a very small window
+/// makes, every tab shows its icon alone: text is never cut off.
 pub(super) fn tab_strip(ui: &mut Ui, shown: PanelTab) -> Option<PanelTab> {
     let theme = Theme::of(ui);
     let mut chosen = shown;
     let chat_key = CommandId::ToggleChat.shortcut_label().unwrap_or_default();
     ui.add_space(theme.space.md);
     padded(ui, |ui| {
-        segmented_segments(ui, &mut chosen, &tab_segments(&chat_key), false);
+        segmented_segments_with(
+            ui,
+            &mut chosen,
+            &tab_segments(&chat_key),
+            false,
+            WhenNarrow::KeepChosenLabel,
+        );
     });
     ui.add_space(theme.space.md);
     divider(ui);

@@ -454,6 +454,117 @@ fn tab_cells(harness: &Harness<'_, Shell>) -> [egui::Rect; 3] {
     TABS.map(|(name, _)| harness.get_by_label(name).rect())
 }
 
+/// Whether tab `index` of [`TABS`] shows its name beside its icon. Resting
+/// the pointer on a tab says what it is for when it does; as an icon alone,
+/// the tooltip is its name, so two things answer to it.
+fn tab_shows_its_name(harness: &mut Harness<'_, Shell>, index: usize) -> bool {
+    let (name, description) = TABS[index];
+    // Away first, so that no tooltip of another tab is in the way.
+    harness.hover_at(pos2(5.0, 500.0));
+    harness.run_steps(3);
+    let at = harness.get_by_label(name).rect().center();
+    harness.hover_at(at);
+    for _ in 0..60 {
+        harness.step();
+    }
+    let described = harness.query_by_label(description).is_some();
+    let named_twice = harness.query_all_by_label(name).count() == 2;
+    assert_ne!(described, named_twice, "{name}: its name or an icon alone");
+    harness.hover_at(pos2(5.0, 500.0));
+    harness.run_steps(3);
+    described
+}
+
+/// Shows tab `index` of [`TABS`] by clicking it.
+fn show_tab(harness: &mut Harness<'_, Shell>, index: usize) {
+    harness.hover_at(pos2(5.0, 500.0));
+    harness.run_steps(3);
+    harness.get_by_label(TABS[index].0).click();
+    harness.run();
+}
+
+#[test]
+fn at_the_default_width_every_tab_shows_its_name_whichever_is_showing() {
+    for style in LayoutStyle::ALL {
+        let settings = Settings {
+            layout: style,
+            ..Settings::default()
+        };
+        let (mut harness, _) = harness_in(settings, vec2(1440.0, 900.0), Vec::new());
+        for showing in [0, 1, 2, 0] {
+            show_tab(&mut harness, showing);
+            for (index, (name, _)) in TABS.iter().enumerate() {
+                assert!(
+                    tab_shows_its_name(&mut harness, index),
+                    "{style:?}: {} while {} shows",
+                    name,
+                    TABS[showing].0
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn at_the_narrowest_only_the_tab_showing_keeps_its_name_and_it_follows_the_tab() {
+    let least = theme::Theme::light().size.panel_min;
+    for style in LayoutStyle::ALL {
+        let settings = Settings {
+            layout: style,
+            panels: PanelSizes {
+                right: least,
+                ..PanelSizes::default()
+            },
+            ..Settings::default()
+        };
+        let (mut harness, _) = harness_in(settings, vec2(1440.0, 900.0), Vec::new());
+        assert_eq!(layout_of(&harness).right.width(), least);
+        for showing in [0, 1, 2, 0, 2, 1] {
+            show_tab(&mut harness, showing);
+            for (index, (name, _)) in TABS.iter().enumerate() {
+                assert_eq!(
+                    tab_shows_its_name(&mut harness, index),
+                    index == showing,
+                    "{style:?}: {} while {} shows",
+                    name,
+                    TABS[showing].0
+                );
+            }
+            // Whatever shows, the strip is the same width: a name only
+            // moves the cell edges inside it.
+            let cells = tab_cells(&harness);
+            let strip = cells[2].right() - cells[0].left();
+            // (16 points of padding and the well's 2 either side.)
+            assert!((strip - (least - 36.0)).abs() < 0.01, "{strip}");
+        }
+    }
+}
+
+#[test]
+fn a_panel_squeezed_by_a_small_window_shows_icons_alone_and_cuts_no_name() {
+    // 300 points wide docked: the layers panel and the right panel are
+    // squeezed, and the right one has about 100 left, too little for even
+    // the chosen name beside two icons.
+    for showing in [0, 1, 2] {
+        let (mut harness, _) = harness_in(Settings::default(), vec2(300.0, 600.0), Vec::new());
+        let panel = layout_of(&harness).right;
+        assert!(panel.width() < 130.0, "{panel:?}");
+        show_tab(&mut harness, showing);
+        for (index, (name, _)) in TABS.iter().enumerate() {
+            assert!(
+                !tab_shows_its_name(&mut harness, index),
+                "{} while {} shows",
+                name,
+                TABS[showing].0
+            );
+        }
+        // Choosing still works from the icons.
+        let other = (showing + 1) % 3;
+        show_tab(&mut harness, other);
+        assert_eq!(harness.state().is_vibe_showing(), other == 2);
+    }
+}
+
 #[test]
 fn the_right_panel_is_where_it_was_whichever_tab_shows() {
     for style in LayoutStyle::ALL {
@@ -775,7 +886,7 @@ fn a_tiny_window_draws_in_both_layouts_with_either_tab() {
 }
 
 #[test]
-fn a_narrow_panel_shows_icons_alone_and_the_tooltip_names_the_tab() {
+fn a_narrow_panel_shows_the_other_tabs_as_icons_and_the_tooltip_names_them() {
     // At the default width the names are shown, and the tooltip says what
     // the tab is for, with Vibe's key.
     let mut harness = harness();
@@ -788,8 +899,9 @@ fn a_narrow_panel_shows_icons_alone_and_the_tooltip_names_the_tab() {
     let key = CommandId::ToggleChat.shortcut_label().unwrap();
     assert!(harness.query_by_label(&key).is_some(), "the shortcut {key}");
 
-    // At the narrowest the icons stand alone: the tooltip is the name,
-    // so there are two things called Vibe, the tab and its tooltip.
+    // At the narrowest the tab that is not showing has its icon alone: the
+    // tooltip is the name, so there are two things called Vibe, the tab and
+    // its tooltip.
     harness.state_mut().panels_mut().right = theme::Theme::of_ctx(&harness.ctx).size.panel_min;
     harness.hover_at(pos2(5.0, 500.0));
     harness.run();
