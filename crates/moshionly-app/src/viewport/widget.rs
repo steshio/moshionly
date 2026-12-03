@@ -13,7 +13,7 @@ use super::{
 use crate::{
     key::Key,
     theme::{Theme, icons},
-    widgets::paint,
+    widgets::{NameEdit, name_field, paint},
 };
 
 /// One artboard to show on the canvas.
@@ -72,6 +72,22 @@ pub enum ViewportEvent {
         key: Key,
         /// The modifier keys held.
         modifiers: Modifiers,
+    },
+    /// The name above an artboard was double-clicked: time to rename it.
+    /// Its first click was reported as
+    /// [`ArtboardNameClicked`](Self::ArtboardNameClicked).
+    ArtboardNameDoubleClicked {
+        /// The artboard.
+        key: Key,
+    },
+    /// The field in place of an artboard's name (see
+    /// [`Viewport::rename`]) was left: with the name typed, by Enter or a
+    /// click elsewhere, or `None` when Escape cancelled it.
+    ArtboardNameEdited {
+        /// The artboard.
+        key: Key,
+        /// The name typed, untrimmed.
+        name: Option<String>,
     },
     /// A drag began on the name above an artboard. `world` is where the
     /// button went down. Later movement of the same drag is reported as
@@ -170,6 +186,7 @@ pub struct Viewport<'a> {
     overlays: Option<&'a Overlays>,
     cursor: Option<CursorIcon>,
     keys: bool,
+    rename: Option<(Key, &'a mut NameEdit)>,
 }
 
 /// The gesture a drag on the canvas belongs to, remembered while it lasts.
@@ -194,7 +211,16 @@ impl<'a> Viewport<'a> {
             overlays: None,
             cursor: None,
             keys: true,
+            rename: None,
         }
+    }
+
+    /// Shows a field in place of the name of the artboard `key`, editing
+    /// `name`, at any zoom. How it ends is reported as
+    /// [`ViewportEvent::ArtboardNameEdited`].
+    pub fn rename(mut self, key: Key, name: &'a mut NameEdit) -> Self {
+        self.rename = Some((key, name));
+        self
     }
 
     /// What to draw over the artboards: selection, hover, marquee, guides.
@@ -229,6 +255,7 @@ impl<'a> Viewport<'a> {
         let id = ui.make_persistent_id("viewport");
         let response = ui.interact(rect, id, Sense::click_and_drag());
         let camera = self.camera;
+        let mut rename = self.rename;
         let mut events = Vec::new();
 
         let (space_down, modifiers) = ui.input(|i| (i.key_down(KeyboardKey::Space), i.modifiers));
@@ -390,7 +417,13 @@ impl<'a> Viewport<'a> {
                     painter.rect_filled(screen, 0.0, artboard.fill);
                 }
             }
-            events.extend(artboard_name(ui, rect, screen, artboard, camera, modifiers));
+            let editing = rename
+                .as_mut()
+                .filter(|(key, _)| *key == artboard.key)
+                .map(|(_, name)| &mut **name);
+            events.extend(artboard_name(
+                ui, rect, screen, artboard, camera, modifiers, editing,
+            ));
         }
         if let Some(overlays) = self.overlays {
             overlay::paint(ui, rect, camera, overlays);
@@ -442,25 +475,45 @@ fn rotate_badge(ui: &Ui, id: egui::Id, pointer: Pos2) {
     icons::paint(&painter, center, icons::ARROW_CLOCKWISE, 12.0, c.text);
 }
 
-/// Draws the name above an artboard and reports a click or a drag on it.
+/// Draws the name above an artboard and reports a click, a double-click or
+/// a drag on it. While `editing` holds a name, a field to change it takes
+/// its place.
 fn artboard_name(
-    ui: &Ui,
+    ui: &mut Ui,
     viewport: Rect,
     screen: Rect,
     artboard: &Artboard<'_>,
     camera: &Camera,
     modifiers: Modifiers,
+    editing: Option<&mut NameEdit>,
 ) -> Vec<ViewportEvent> {
     let theme = Theme::of(ui);
     let c = &theme.color;
-    // No room for a name above a tiny artboard.
-    if screen.width() < 32.0 {
-        return Vec::new();
-    }
     let line = Rect::from_min_max(
         pos2(screen.left(), screen.top() - 20.0),
         pos2(screen.right(), screen.top() - 5.0),
     );
+    if let Some(edit) = editing {
+        // As wide as the name needs, however small the artboard is drawn.
+        let typed = paint::line(ui, &edit.text, theme.small(), c.text);
+        let width = (typed.size().x + theme.space.xxl).max(120.0);
+        let field = Rect::from_min_size(
+            pos2(line.left() - theme.space.sm, line.bottom() - 18.0),
+            egui::vec2(width, 20.0),
+        );
+        let id = ui.make_persistent_id(("artboard-name-field", artboard.key.as_str()));
+        return match name_field(ui, field, edit, id, "Scene name", theme.small()) {
+            Some(keep) => vec![ViewportEvent::ArtboardNameEdited {
+                key: artboard.key.clone(),
+                name: keep.then(|| edit.text.clone()),
+            }],
+            None => Vec::new(),
+        };
+    }
+    // No room for a name above a tiny artboard.
+    if screen.width() < 32.0 {
+        return Vec::new();
+    }
     // Laid out without a colour, so the ink chosen below applies.
     let galley = paint::elided(
         ui,
@@ -529,6 +582,11 @@ fn artboard_name(
         events.push(ViewportEvent::ArtboardNameClicked {
             key: artboard.key.clone(),
             modifiers,
+        });
+    }
+    if response.double_clicked() {
+        events.push(ViewportEvent::ArtboardNameDoubleClicked {
+            key: artboard.key.clone(),
         });
     }
     events

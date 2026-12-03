@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
-use egui::{Event, Key, Modifiers, Pos2, vec2};
+use egui::{Event, Key, Modifiers, Pos2, pos2, vec2};
 use egui_kittest::{Harness, kittest::Queryable as _};
 use moshionly_agent::SessionHandle;
 use moshionly_app::{
@@ -887,4 +887,97 @@ fn a_project_without_a_file_keeps_its_name_for_its_first_save() {
     assert_eq!(harness.state().project_name(), "Launch");
     assert_eq!(open_path(&harness), None);
     drop(desk);
+}
+
+/// Where the name above the demo's scene is on screen.
+fn scene_name(harness: &Harness<'_, Shell>) -> Pos2 {
+    let shell = harness.state();
+    let scene = NodeId::from("scene");
+    let rect = shell.editor().artboard_rect(&scene).unwrap();
+    let canvas = shell.canvas_rect().unwrap();
+    let corner = shell.camera().world_to_screen(canvas, rect.min);
+    pos2(corner.x + 12.0, corner.y - 11.0)
+}
+
+fn demo_harness() -> Harness<'static, Shell> {
+    let session = SessionHandle::open(DEMO).unwrap();
+    let renderer = Renderer::new(FontLibrary::bundled(), AssetLoader::default());
+    harness(Shell::headless(Settings::default(), session, renderer))
+}
+
+fn scene_state(harness: &Harness<'_, Shell>) -> (String, f64, f64) {
+    let document = harness.state().editor().document().clone();
+    let node = document.get(&NodeId::from("scene")).unwrap().clone();
+    let layer = node.layer().unwrap().clone();
+    (node.name().to_owned(), layer.x, layer.y)
+}
+
+#[test]
+fn double_clicking_a_scene_name_renames_it_in_one_undo_step() {
+    let mut harness = demo_harness();
+    let (old, x, y) = scene_state(&harness);
+    let name = scene_name(&harness);
+    double_click(&mut harness, name);
+    assert!(harness.query_by_label("Scene name").is_some());
+    // Typing goes into the field, not to the tools.
+    type_keys(&mut harness, "Opening v2");
+    assert_eq!(harness.state().tool(), Tool::Select);
+    press(&mut harness, Key::Enter);
+    assert!(harness.query_by_label("Scene name").is_none());
+    assert_eq!(
+        scene_state(&harness),
+        ("Opening v2".to_owned(), x, y),
+        "not moved"
+    );
+    assert_eq!(
+        harness.state().editor().undo_label().as_deref(),
+        Some("Undo Rename scene")
+    );
+    harness.state_mut().editor_mut().undo().unwrap();
+    harness.run();
+    assert_eq!(scene_state(&harness).0, old);
+}
+
+#[test]
+fn escape_cancels_a_scene_rename_and_keeps_the_selection() {
+    let mut harness = demo_harness();
+    let (old, ..) = scene_state(&harness);
+    let name = scene_name(&harness);
+    double_click(&mut harness, name);
+    let selected = harness.state().editor().selection.ids().to_vec();
+    assert!(!selected.is_empty(), "the first click selected the scene");
+    type_keys(&mut harness, "Nope");
+    press(&mut harness, Key::Escape);
+    assert!(harness.query_by_label("Scene name").is_none());
+    assert_eq!(scene_state(&harness).0, old);
+    assert_eq!(
+        harness.state().editor().selection.ids(),
+        selected.as_slice()
+    );
+    assert_eq!(harness.state().editor().undo_label(), None);
+    // An empty name keeps the old one too.
+    let name = scene_name(&harness);
+    double_click(&mut harness, name);
+    harness.key_press(Key::Backspace);
+    press(&mut harness, Key::Enter);
+    assert_eq!(scene_state(&harness).0, old);
+}
+
+#[test]
+fn a_drag_on_a_scene_name_still_moves_the_scene() {
+    let mut harness = demo_harness();
+    let (_, x, y) = scene_state(&harness);
+    let from = scene_name(&harness);
+    let to = from + vec2(60.0, 40.0);
+    harness.hover_at(from);
+    harness.drag_at(from);
+    for step in 1..=4 {
+        harness.hover_at(from + (to - from) * (step as f32 / 4.0));
+        harness.run();
+    }
+    harness.drop_at(to);
+    harness.run();
+    let (_, moved_x, moved_y) = scene_state(&harness);
+    assert!(moved_x > x && moved_y > y, "{x},{y} -> {moved_x},{moved_y}");
+    assert!(harness.query_by_label("Scene name").is_none());
 }

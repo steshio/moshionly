@@ -198,6 +198,8 @@ pub struct Shell {
     home: projects::HomeState,
     /// The project's name being changed in the top bar.
     project_rename: Option<crate::widgets::NameEdit>,
+    /// The scene whose name is being changed on the canvas.
+    scene_rename: Option<(NodeId, crate::widgets::NameEdit)>,
 }
 
 /// What [`Shell::show`] hands back to the app.
@@ -351,6 +353,7 @@ impl Shell {
             export: None,
             home,
             project_rename: None,
+            scene_rename: None,
         }
     }
 
@@ -772,6 +775,7 @@ impl Shell {
             || self.export.is_some()
             || self.path_prompt.is_some()
             || self.project_rename.is_some()
+            || self.scene_rename.is_some()
     }
 
     /// Who has the keyboard right now: the editor, or a field or the

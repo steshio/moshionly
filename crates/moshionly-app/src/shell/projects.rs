@@ -109,6 +109,7 @@ impl Shell {
         self.pause();
         self.palette.close();
         self.project_rename = None;
+        self.scene_rename = None;
         self.home.back = true;
         self.home.showing = true;
         self.refresh_home();

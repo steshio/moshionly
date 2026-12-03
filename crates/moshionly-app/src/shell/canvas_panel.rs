@@ -104,13 +104,17 @@ impl Shell {
         let overlays = self.overlays();
         let tool = self.editor.tool;
         let keys = self.keyboard(ui.ctx()).is_editor();
+        let renaming = &mut self.scene_rename;
         let (viewport, picked) = parts::panel(ui, "canvas", canvas, c.canvas, |ui| {
-            let viewport = Viewport::new(&mut self.camera)
+            let mut viewport = Viewport::new(&mut self.camera)
                 .artboards(&artboards)
                 .overlays(&overlays)
                 .cursor(tool_cursor(tool))
-                .keys(keys)
-                .show(ui, canvas);
+                .keys(keys);
+            if let Some((id, name)) = renaming.as_mut() {
+                viewport = viewport.rename(Key::new(id.as_str()), name);
+            }
+            let viewport = viewport.show(ui, canvas);
             (
                 viewport,
                 tool_bar::tool_bar(ui, canvas, clear, tool, self.shape, &self.commands),
@@ -235,6 +239,10 @@ impl Shell {
 
     /// Acts on one thing the pointer did on the canvas.
     fn canvas_event(&mut self, event: ViewportEvent, zoom: f32) {
+        if let ViewportEvent::ArtboardNameEdited { key, name } = &event {
+            self.finish_scene_rename(key, name.as_deref());
+            return;
+        }
         // Pressing anywhere on the canvas commits text being edited.
         if self.text_edit.is_some()
             && matches!(
@@ -272,6 +280,9 @@ impl Shell {
             ViewportEvent::ArtboardNameClicked { key, modifiers } => {
                 self.select_named_scene(&key, modifiers);
             }
+            ViewportEvent::ArtboardNameDoubleClicked { key } => self.start_scene_rename(&key),
+            // Taken before the tools see events.
+            ViewportEvent::ArtboardNameEdited { .. } => {}
             ViewportEvent::ArtboardNameDragStarted {
                 key,
                 world,
@@ -488,6 +499,39 @@ impl Shell {
         }
         if response.lost_focus() {
             self.finish_text_edit();
+        }
+    }
+
+    /// Starts changing the name of the scene `key` in place.
+    fn start_scene_rename(&mut self, key: &Key) {
+        let id = NodeId::from(key.as_str());
+        if let Some(node) = self.editor.document().get(&id) {
+            let name = crate::widgets::NameEdit::new(node.name());
+            self.scene_rename = Some((id, name));
+        }
+    }
+
+    /// Ends changing a scene's name: `name` becomes its name as one undo
+    /// step, unless it was cancelled (`None`), is empty or is the same.
+    fn finish_scene_rename(&mut self, key: &Key, name: Option<&str>) {
+        self.scene_rename = None;
+        let id = NodeId::from(key.as_str());
+        let Some(old) = self
+            .editor
+            .document()
+            .get(&id)
+            .map(|node| node.name().to_owned())
+        else {
+            return;
+        };
+        if let Some(name) = name
+            .map(str::trim)
+            .filter(|name| !name.is_empty() && *name != old)
+        {
+            self.apply_or_toast(
+                "Rename scene",
+                &[moshionly_core::Edit::set(id, "name", name)],
+            );
         }
     }
 
