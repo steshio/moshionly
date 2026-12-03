@@ -45,7 +45,7 @@ Signed releases are not published yet. Until they are, a `.dmg` someone shares w
 
 Moshionly runs on Macs with Apple silicon (M1 and later). It is built for macOS 11 or later and tested on the latest macOS. Intel Macs are not supported (macOS 27 itself runs only on Apple silicon).
 
-Double-clicking a `.moshi` file does not open it in Moshionly yet: open projects from the File menu.
+Double-clicking a `.moshi` file does not open it in Moshionly yet: open projects from Home or the File menu.
 
 The `moshionly` command line comes inside the app, for agents and scripts:
 
@@ -69,14 +69,23 @@ cd moshionly
 cargo run --release
 ```
 
-The first build downloads and compiles dependencies and takes a few minutes. Later builds are fast. This opens the editor with a new, empty project. To open the demo project instead:
+The first build downloads and compiles dependencies and takes a few minutes. Later builds are fast. This opens Moshionly on Home, the page with your projects. To open the demo project instead:
 
 ```bash
 cargo run --release -- crates/moshionly-core/examples/demo.moshi
 ```
 
+On Home:
+
+- **Your projects** are cards with a picture of each project's first scene, its name and when it was last edited, newest first. They are every project in the Projects folder, which is `Moshionly` in your Documents folder, and the projects you opened lately from anywhere else (with their folder's name on the card). Type in the search field to find one by name; the arrow keys move between cards and Enter opens one.
+- **New project** (⌘N, Ctrl+N on Linux and Windows) makes the project's file in the Projects folder straight away, named "Untitled", "Untitled 2" and so on, so ⌘S saves without asking where; Save as moves it anywhere. A new project you leave without changing anything is removed again. **Open…** (⌘O) opens a project file from anywhere.
+- **A card's menu** (the ⋯ button, or a right click): Open, Rename, Duplicate, Show in Finder, Remove from this list (for projects outside the Projects folder; the file stays), and Move to Trash, which asks first and can be undone from the Trash. A project's pictures, videos and sound live in the `assets` folder next to it, which every project in that folder shares: renaming and duplicating move none of them, and moving a project to the Trash leaves them for the other projects.
+- **Back to the editor**: going Home keeps your project open. "Back to …" at the top, or Escape, returns to it, unsaved changes and all; opening another project asks about unsaved changes first.
+
 In the editor:
 
+- **Home**: the Moshionly mark at the top left (also File, All projects) shows all your projects.
+- **Rename** the project by double-clicking its name at the top left (or File, Rename…). The file is renamed in its folder, and changes you have not saved stay unsaved. Rename a scene by double-clicking its name above it on the canvas; Enter or a click elsewhere keeps the name, Escape keeps the old one, and ⌘Z undoes it.
 - **Layout**: the layers panel on the left and the right panel (Design, Animate and Vibe) float over the canvas, and the timeline runs across the whole width at the bottom. View, Layout: docked panels tiles them edge to edge instead.
 - **Design** in the Design tab: draw shapes and text, style them in the inspector, arrange layers.
 - **Select** on the canvas: a click on a layer inside a group selects the whole group. ⌘-click (Ctrl-click on Linux and Windows) picks the layer inside instead, and Shift-click adds a layer to the selection or takes it away, so ⌘⇧-click (Ctrl+Shift-click) adds a layer from inside a group. The Layers panel reaches every layer too.
