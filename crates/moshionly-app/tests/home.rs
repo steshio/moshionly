@@ -944,6 +944,8 @@ fn double_clicking_a_scene_name_renames_it_in_one_undo_step() {
         ("Opening v2".to_owned(), x, y),
         "not moved"
     );
+    // The layers panel says so at once.
+    assert!(harness.query_by_label_contains("Opening v2").is_some());
     assert_eq!(
         harness.state().editor().undo_label().as_deref(),
         Some("Undo Rename scene")

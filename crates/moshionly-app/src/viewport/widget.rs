@@ -498,9 +498,16 @@ fn artboard_name(
         let typed = paint::line(ui, &edit.text, theme.small(), c.text);
         let width = (typed.size().x + theme.space.xxl).max(120.0);
         let field = Rect::from_min_size(
-            pos2(line.left() - theme.space.sm, line.bottom() - 18.0),
+            pos2(line.left() - theme.space.sm, line.top() - 2.0),
             egui::vec2(width, 20.0),
         );
+        // Kept inside the canvas, focus ring and all, when the scene's top
+        // is at its edge.
+        let room = theme.space.xs;
+        let field = field.translate(egui::vec2(
+            (viewport.left() + room - field.left()).max(0.0),
+            (viewport.top() + room - field.top()).max(0.0),
+        ));
         let id = ui.make_persistent_id(("artboard-name-field", artboard.key.as_str()));
         return match name_field(ui, field, edit, id, "Scene name", theme.small()) {
             Some(keep) => vec![ViewportEvent::ArtboardNameEdited {
