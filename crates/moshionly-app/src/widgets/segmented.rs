@@ -58,6 +58,25 @@ const ICON_SIZE: f32 = 14.0;
 const ICON_GAP: f32 = 4.0;
 /// The least room kept either side of what an option shows.
 const CELL_PAD: f32 = 4.0;
+/// The least width of an option that shows its icon alone: roomy enough to
+/// hit, and more than the icon and its padding need.
+const ICON_CELL_MIN: f32 = 32.0;
+/// The grey well's padding all round the cells.
+const WELL_PAD: f32 = 2.0;
+
+/// What a control whose options have icons shows when it is too narrow for
+/// every icon with its label.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WhenNarrow {
+    /// Every option shows its icon alone, and its tooltip names it.
+    #[default]
+    AllIcons,
+    /// The chosen option keeps its icon and its label, so that the control
+    /// never loses all its words, and the others show their icons alone.
+    /// When even the chosen label cannot fit next to the other icons, the
+    /// chosen option goes icon-only too: text is never cut off.
+    KeepChosenLabel,
+}
 
 /// A segmented control: a grey well with one raised tile on the chosen option.
 ///
@@ -97,6 +116,23 @@ pub fn segmented_segments<T: PartialEq + Copy>(
     options: &[Segment<'_, T>],
     mixed: bool,
 ) -> Response {
+    segmented_segments_with(ui, value, options, mixed, WhenNarrow::AllIcons)
+}
+
+/// [`segmented_segments`] with a choice of what to show when the control is
+/// too narrow for every icon and label: see [`WhenNarrow`]. Options without
+/// icons always show their labels.
+///
+/// Whatever is shown, every option is named for the keyboard and screen
+/// readers, and an option that shows its icon alone names itself in its
+/// tooltip, with its shortcut.
+pub fn segmented_segments_with<T: PartialEq + Copy>(
+    ui: &mut Ui,
+    value: &mut T,
+    options: &[Segment<'_, T>],
+    mixed: bool,
+    when_narrow: WhenNarrow,
+) -> Response {
     let theme = Theme::of(ui);
     let c = &theme.color;
     let height = theme.size.control + 4.0;
@@ -108,16 +144,21 @@ pub fn segmented_segments<T: PartialEq + Copy>(
 
     ui.painter()
         .rect_filled(rect, theme.radius.sm + 1.0, c.well);
-    let inner = rect.shrink(2.0);
-    let width = inner.width() / options.len() as f32;
-    let icons_only = icons_only(ui, options, width);
+    let inner = rect.shrink(WELL_PAD);
+    let chosen = if mixed {
+        None
+    } else {
+        options.iter().position(|option| *value == option.value)
+    };
+    let plan = share(ui, options, chosen, inner.width(), when_narrow);
+    let mut left = inner.left();
     for (index, option) in options.iter().enumerate() {
-        let cell = Rect::from_min_size(
-            inner.min + Vec2::new(width * index as f32, 0.0),
-            Vec2::new(width, inner.height()),
-        );
+        let width = plan.widths[index];
+        let show_label = plan.labels[index];
+        let cell = Rect::from_min_size(pos2(left, inner.top()), Vec2::new(width, inner.height()));
+        left += width;
         let cell_response = ui.interact(cell, response.id.with(index), Sense::click());
-        let selected = !mixed && *value == option.value;
+        let selected = chosen == Some(index);
         cell_response
             .widget_info(|| WidgetInfo::selected(Role::RadioButton, true, selected, option.label));
         if selected {
@@ -146,7 +187,7 @@ pub fn segmented_segments<T: PartialEq + Copy>(
             (theme.body(), c.text_secondary)
         };
         match option.icon {
-            Some(icon) if icons_only => {
+            Some(icon) if !show_label => {
                 icons::paint(ui.painter(), cell.center(), icon, theme.size.icon, ink);
             }
             Some(icon) => {
@@ -172,11 +213,11 @@ pub fn segmented_segments<T: PartialEq + Copy>(
             *value = option.value;
             response.mark_changed();
         }
-        // With the labels hidden, the tooltip names the option.
-        let text = if icons_only {
-            Some(option.label)
-        } else {
+        // With the label hidden, the tooltip names the option.
+        let text = if show_label || option.icon.is_none() {
             option.tooltip
+        } else {
+            Some(option.label)
         };
         if let Some(text) = text {
             tooltip(cell_response, text, option.shortcut);
@@ -185,22 +226,101 @@ pub fn segmented_segments<T: PartialEq + Copy>(
     response
 }
 
-/// Whether the options, which all have icons, are shown as icons alone
-/// because an icon and its label do not fit in a cell `width` wide.
-fn icons_only<T>(ui: &Ui, options: &[Segment<'_, T>], width: f32) -> bool {
-    if options.iter().any(|option| option.icon.is_none()) {
-        return false;
+/// How a control shares its width among its options: each option's width,
+/// and whether it shows its label.
+#[derive(Clone, Debug, PartialEq)]
+struct Shares {
+    widths: Vec<f32>,
+    labels: Vec<bool>,
+}
+
+/// What an option with an icon needs to show the icon and a label
+/// `label_width` wide.
+fn need_for(label_width: f32) -> f32 {
+    ICON_SIZE + ICON_GAP + label_width + 2.0 * CELL_PAD
+}
+
+/// Shares `total` among the options, given what each needs to show its icon
+/// and label (`needs`, none for an option without an icon).
+///
+/// With room for the widest option in every equal cell, every label shows.
+/// Otherwise `when_narrow` decides: all icons alone in equal cells, or the
+/// chosen option keeps its label in a cell as wide as it needs (at least an
+/// equal share) and the others share what is left, as icons alone. When
+/// that leaves the others less than [`ICON_CELL_MIN`] each, the chosen one
+/// goes icon-only too.
+fn divide(
+    needs: &[Option<f32>],
+    chosen: Option<usize>,
+    total: f32,
+    when_narrow: WhenNarrow,
+) -> Shares {
+    let count = needs.len();
+    let equal = total / count as f32;
+    let equal_shares = |labels: bool| Shares {
+        widths: vec![equal; count],
+        labels: vec![labels; count],
+    };
+    // Options without an icon are text: they always have their label.
+    if needs.iter().any(Option::is_none) {
+        return equal_shares(true);
     }
+    let needs: Vec<f32> = needs.iter().flatten().copied().collect();
+    if needs.iter().all(|need| *need <= equal) {
+        return equal_shares(true);
+    }
+    let Some(chosen) = chosen.filter(|_| when_narrow == WhenNarrow::KeepChosenLabel) else {
+        return equal_shares(false);
+    };
+    let wide = needs[chosen].max(equal);
+    let others = (total - wide) / (count - 1).max(1) as f32;
+    if count < 2 || others < ICON_CELL_MIN {
+        return equal_shares(false);
+    }
+    let mut shares = Shares {
+        widths: vec![others; count],
+        labels: vec![false; count],
+    };
+    shares.widths[chosen] = wide;
+    shares.labels[chosen] = true;
+    shares
+}
+
+/// [`divide`] for `options`, measuring their labels at the weight of the
+/// chosen one.
+fn share<T>(
+    ui: &Ui,
+    options: &[Segment<'_, T>],
+    chosen: Option<usize>,
+    total: f32,
+    when_narrow: WhenNarrow,
+) -> Shares {
+    divide(&option_needs(ui, options), chosen, total, when_narrow)
+}
+
+/// What each option needs to show its icon and label; none for an option
+/// without an icon.
+fn option_needs<T>(ui: &Ui, options: &[Segment<'_, T>]) -> Vec<Option<f32>> {
     let theme = Theme::of(ui);
-    let widest = options
+    options
         .iter()
         .map(|option| {
-            paint::line(ui, option.label, theme.body_medium(), Color32::PLACEHOLDER)
-                .size()
-                .x
+            option.icon?;
+            let label = paint::line(ui, option.label, theme.body_medium(), Color32::PLACEHOLDER);
+            Some(need_for(label.size().x))
         })
+        .collect()
+}
+
+/// The least width of a control with these options in which every option
+/// shows its icon and its label: the cells are equal, so it is the widest
+/// option's need for each of them, and the well's padding round them.
+pub fn width_for_all_labels<T>(ui: &Ui, options: &[Segment<'_, T>]) -> f32 {
+    let widest = option_needs(ui, options)
+        .into_iter()
+        .flatten()
         .fold(0.0, f32::max);
-    ICON_SIZE + ICON_GAP + widest + 2.0 * CELL_PAD > width
+    widest * options.len() as f32 + 2.0 * WELL_PAD
 }
 
 /// A row of text tabs: the chosen one in full-strength text with an accent
@@ -261,4 +381,115 @@ pub fn tabs<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, &str
         x += width + gap;
     }
     response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Design, Animate and Vibe, as the right panel has them: the middle
+    /// label is the longest, the last the shortest.
+    fn needs_of_three() -> Vec<Option<f32>> {
+        [40.0, 46.0, 26.0]
+            .map(|label| Some(need_for(label)))
+            .to_vec()
+    }
+
+    fn total_of(shares: &Shares) -> f32 {
+        shares.widths.iter().sum()
+    }
+
+    #[test]
+    fn with_room_every_label_shows_in_equal_cells() {
+        let needs = needs_of_three();
+        let widest = need_for(46.0);
+        for when in [WhenNarrow::AllIcons, WhenNarrow::KeepChosenLabel] {
+            for chosen in [Some(0), Some(1), Some(2), None] {
+                let shares = divide(&needs, chosen, 3.0 * widest, when);
+                assert_eq!(shares.labels, [true; 3], "{when:?} {chosen:?}");
+                assert_eq!(shares.widths, [widest; 3]);
+            }
+        }
+    }
+
+    #[test]
+    fn narrow_the_chosen_label_stays_and_follows_the_choice() {
+        let needs = needs_of_three();
+        let total = 3.0 * need_for(46.0) - 1.0;
+        for chosen in 0..3 {
+            let shares = divide(&needs, Some(chosen), total, WhenNarrow::KeepChosenLabel);
+            let want: Vec<bool> = (0..3).map(|i| i == chosen).collect();
+            assert_eq!(shares.labels, want, "chosen {chosen}");
+            assert!((total_of(&shares) - total).abs() < 0.01, "{shares:?}");
+            // The chosen cell holds its icon and label.
+            assert!(shares.widths[chosen] >= need_for([40.0, 46.0, 26.0][chosen]));
+            // The others are as wide as each other, and no narrower than
+            // an icon needs.
+            let others: Vec<f32> = (0..3)
+                .filter(|i| *i != chosen)
+                .map(|i| shares.widths[i])
+                .collect();
+            assert_eq!(others[0], others[1]);
+            assert!(others[0] >= ICON_CELL_MIN, "{shares:?}");
+        }
+    }
+
+    #[test]
+    fn narrow_a_control_that_drops_all_labels_drops_the_chosen_one_too() {
+        let needs = needs_of_three();
+        let total = 3.0 * need_for(46.0) - 1.0;
+        for chosen in [Some(0), Some(1), None] {
+            let shares = divide(&needs, chosen, total, WhenNarrow::AllIcons);
+            assert_eq!(shares.labels, [false; 3]);
+            assert_eq!(shares.widths, [total / 3.0; 3]);
+        }
+    }
+
+    #[test]
+    fn when_the_chosen_label_cannot_fit_beside_the_other_icons_nothing_is_cut() {
+        let needs = needs_of_three();
+        // Room for the chosen label, but less than an icon cell each for
+        // the others.
+        let total = need_for(46.0) + 2.0 * ICON_CELL_MIN - 1.0;
+        let shares = divide(&needs, Some(1), total, WhenNarrow::KeepChosenLabel);
+        assert_eq!(shares.labels, [false; 3]);
+        assert_eq!(shares.widths, [total / 3.0; 3]);
+        // Just enough: the label is back.
+        let total = need_for(46.0) + 2.0 * ICON_CELL_MIN;
+        let shares = divide(&needs, Some(1), total, WhenNarrow::KeepChosenLabel);
+        assert_eq!(shares.labels, [false, true, false]);
+        // Nothing at all: no negative or odd widths.
+        for total in [0.0, 1.0, 20.0] {
+            let shares = divide(&needs, Some(1), total, WhenNarrow::KeepChosenLabel);
+            assert!(shares.widths.iter().all(|w| w.is_finite() && *w >= 0.0));
+            assert_eq!(shares.labels, [false; 3]);
+        }
+    }
+
+    #[test]
+    fn a_short_chosen_label_does_not_take_more_than_an_equal_share() {
+        // Vibe's label is short: in a cell a third of the control it fits
+        // at once, so the cells stay equal and only its label shows.
+        let needs = needs_of_three();
+        let total = 3.0 * need_for(26.0) + 6.0;
+        let shares = divide(&needs, Some(2), total, WhenNarrow::KeepChosenLabel);
+        assert_eq!(shares.labels, [false, false, true]);
+        assert_eq!(shares.widths, [total / 3.0; 3]);
+    }
+
+    #[test]
+    fn nothing_changes_for_a_mixed_choice_or_for_options_without_icons() {
+        let needs = needs_of_three();
+        let total = 3.0 * need_for(46.0) - 1.0;
+        // No option is chosen: there is no label to keep.
+        let shares_mixed = divide(&needs, None, total, WhenNarrow::KeepChosenLabel);
+        assert_eq!(shares_mixed.labels, [false; 3]);
+        // Plain text options have nothing to drop, however narrow.
+        let plain = [None, None];
+        for when in [WhenNarrow::AllIcons, WhenNarrow::KeepChosenLabel] {
+            let shares = divide(&plain, Some(0), 10.0, when);
+            assert_eq!(shares.labels, [true, true]);
+            assert_eq!(shares.widths, [5.0, 5.0]);
+        }
+    }
 }
