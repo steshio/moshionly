@@ -101,7 +101,7 @@ pub struct MoshionlyApp {
 impl MoshionlyApp {
     /// Creates the app. Called once by `eframe` when the window is ready.
     /// `project` is a file to open straight away, for example one given on
-    /// the command line.
+    /// the command line; without one the window opens on Home.
     pub fn new(cc: &eframe::CreationContext<'_>, project: Option<PathBuf>) -> Self {
         theme::install(&cc.egui_ctx);
         // ⌘+ and ⌘- zoom the canvas here, not the whole interface.
@@ -111,14 +111,14 @@ impl MoshionlyApp {
         theme::set_mode(&cc.egui_ctx, settings.theme);
         let mut shell = Shell::untitled(settings);
         shell.set_dialogs(Box::new(dialogs::NativeDialogs));
+        // New projects go in the Projects folder, thumbnails in the cache.
+        shell.set_desktop(Box::new(crate::home::NativeDesktop));
         // Sound plays through the computer's speakers.
         shell.set_audio(Box::new(crate::audio::DeviceAudio::new()));
         // Dragging the top bar's empty space moves the window, and a
         // double-click there maximises it, on every system.
         shell.use_top_bar_as_title_bar(title_bar_inset());
-        if let Some(project) = project {
-            shell.open_path(&project);
-        }
+        shell.start(project.as_deref());
         // Agents outside the window, and the Figma plugin, reach the open
         // document here unless the settings turn it off.
         shell.serve_agents(crate::connect::DEFAULT_PORT);
@@ -226,10 +226,7 @@ impl eframe::App for MoshionlyApp {
         }
         self.handle(&ctx, output);
 
-        let title = window_title(
-            &self.shell.project_name(),
-            self.shell.editor().has_unsaved_changes(),
-        );
+        let title = self.shell.window_title();
         if title != self.title {
             ui.ctx()
                 .send_viewport_cmd(ViewportCommand::Title(title.clone()));

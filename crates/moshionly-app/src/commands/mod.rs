@@ -125,8 +125,11 @@ macro_rules! commands {
 commands! {
     NewProject: File, "New project", Some(icons::FILE_PLUS), cmd(Key::N);
     OpenProject: File, "Open…", Some(icons::FOLDER_OPEN), cmd(Key::O);
+    // No shortcut: none is free and usual on every system.
+    GoHome: File, "All projects", Some(icons::GRID_FOUR), None;
     Save: File, "Save", Some(icons::FLOPPY_DISK), cmd(Key::S);
     SaveAs: File, "Save as…", None, cmd_shift(Key::S);
+    RenameProject: File, "Rename…", Some(icons::PENCIL_SIMPLE), None;
     ImportImage: File, "Import image…", Some(icons::IMAGE), cmd_shift(Key::I);
     ImportMedia: File, "Import video or sound…", Some(icons::FILM_STRIP), cmd_alt(Key::I);
     Export: File, "Export…", Some(icons::EXPORT), cmd(Key::E);

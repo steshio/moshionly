@@ -30,9 +30,12 @@ pub use modal::{ModalFrame, ModalFrameResponse, modal_footer};
 pub use numeric::{NumericField, NumericResponse};
 pub use property_row::{LABEL_WIDTH, control_row, pair, property_row};
 pub use section::{divider, padded, section, section_header};
-pub use segmented::{Segment, segmented, segmented_mixed, segmented_segments, tabs};
+pub use segmented::{
+    Segment, WhenNarrow, segmented, segmented_mixed, segmented_segments, segmented_segments_with,
+    tabs, width_for_all_labels,
+};
 pub use slider::{Slider, slider_value, slider_with_value, slider_with_value_mixed};
 pub use splitter::{Grow, resized, splitter};
-pub use text_field::{TextField, TextFieldResponse, search_field};
+pub use text_field::{NameEdit, TextField, TextFieldResponse, name_field, search_field};
 pub use toast::{Toast, ToastKind, Toasts};
 pub use tooltip::tooltip;

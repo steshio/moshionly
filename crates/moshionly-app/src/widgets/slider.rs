@@ -144,6 +144,13 @@ pub fn slider_with_value(
     slider_with_value_mixed(ui, value, name, range, unit, false)
 }
 
+/// The least width the slider of a [`slider_with_value`] shrinks to: its two
+/// knob margins and a short track. At the narrowest right panel (200 points)
+/// an inspector row has 96 points for the slider, the gap and the number, so
+/// the slider gets 32; a floor above that pushes the number past the row's
+/// right edge, out of line with the rows above and below.
+const MIN_PAIRED_SLIDER_WIDTH: f32 = 24.0;
+
 /// A [`slider_with_value`] that can say the layers being edited differ
 /// (`mixed`): the slider and the field both show it until one is used,
 /// which sets the value for all.
@@ -157,7 +164,8 @@ pub fn slider_with_value_mixed(
 ) -> NumericResponse {
     let theme = Theme::of(ui);
     let field_width = 56.0;
-    let slider_width = (ui.available_width() - field_width - theme.space.md).max(40.0);
+    let slider_width =
+        (ui.available_width() - field_width - theme.space.md).max(MIN_PAIRED_SLIDER_WIDTH);
     let slider = Slider::new(value, name, range.clone())
         .width(slider_width)
         .mixed(mixed)

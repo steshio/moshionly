@@ -663,6 +663,149 @@ fn shell_with_chat() {
     }
 }
 
+/// Which tab the right panel shows, for the pictures of the tab strip.
+#[derive(Clone, Copy)]
+enum RightTab {
+    Design,
+    Animate,
+    Vibe,
+}
+
+impl RightTab {
+    const ALL: [Self; 3] = [Self::Design, Self::Animate, Self::Vibe];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Design => "design",
+            Self::Animate => "animate",
+            Self::Vibe => "vibe",
+        }
+    }
+}
+
+/// The demo window with the right panel `right` points wide, showing `tab`,
+/// in the layout `style`. A layer is selected so that the inspector has
+/// something to show.
+fn right_tab_shell(tab: RightTab, right: f32, style: LayoutStyle) -> Shell {
+    let mut shell = demo_shell_in(Settings {
+        layout: style,
+        panels: moshionly_app::shell::PanelSizes {
+            right,
+            ..moshionly_app::shell::PanelSizes::default()
+        },
+        ..Settings::default()
+    });
+    shell
+        .editor_mut()
+        .selection
+        .select(moshionly_core::NodeId::from("card"));
+    match tab {
+        RightTab::Design => {}
+        RightTab::Animate => shell.inspector_mut().tab = InspectorTab::Animate,
+        RightTab::Vibe => {
+            shell.set_chat(scripted_chat());
+            shell.panels_mut().chat_open = true;
+        }
+    }
+    shell
+}
+
+/// The right panel's tab strip on each of its three tabs, in the whole
+/// docked window, at the default width and at the narrowest. The panel's
+/// left edge is on the same pixels on every tab, and so is the strip's.
+///
+/// Pictures: `right-tabs-{design,animate,vibe}-{default,min}-<variant>.png`.
+#[test]
+fn right_panel_tabs() {
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1440.0, 900.0);
+    let sizes = &Theme::light().size;
+    let window = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+    for variant in Variant::ALL {
+        for (width_name, right) in [
+            ("default", moshionly_app::shell::PanelSizes::default().right),
+            ("min", sizes.panel_min),
+        ] {
+            let panel = moshionly_app::shell::ShellLayout::arrange(
+                window,
+                &moshionly_app::shell::PanelSizes {
+                    right,
+                    ..moshionly_app::shell::PanelSizes::default()
+                },
+                sizes,
+                LayoutStyle::Docked,
+            )
+            .right;
+            assert_eq!(panel.width(), right);
+            // The panel's edge and its padding before the strip, down the
+            // height of the strip: the same on every tab. (The strip itself
+            // differs, as another tab is raised.)
+            let ppp = variant.pixels_per_point;
+            let edge = [
+                (panel.left() - 4.0) * ppp,
+                panel.top() * ppp,
+                (panel.left() + 16.0) * ppp,
+                (panel.top() + 50.0) * ppp,
+            ]
+            .map(|point| point.round() as u32);
+            let mut bands = Vec::new();
+            for tab in RightTab::ALL {
+                let mut shell = right_tab_shell(tab, right, LayoutStyle::Docked);
+                let name = format!("right-tabs-{}-{width_name}", tab.name());
+                let (path, image) = snapshot(&name, size, variant, move |ui| {
+                    shell.show(ui);
+                });
+                assert_rendered(&image, size, variant);
+                println!("wrote {}", path.display());
+                let [x0, y0, x1, y1] = edge;
+                bands.push(image::imageops::crop_imm(&image, x0, y0, x1 - x0, y1 - y0).to_image());
+            }
+            let first = bands[0].clone();
+            let flat = first.pixels().all(|pixel| *pixel == *first.get_pixel(0, 0));
+            assert!(
+                !flat,
+                "{width_name} {}: the edge is in the band",
+                variant.suffix()
+            );
+            for (band, tab) in bands.iter().zip(RightTab::ALL).skip(1) {
+                assert!(
+                    *band == first,
+                    "{width_name} {}: the panel's edge is not where it is on the Design \
+                     tab, with {} showing",
+                    variant.suffix(),
+                    tab.name()
+                );
+            }
+        }
+    }
+}
+
+/// The floating layout with Vibe showing, at the default width: the tab
+/// strip with its names, in a panel with rounded corners.
+///
+/// Picture: `right-tabs-vibe-floating-<variant>.png`.
+#[test]
+fn right_panel_tabs_floating_with_vibe() {
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1440.0, 900.0);
+    for variant in Variant::ALL {
+        let mut shell = right_tab_shell(
+            RightTab::Vibe,
+            moshionly_app::shell::PanelSizes::default().right,
+            LayoutStyle::Floating,
+        );
+        let (path, image) = snapshot("right-tabs-vibe-floating", size, variant, move |ui| {
+            shell.show(ui);
+        });
+        assert_rendered(&image, size, variant);
+        println!("wrote {}", path.display());
+    }
+}
+
 /// The Animate tab with the title's letter-by-letter action selected: its
 /// timing, easing curve and settings, with the timeline below and the
 /// canvas in the middle of the animation.
@@ -1167,5 +1310,326 @@ fn connection_dialogs() {
             assert_rendered(&image, size, variant);
             println!("wrote {}", path.display());
         }
+    }
+}
+
+/// A computer of the snapshots' own for Home: a Projects folder and a
+/// cache in a scratch folder, and a clock that stands still, so "Edited 3
+/// hours ago" reads the same every time.
+#[derive(Clone)]
+struct SnapshotDesk {
+    root: std::path::PathBuf,
+    now: std::time::SystemTime,
+}
+
+impl moshionly_app::home::Desktop for SnapshotDesk {
+    fn projects_folder(&self) -> Option<std::path::PathBuf> {
+        Some(self.root.join("Moshionly"))
+    }
+
+    fn cache_folder(&self) -> Option<std::path::PathBuf> {
+        Some(self.root.join("cache"))
+    }
+
+    fn reveal(&self, _path: &std::path::Path) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn trash(&self, _path: &std::path::Path) -> Result<(), String> {
+        Err("not in a snapshot".to_owned())
+    }
+
+    fn now(&self) -> std::time::SystemTime {
+        self.now
+    }
+}
+
+impl SnapshotDesk {
+    /// An empty desk in a scratch folder named after `name`.
+    fn new(name: &str) -> Self {
+        let root = std::env::temp_dir().join(format!(
+            "moshionly-snapshot-home-{name}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("Moshionly")).unwrap();
+        Self {
+            root,
+            now: std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_790_000_000),
+        }
+    }
+
+    /// Writes `json` as a project at `path`, last changed `age` seconds
+    /// before the desk's clock.
+    fn project(&self, path: &std::path::Path, json: &str, age: u64) -> std::path::PathBuf {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, json).unwrap();
+        let file = std::fs::File::options().write(true).open(path).unwrap();
+        file.set_modified(self.now - std::time::Duration::from_secs(age))
+            .unwrap();
+        path.to_owned()
+    }
+
+    /// A handful of projects of different shapes, one from another folder
+    /// and one that cannot be read.
+    fn with_projects(name: &str) -> Self {
+        let desk = Self::new(name);
+        let folder = desk.root.join("Moshionly");
+        let demo = std::fs::read_to_string(DEMO).unwrap();
+        desk.project(&folder.join("Launch day.moshi"), &demo, 20 * 60);
+        desk.project(
+            &folder.join("Logo sting.moshi"),
+            r##"{"format":"moshionly","version":4,"name":"Logo sting","nodes":[
+            {"id":"s","parent":null,"index":"a0","type":"artboard","width":1920,"height":1080,"fill":"#14141A","duration":3000},
+            {"id":"ring","parent":"s","index":"a0","type":"ellipse","x":760,"y":340,"width":400,"height":400,"fill":"#5B5FEF"},
+            {"id":"hole","parent":"s","index":"a1","type":"ellipse","x":860,"y":440,"width":200,"height":200,"fill":"#14141A"},
+            {"id":"bar","parent":"s","index":"a2","type":"rect","x":660,"y":800,"width":600,"height":24,"corner_radius":12,"fill":"#F0447C"}
+            ]}"##,
+            3 * 3600,
+        );
+        desk.project(
+            &folder.join("Summer sale story.moshi"),
+            r##"{"format":"moshionly","version":4,"name":"Summer sale story","nodes":[
+            {"id":"s","parent":null,"index":"a0","type":"artboard","width":1080,"height":1920,
+             "fill":{"type":"linear_gradient","start":[0.5,0],"end":[0.5,1],"stops":[{"offset":0,"color":"#FFB547"},{"offset":1,"color":"#F0447C"}]}},
+            {"id":"sun","parent":"s","index":"a0","type":"ellipse","x":340,"y":420,"width":400,"height":400,"fill":"#FFF3D6"},
+            {"id":"t","parent":"s","index":"a1","type":"text","x":120,"y":1100,"fill":"#FFFFFF","content":"Summer sale","font":{"weight":700},"font_size":120}
+            ]}"##,
+            26 * 3600,
+        );
+        desk.project(
+            &folder.join("Onboarding.moshi"),
+            r##"{"format":"moshionly","version":4,"name":"Onboarding","nodes":[
+            {"id":"s","parent":null,"index":"a0","type":"artboard","width":1080,"height":1080,"fill":"#E9F5EE"},
+            {"id":"a","parent":"s","index":"a0","type":"rect","x":140,"y":200,"width":800,"height":180,"corner_radius":28,"fill":"#FFFFFF"},
+            {"id":"b","parent":"s","index":"a1","type":"rect","x":140,"y":450,"width":800,"height":180,"corner_radius":28,"fill":"#FFFFFF"},
+            {"id":"c","parent":"s","index":"a2","type":"rect","x":140,"y":700,"width":520,"height":120,"corner_radius":60,"fill":"#0E9F86"}
+            ]}"##,
+            4 * 86_400,
+        );
+        desk.project(
+            &folder.join("Old draft.moshi"),
+            "not a project",
+            40 * 86_400,
+        );
+        desk
+    }
+
+    /// The recent files: a project in another folder.
+    fn recent(&self) -> Vec<std::path::PathBuf> {
+        let demo = std::fs::read_to_string(DEMO).unwrap();
+        vec![self.project(
+            &self.root.join("Client work/Product teaser.moshi"),
+            &demo.replace("Launch day", "Product teaser"),
+            2 * 86_400,
+        )]
+    }
+}
+
+/// A shell on `desk`, started as the app starts: on Home.
+fn home_shell(desk: &SnapshotDesk, recent: Vec<std::path::PathBuf>, open: Option<&str>) -> Shell {
+    let renderer = moshionly_render::Renderer::new(
+        moshionly_render::FontLibrary::bundled(),
+        moshionly_render::AssetLoader::default(),
+    );
+    let settings = Settings {
+        recent,
+        ..Settings::default()
+    };
+    let mut shell = Shell::headless(settings, moshionly_app::shell::untitled_session(), renderer);
+    shell.set_desktop(Box::new(desk.clone()));
+    // The room the Mac's window buttons take, as in the app.
+    shell.use_top_bar_as_title_bar(76.0);
+    let project = open.map(|name| desk.root.join("Moshionly").join(name));
+    shell.start(project.as_deref());
+    if project.is_some() {
+        shell.go_home();
+    }
+    shell
+}
+
+/// Draws `shell` with its thumbnails in: every frame waits for the ones
+/// the frame before asked for.
+fn with_pictures(shell: &mut Shell, ui: &mut egui::Ui) {
+    shell.show(ui);
+    assert!(shell.wait_for_home_pictures(ui.ctx(), std::time::Duration::from_secs(60)));
+}
+
+/// Home with several projects, one from another folder and one that
+/// cannot be read, with a project open behind it.
+#[test]
+fn home() {
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1440.0, 900.0);
+    let desk = SnapshotDesk::with_projects("full");
+    for variant in Variant::ALL {
+        let mut shell = home_shell(&desk, desk.recent(), Some("Launch day.moshi"));
+        let (path, image) = snapshot("home", size, variant, move |ui| {
+            with_pictures(&mut shell, ui);
+        });
+        assert_rendered(&image, size, variant);
+        println!("wrote {}", path.display());
+    }
+    let _ = std::fs::remove_dir_all(&desk.root);
+}
+
+/// Home before there are any projects, in a smaller window.
+#[test]
+fn home_empty() {
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1100.0, 720.0);
+    let desk = SnapshotDesk::new("empty");
+    for variant in Variant::ALL {
+        let mut shell = home_shell(&desk, Vec::new(), None);
+        let (path, image) = snapshot("home-empty", size, variant, move |ui| {
+            shell.show(ui);
+        });
+        assert_rendered(&image, size, variant);
+        println!("wrote {}", path.display());
+    }
+    let _ = std::fs::remove_dir_all(&desk.root);
+}
+
+/// Home with a search that finds nothing.
+#[test]
+fn home_search_finds_nothing() {
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1100.0, 720.0);
+    let desk = SnapshotDesk::with_projects("search");
+    for variant in Variant::ALL {
+        let mut shell = home_shell(&desk, Vec::new(), None);
+        shell.home_query_mut().push_str("zebra");
+        let (path, image) = snapshot("home-search-nothing", size, variant, move |ui| {
+            shell.show(ui);
+        });
+        assert_rendered(&image, size, variant);
+        println!("wrote {}", path.display());
+    }
+    let _ = std::fs::remove_dir_all(&desk.root);
+}
+
+/// A card's menu open, in a narrower window where fewer cards fit a row.
+#[test]
+fn home_card_menu() {
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1100.0, 720.0);
+    let desk = SnapshotDesk::with_projects("menu");
+    let card = desk.root.join("Moshionly/Logo sting.moshi");
+    for variant in Variant::ALL {
+        let mut shell = home_shell(&desk, desk.recent(), None);
+        let card = card.clone();
+        let (path, image) = snapshot("home-card-menu", size, variant, move |ui| {
+            egui::Popup::open_id(ui.ctx(), moshionly_app::home::card_menu_id(&card));
+            with_pictures(&mut shell, ui);
+        });
+        assert_rendered(&image, size, variant);
+        println!("wrote {}", path.display());
+    }
+    let _ = std::fs::remove_dir_all(&desk.root);
+}
+
+/// The demo in a window of `size` that takes clicks and keys, as a
+/// person's would, and renders in `variant`.
+fn interactive(size: egui::Vec2, variant: Variant) -> egui_kittest::Harness<'static, Shell> {
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(size)
+        .with_pixels_per_point(variant.pixels_per_point)
+        .with_theme(if variant.dark {
+            egui::Theme::Dark
+        } else {
+            egui::Theme::Light
+        })
+        .with_step_dt(1.0 / 60.0)
+        .with_context_setup(moshionly_app::theme::install)
+        .wgpu()
+        .build_ui_state(
+            |ui, shell: &mut Shell| {
+                shell.show(ui);
+            },
+            demo_shell(),
+        );
+    harness.run();
+    harness
+}
+
+/// Renders `harness` and writes it as `<name>-<variant>.png`.
+fn save_render(harness: &mut egui_kittest::Harness<'_, Shell>, name: &str, variant: Variant) {
+    let image = harness.render().expect("render snapshot");
+    let path = common::output_dir().join(format!("{name}-{}.png", variant.suffix()));
+    image.save(&path).expect("write snapshot");
+    let size = harness.ctx.content_rect().size();
+    assert_rendered(&image, size, variant);
+    println!("wrote {}", path.display());
+}
+
+/// The top bar while the project's name is being changed, and with a
+/// name that was refused, typed and entered the way a person would.
+#[test]
+fn top_bar_rename() {
+    use egui_kittest::kittest::Queryable as _;
+    if !can_render() {
+        return;
+    }
+    for (name, typed) in [
+        ("top-bar-rename", None),
+        ("top-bar-rename-refused", Some("Launch/day")),
+    ] {
+        for variant in Variant::ALL {
+            let mut harness = interactive(vec2(1100.0, 300.0), variant);
+            harness.state_mut().start_project_rename();
+            harness.run();
+            if let Some(typed) = typed {
+                harness.get_by_label("Project name").type_text(typed);
+                harness.run();
+                harness.key_press(egui::Key::Enter);
+                harness.run();
+            }
+            save_render(&mut harness, name, variant);
+        }
+    }
+}
+
+/// A scene's name being changed on the canvas, after a double-click on it.
+#[test]
+fn scene_rename() {
+    use egui_kittest::kittest::Queryable as _;
+    if !can_render() {
+        return;
+    }
+    for variant in Variant::ALL {
+        let mut harness = interactive(vec2(1100.0, 720.0), variant);
+        let name = {
+            let shell = harness.state();
+            let scene = moshionly_core::NodeId::from("scene");
+            let rect = shell.editor().artboard_rect(&scene).unwrap();
+            let canvas = shell.canvas_rect().unwrap();
+            let corner = shell.camera().world_to_screen(canvas, rect.min);
+            egui::pos2(corner.x + 12.0, corner.y - 11.0)
+        };
+        harness.hover_at(name);
+        harness.step();
+        for _ in 0..2 {
+            for pressed in [true, false] {
+                harness.event(egui::Event::PointerButton {
+                    pos: name,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                });
+                harness.step();
+            }
+        }
+        harness.run();
+        // The picture is of the field, not of a click that missed.
+        harness.get_by_label("Scene name");
+        save_render(&mut harness, "scene-rename", variant);
     }
 }

@@ -441,33 +441,212 @@ fn step_and_count_save(harness: &mut Harness<'_, Shell>) -> usize {
     usize::from(harness.state_mut().take_settings_changed())
 }
 
+/// The three tabs, with what the tooltip of each says when it shows its
+/// name.
+const TABS: [(&str, &str); 3] = [
+    ("Design", "How layers look"),
+    ("Animate", "How layers move"),
+    ("Vibe", "Ask the AI for changes"),
+];
+
+/// Where the tab strip puts each tab, in the order of [`TABS`].
+fn tab_cells(harness: &Harness<'_, Shell>) -> [egui::Rect; 3] {
+    TABS.map(|(name, _)| harness.get_by_label(name).rect())
+}
+
+/// Whether tab `index` of [`TABS`] shows its name beside its icon. Resting
+/// the pointer on a tab says what it is for when it does; as an icon alone,
+/// the tooltip is its name, so two things answer to it.
+fn tab_shows_its_name(harness: &mut Harness<'_, Shell>, index: usize) -> bool {
+    let (name, description) = TABS[index];
+    // Away first, so that no tooltip of another tab is in the way.
+    harness.hover_at(pos2(5.0, 500.0));
+    harness.run_steps(3);
+    let at = harness.get_by_label(name).rect().center();
+    harness.hover_at(at);
+    for _ in 0..60 {
+        harness.step();
+    }
+    let described = harness.query_by_label(description).is_some();
+    let named_twice = harness.query_all_by_label(name).count() == 2;
+    assert_ne!(described, named_twice, "{name}: its name or an icon alone");
+    harness.hover_at(pos2(5.0, 500.0));
+    harness.run_steps(3);
+    described
+}
+
+/// Shows tab `index` of [`TABS`] by clicking it.
+fn show_tab(harness: &mut Harness<'_, Shell>, index: usize) {
+    harness.hover_at(pos2(5.0, 500.0));
+    harness.run_steps(3);
+    harness.get_by_label(TABS[index].0).click();
+    harness.run();
+}
+
 #[test]
-fn the_right_panel_remembers_a_width_for_each_tab() {
-    let mut harness = harness();
-    let defaults = PanelSizes::default();
-    assert_eq!(layout_of(&harness).right.width(), defaults.right);
+fn at_the_default_width_every_tab_shows_its_name_whichever_is_showing() {
+    for style in LayoutStyle::ALL {
+        let settings = Settings {
+            layout: style,
+            ..Settings::default()
+        };
+        let (mut harness, _) = harness_in(settings, vec2(1440.0, 900.0), Vec::new());
+        for showing in [0, 1, 2, 0] {
+            show_tab(&mut harness, showing);
+            for (index, (name, _)) in TABS.iter().enumerate() {
+                assert!(
+                    tab_shows_its_name(&mut harness, index),
+                    "{style:?}: {} while {} shows",
+                    name,
+                    TABS[showing].0
+                );
+            }
+        }
+    }
+}
 
-    // Wider in Design.
-    let from = right_splitter(&harness);
-    drag(&mut harness, from, from - vec2(60.0, 0.0));
-    let designed = harness.state().settings().panels;
-    assert!(designed.right > defaults.right + 40.0, "{designed:?}");
-    assert_eq!(designed.chat, defaults.chat);
+#[test]
+fn at_the_narrowest_only_the_tab_showing_keeps_its_name_and_it_follows_the_tab() {
+    let least = theme::Theme::light().size.panel_min;
+    for style in LayoutStyle::ALL {
+        let settings = Settings {
+            layout: style,
+            panels: PanelSizes {
+                right: least,
+                ..PanelSizes::default()
+            },
+            ..Settings::default()
+        };
+        let (mut harness, _) = harness_in(settings, vec2(1440.0, 900.0), Vec::new());
+        assert_eq!(layout_of(&harness).right.width(), least);
+        for showing in [0, 1, 2, 0, 2, 1] {
+            show_tab(&mut harness, showing);
+            for (index, (name, _)) in TABS.iter().enumerate() {
+                assert_eq!(
+                    tab_shows_its_name(&mut harness, index),
+                    index == showing,
+                    "{style:?}: {} while {} shows",
+                    name,
+                    TABS[showing].0
+                );
+            }
+            // Whatever shows, the strip is the same width: a name only
+            // moves the cell edges inside it.
+            let cells = tab_cells(&harness);
+            let strip = cells[2].right() - cells[0].left();
+            // (16 points of padding and the well's 2 either side.)
+            assert!((strip - (least - 36.0)).abs() < 0.01, "{strip}");
+        }
+    }
+}
 
-    // Vibe has its own width, still the default.
-    cmd_j(&mut harness);
-    assert_eq!(layout_of(&harness).right.width(), defaults.chat);
-    let from = right_splitter(&harness);
-    drag(&mut harness, from, from - vec2(40.0, 0.0));
-    let chatted = harness.state().settings().panels;
-    assert!(chatted.chat > defaults.chat + 20.0, "{chatted:?}");
-    assert_eq!(chatted.right, designed.right, "Design's did not change");
-    assert_eq!(layout_of(&harness).right.width(), chatted.chat);
+#[test]
+fn a_panel_squeezed_by_a_small_window_shows_icons_alone_and_cuts_no_name() {
+    // 300 points wide docked: the layers panel and the right panel are
+    // squeezed, and the right one has about 100 left, too little for even
+    // the chosen name beside two icons.
+    for showing in [0, 1, 2] {
+        let (mut harness, _) = harness_in(Settings::default(), vec2(300.0, 600.0), Vec::new());
+        let panel = layout_of(&harness).right;
+        assert!(panel.width() < 130.0, "{panel:?}");
+        show_tab(&mut harness, showing);
+        for (index, (name, _)) in TABS.iter().enumerate() {
+            assert!(
+                !tab_shows_its_name(&mut harness, index),
+                "{} while {} shows",
+                name,
+                TABS[showing].0
+            );
+        }
+        // Choosing still works from the icons.
+        let other = (showing + 1) % 3;
+        show_tab(&mut harness, other);
+        assert_eq!(harness.state().is_vibe_showing(), other == 2);
+    }
+}
 
-    // Back in Design, its width is as it was left.
-    cmd_j(&mut harness);
-    assert_eq!(layout_of(&harness).right.width(), designed.right);
-    assert_eq!(harness.state().settings().panels.chat, chatted.chat);
+#[test]
+fn the_right_panel_is_where_it_was_whichever_tab_shows() {
+    for style in LayoutStyle::ALL {
+        let settings = Settings {
+            layout: style,
+            ..Settings::default()
+        };
+        let (mut harness, _) = harness_in(settings, vec2(1440.0, 900.0), Vec::new());
+        let first = layout_of(&harness).right;
+        let first_cells = tab_cells(&harness);
+        assert_eq!(first.width(), PanelSizes::default().right, "{style:?}");
+        for (name, _) in [TABS[1], TABS[2], TABS[0], TABS[2]] {
+            harness.get_by_label(name).click();
+            harness.run();
+            // Away from the strip, so a tooltip is not in the way.
+            harness.hover_at(pos2(5.0, 500.0));
+            harness.run();
+            assert_eq!(layout_of(&harness).right, first, "{style:?} {name}");
+            assert_eq!(tab_cells(&harness), first_cells, "{style:?} {name}");
+        }
+    }
+}
+
+#[test]
+fn the_tab_strip_has_the_width_the_default_is_measured_for() {
+    // The measurement of the default width (in `shell::inspector`) takes the
+    // strip to be the panel less 16 points of padding either side and the
+    // well's 2 points round the cells. This is what is drawn, in both
+    // layouts.
+    for style in LayoutStyle::ALL {
+        let settings = Settings {
+            layout: style,
+            ..Settings::default()
+        };
+        let (harness, _) = harness_in(settings, vec2(1440.0, 900.0), Vec::new());
+        let panel = layout_of(&harness).right;
+        let cells = tab_cells(&harness);
+        let drawn = cells[2].right() - cells[0].left();
+        let theme = theme::Theme::of_ctx(&harness.ctx);
+        let assumed = panel.width() - 2.0 * theme.space.xl - 4.0;
+        assert!(
+            (drawn - assumed).abs() < 0.01,
+            "{style:?}: {drawn}, {assumed}"
+        );
+        assert_eq!(cells[0].left() - panel.left(), theme.space.xl + 2.0);
+    }
+}
+
+#[test]
+fn resizing_the_right_panel_on_any_tab_sets_the_width_for_all() {
+    for style in LayoutStyle::ALL {
+        let settings = Settings {
+            layout: style,
+            ..Settings::default()
+        };
+        let (mut harness, _) = harness_in(settings, vec2(1440.0, 900.0), Vec::new());
+        let defaults = PanelSizes::default();
+        assert_eq!(layout_of(&harness).right.width(), defaults.right);
+
+        // Wider in Design.
+        let from = right_splitter(&harness);
+        drag(&mut harness, from, from - vec2(60.0, 0.0));
+        let designed = harness.state().settings().panels.right;
+        assert!(designed > defaults.right + 40.0, "{style:?} {designed}");
+
+        // Vibe has the same width, not a width of its own.
+        cmd_j(&mut harness);
+        assert_eq!(layout_of(&harness).right.width(), designed, "{style:?}");
+        // Narrower in Vibe.
+        let from = right_splitter(&harness);
+        drag(&mut harness, from, from + vec2(50.0, 0.0));
+        let chatted = harness.state().settings().panels.right;
+        assert!(chatted < designed - 30.0, "{style:?} {chatted}");
+        assert_eq!(layout_of(&harness).right.width(), chatted, "{style:?}");
+
+        // Back in Design, and in Animate, it is what Vibe left.
+        cmd_j(&mut harness);
+        assert_eq!(layout_of(&harness).right.width(), chatted, "{style:?}");
+        harness.get_by_label("Animate").click();
+        harness.run();
+        assert_eq!(layout_of(&harness).right.width(), chatted, "{style:?}");
+    }
 }
 
 #[test]
@@ -495,7 +674,7 @@ fn a_vibe_resize_is_saved_once_when_it_ends() {
         saves, 1,
         "the new width is written once, when the drag ends"
     );
-    assert!(harness.state().settings().panels.chat > PanelSizes::default().chat + 40.0);
+    assert!(harness.state().settings().panels.right > PanelSizes::default().right + 40.0);
 }
 
 #[test]
@@ -538,7 +717,7 @@ impl eframe::Storage for MemoryStorage {
 
 #[test]
 fn settings_saved_with_the_chat_open_open_on_vibe() {
-    // As written when the chat had a panel of its own.
+    // As written when the chat had a panel of its own and a width of its own.
     use eframe::Storage as _;
     let mut storage = MemoryStorage::default();
     storage.set_string(
@@ -707,7 +886,7 @@ fn a_tiny_window_draws_in_both_layouts_with_either_tab() {
 }
 
 #[test]
-fn a_narrow_panel_shows_icons_alone_and_the_tooltip_names_the_tab() {
+fn a_narrow_panel_shows_the_other_tabs_as_icons_and_the_tooltip_names_them() {
     // At the default width the names are shown, and the tooltip says what
     // the tab is for, with Vibe's key.
     let mut harness = harness();
@@ -720,8 +899,9 @@ fn a_narrow_panel_shows_icons_alone_and_the_tooltip_names_the_tab() {
     let key = CommandId::ToggleChat.shortcut_label().unwrap();
     assert!(harness.query_by_label(&key).is_some(), "the shortcut {key}");
 
-    // At the narrowest the icons stand alone: the tooltip is the name,
-    // so there are two things called Vibe, the tab and its tooltip.
+    // At the narrowest the tab that is not showing has its icon alone: the
+    // tooltip is the name, so there are two things called Vibe, the tab and
+    // its tooltip.
     harness.state_mut().panels_mut().right = theme::Theme::of_ctx(&harness.ctx).size.panel_min;
     harness.hover_at(pos2(5.0, 500.0));
     harness.run();

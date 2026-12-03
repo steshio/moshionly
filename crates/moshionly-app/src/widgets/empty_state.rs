@@ -34,7 +34,11 @@ pub fn empty_state(
         + theme.space.xs
         + body_galley.size().y
         + theme.space.lg;
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
+    // Painted text is invisible to screen readers: say it to them too.
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::Role::Label, true, format!("{title}. {body}"))
+    });
 
     let mut y = rect.top() + theme.space.xxl;
     let badge_rect = egui::Rect::from_center_size(

@@ -21,9 +21,8 @@
 //!                                   +--------------------------------+
 //! ```
 //!
-//! The right panel holds the Design, Animate and Vibe tabs. It has two
-//! widths, one for Design and Animate and one for Vibe (the chat), and the
-//! one for the tab showing is used.
+//! The right panel holds the Design, Animate and Vibe tabs. It has one
+//! width, whichever tab shows, so that switching tabs never moves its edge.
 //!
 //! [`PanelSizes`] is what the user chose by dragging the splitters; it is
 //! saved with the settings. [`ShellLayout::arrange`] turns it into rectangles
@@ -86,16 +85,18 @@ impl LayoutStyle {
 }
 
 /// The sizes of the resizable panels, as the user left them.
+///
+/// Settings saved before the right panel had one width for all its tabs
+/// also hold a width for Vibe (`chat`). It is still read, once, and folded
+/// into [`right`](Self::right) (see [`SavedPanelSizes`]); it is never
+/// written again.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(from = "SavedPanelSizes")]
 pub struct PanelSizes {
     /// Width of the layers panel.
     pub left: f32,
-    /// Width of the right panel while its Design or Animate tab shows.
+    /// Width of the right panel, whichever of its tabs shows.
     pub right: f32,
-    /// Width of the right panel while its Vibe tab shows: a chat needs more
-    /// room than the inspector.
-    pub chat: f32,
     /// Height of the timeline.
     pub timeline: f32,
     /// Whether the right panel was showing its Vibe tab. The name is the
@@ -110,9 +111,63 @@ impl Default for PanelSizes {
         Self {
             left: size.left_panel,
             right: size.right_panel,
-            chat: size.chat_panel,
             timeline: size.timeline,
             chat_open: false,
+        }
+    }
+}
+
+/// What a settings file holds for the panel sizes: [`PanelSizes`] as it is
+/// read, plus the width the chat had of its own in older files.
+///
+/// The old width is a plain number when it is there (`chat: 340.0`) and
+/// missing when it is not, so a file saved by this version, which never
+/// writes it, is not changed by being read.
+#[derive(Deserialize)]
+#[serde(default)]
+struct SavedPanelSizes {
+    left: f32,
+    right: f32,
+    #[serde(deserialize_with = "some_width")]
+    chat: Option<f32>,
+    timeline: f32,
+    chat_open: bool,
+}
+
+impl Default for SavedPanelSizes {
+    fn default() -> Self {
+        let sizes = PanelSizes::default();
+        Self {
+            left: sizes.left,
+            right: sizes.right,
+            chat: None,
+            timeline: sizes.timeline,
+            chat_open: sizes.chat_open,
+        }
+    }
+}
+
+/// Reads a width that is there as `Some` of it.
+fn some_width<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<f32>, D::Error> {
+    f32::deserialize(deserializer).map(Some)
+}
+
+impl From<SavedPanelSizes> for PanelSizes {
+    /// The right panel keeps the larger of its own width and the one the
+    /// chat had. The chat was wider by default, so this keeps it as roomy as
+    /// it was left, and gives the tab names room on the first run.
+    fn from(saved: SavedPanelSizes) -> Self {
+        let right = match saved.chat.filter(|chat| chat.is_finite()) {
+            Some(chat) if saved.right.is_finite() => saved.right.max(chat),
+            // The panel's own width is unusable: the old one is better.
+            Some(chat) => chat,
+            None => saved.right,
+        };
+        Self {
+            left: saved.left,
+            right,
+            timeline: saved.timeline,
+            chat_open: saved.chat_open,
         }
     }
 }
@@ -132,32 +187,12 @@ impl PanelSizes {
         Self {
             left: width(self.left, defaults.left),
             right: width(self.right, defaults.right),
-            chat: width(self.chat, defaults.chat),
             timeline: if self.timeline.is_finite() {
                 self.timeline.max(size.timeline_min)
             } else {
                 defaults.timeline
             },
             chat_open: self.chat_open,
-        }
-    }
-
-    /// The width the right panel is meant to have now: the one remembered
-    /// for the tab showing.
-    pub fn right_panel(&self) -> f32 {
-        if self.chat_open {
-            self.chat
-        } else {
-            self.right
-        }
-    }
-
-    /// The remembered width of the right panel's showing tab, to change.
-    pub fn right_panel_mut(&mut self) -> &mut f32 {
-        if self.chat_open {
-            &mut self.chat
-        } else {
-            &mut self.right
         }
     }
 }
@@ -185,7 +220,7 @@ pub struct ShellLayout {
 pub struct PanelLimits {
     /// Allowed widths of the layers panel.
     pub left: RangeInclusive<f32>,
-    /// Allowed widths of the right panel, for the tab showing.
+    /// Allowed widths of the right panel.
     pub right: RangeInclusive<f32>,
     /// Allowed heights of the timeline.
     pub timeline: RangeInclusive<f32>,
@@ -224,7 +259,7 @@ impl ShellLayout {
         let across = PANEL_GAP.min(body.width() / 4.0);
         let room = (body.width() - 4.0 * across).max(0.0);
         let [left, right] = fit(
-            [sizes.left, sizes.right_panel()],
+            [sizes.left, sizes.right],
             [size.panel_min; 2],
             (room - FLOATING_CLEAR_MIN_WIDTH).max(0.0),
         );
@@ -286,7 +321,7 @@ impl ShellLayout {
         let body = Rect::from_min_max(pos2(window.left(), top_bar.bottom()), window.max);
 
         let [left, right] = fit(
-            [sizes.left, sizes.right_panel()],
+            [sizes.left, sizes.right],
             [size.panel_min; 2],
             (body.width() - CANVAS_MIN.x).max(0.0),
         );
@@ -449,7 +484,7 @@ mod tests {
             assert!((total - area(w)).abs() < 0.5, "chat_open={chat_open}");
             assert_eq!(l.top_bar.height(), size().top_bar);
             assert_eq!(l.left.width(), sizes.left);
-            assert_eq!(l.right.width(), sizes.right_panel());
+            assert_eq!(l.right.width(), sizes.right);
             assert_eq!(l.timeline.height(), sizes.timeline);
             assert_eq!(l.canvas.left(), l.left.right());
             assert_eq!(l.canvas.right(), l.right.left());
@@ -459,37 +494,42 @@ mod tests {
     }
 
     #[test]
-    fn the_right_panel_has_the_width_of_the_tab_showing() {
-        let sizes = PanelSizes {
-            right: 260.0,
-            chat: 380.0,
+    fn the_right_panel_has_the_same_width_on_every_tab() {
+        let wide = PanelSizes {
+            right: 380.0,
             ..PanelSizes::default()
         };
-        let editing = PanelSizes {
-            chat_open: false,
-            ..sizes
-        };
-        let chatting = PanelSizes {
-            chat_open: true,
-            ..sizes
-        };
-        assert_eq!(editing.right_panel(), 260.0);
-        assert_eq!(chatting.right_panel(), 380.0);
         for style in LayoutStyle::ALL {
-            let w = window(1600.0, 900.0);
-            let a = ShellLayout::arrange(w, &editing, size(), style);
-            let b = ShellLayout::arrange(w, &chatting, size(), style);
-            assert_eq!(a.right.width(), 260.0, "{style:?}");
-            assert_eq!(b.right.width(), 380.0, "{style:?}");
-            // The layers panel does not move to make room.
-            assert_eq!(a.left, b.left, "{style:?}");
+            for sizes in [PanelSizes::default(), wide] {
+                for (width, height) in [(1600.0, 900.0), (1000.0, 700.0), (700.0, 500.0)] {
+                    let w = window(width, height);
+                    let editing = PanelSizes {
+                        chat_open: false,
+                        ..sizes
+                    };
+                    let chatting = PanelSizes {
+                        chat_open: true,
+                        ..sizes
+                    };
+                    let a = ShellLayout::arrange(w, &editing, size(), style);
+                    let b = ShellLayout::arrange(w, &chatting, size(), style);
+                    let what = format!("{style:?} {width}x{height} {sizes:?}");
+                    // Not just as wide: the same rectangle, so the edge
+                    // does not move when the tab changes, and nothing else
+                    // moves to make room.
+                    assert_eq!(a, b, "{what}");
+                }
+            }
         }
-        let mut changed = chatting;
-        *changed.right_panel_mut() = 400.0;
-        assert_eq!((changed.right, changed.chat), (260.0, 400.0));
-        let mut changed = editing;
-        *changed.right_panel_mut() = 300.0;
-        assert_eq!((changed.right, changed.chat), (300.0, 380.0));
+        // In a window with room the panel is the width it was given.
+        let w = window(1600.0, 900.0);
+        for style in LayoutStyle::ALL {
+            for chat_open in [false, true] {
+                let sizes = PanelSizes { chat_open, ..wide };
+                let l = ShellLayout::arrange(w, &sizes, size(), style);
+                assert_eq!(l.right.width(), 380.0, "{style:?} {chat_open}");
+            }
+        }
     }
 
     #[test]
@@ -512,7 +552,6 @@ mod tests {
         let sizes = PanelSizes {
             left: 300.0,
             right: 300.0,
-            chat: 400.0,
             chat_open: true,
             ..PanelSizes::default()
         };
@@ -597,9 +636,9 @@ mod tests {
     }
 
     #[test]
-    fn the_right_limits_follow_the_tab_showing() {
+    fn the_right_limits_are_the_same_on_every_tab() {
         // Whichever tab shows, the panel may grow until the canvas is down
-        // to its least, so the widest it can be is the same for both.
+        // to its least, in both layouts, so the widest it can be is the same.
         let w = window(1000.0, 800.0);
         let left = PanelSizes::default().left;
         for (style, widest) in [
@@ -622,16 +661,49 @@ mod tests {
         let odd = PanelSizes {
             left: f32::NAN,
             right: -40.0,
-            chat: 9000.0,
             timeline: f32::INFINITY,
             chat_open: true,
         };
         let fixed = odd.sanitized(size());
         assert_eq!(fixed.left, PanelSizes::default().left);
         assert_eq!(fixed.right, size().panel_min);
-        assert_eq!(fixed.chat, size().panel_max);
         assert_eq!(fixed.timeline, PanelSizes::default().timeline);
         assert!(fixed.chat_open);
+        let huge = PanelSizes {
+            right: 9000.0,
+            ..PanelSizes::default()
+        };
+        assert_eq!(huge.sanitized(size()).right, size().panel_max);
+        let unreadable = PanelSizes {
+            right: f32::NAN,
+            ..PanelSizes::default()
+        };
+        assert_eq!(
+            unreadable.sanitized(size()).right,
+            PanelSizes::default().right
+        );
+    }
+
+    #[test]
+    fn an_old_width_for_the_chat_that_is_not_a_number_is_ignored() {
+        let saved = |right: f32, chat: Option<f32>| {
+            PanelSizes::from(SavedPanelSizes {
+                right,
+                chat,
+                ..SavedPanelSizes::default()
+            })
+        };
+        assert_eq!(saved(264.0, Some(360.0)).right, 360.0);
+        assert_eq!(saved(400.0, Some(360.0)).right, 400.0);
+        assert_eq!(saved(264.0, None).right, 264.0);
+        assert_eq!(saved(264.0, Some(f32::NAN)).right, 264.0);
+        assert_eq!(saved(264.0, Some(f32::INFINITY)).right, 264.0);
+        // The panel's own width is the one that is not a number.
+        assert_eq!(saved(f32::NAN, Some(360.0)).right, 360.0);
+        assert!(
+            saved(f32::NAN, None).right.is_nan(),
+            "repaired by sanitized"
+        );
     }
 
     #[test]

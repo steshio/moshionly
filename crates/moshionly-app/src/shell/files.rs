@@ -12,7 +12,7 @@ use egui::{Context, RichText};
 use moshionly_core::NodeId;
 use moshionly_core::io;
 
-use super::{InspectorTab, Shell, new_document};
+use super::{InspectorTab, Shell};
 use crate::{
     dialogs::{DialogAnswer, file_name},
     editor::assets,
@@ -167,14 +167,7 @@ impl Shell {
 
     fn perform(&mut self, action: FileAction) {
         match action {
-            FileAction::New => {
-                self.editor.session().write(|session| {
-                    session.replace(new_document(), None);
-                    // Nothing in a blank document is worth asking about.
-                    session.mark_clean();
-                });
-                self.after_replace();
-            }
+            FileAction::New => self.new_project(),
             FileAction::Open(path) => {
                 let path = match path {
                     Some(path) => Some(path),
@@ -202,11 +195,13 @@ impl Shell {
         match io::load(path) {
             Ok(document) => {
                 let path = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+                self.leave_project(Some(&path));
                 self.editor
                     .session()
                     .write(|session| session.replace(document, Some(path.clone())));
                 self.settings.remember(&path);
                 self.after_replace();
+                self.home.showing = false;
             }
             Err(error) => {
                 self.settings.forget(path);
@@ -266,6 +261,12 @@ impl Shell {
         let old_file = self.editor.session().path();
         let rename = takes_file_name(&self.editor.document().name, old_file.as_deref());
         let name = (rename && !stem.is_empty()).then_some(stem);
+        // The file New made for this project, if this is it: once the
+        // project lives in another file, it is cleared away (below).
+        let made_by_new = self
+            .home
+            .fresh
+            .take_if(|(written, _)| old_file.as_deref() == Some(written.path.as_path()));
         let result = self
             .editor
             .session()
@@ -283,10 +284,23 @@ impl Shell {
                 }
                 if let Some(path) = self.editor.session().path() {
                     self.settings.remember(&path);
+                    if let Some((written, revision)) = made_by_new {
+                        if assets::same_file(&path, &written.path) {
+                            // Saved over its own file: still tracked, and no
+                            // longer the file New wrote.
+                            self.home.fresh = Some((written, revision));
+                        } else {
+                            // What the person made lives in the new file
+                            // now. The empty one New made goes, unless
+                            // something wrote to it since.
+                            self.remove_written(&written);
+                        }
+                    }
                 }
                 true
             }
             Err(error) => {
+                self.home.fresh = made_by_new;
                 // The images were pointed at copies next to a file that
                 // was not written: point them back.
                 if gathered && self.editor.undo_label() == Some(format!("Undo {GATHERED}")) {
@@ -321,7 +335,10 @@ impl Shell {
 
     /// Starts afresh after another document took the place of the old one:
     /// nothing selected, everything in view, the playhead at the start.
-    fn after_replace(&mut self) {
+    pub(super) fn after_replace(&mut self) {
+        // A field for a name belongs to the project or scene it was opened
+        // on, which are gone.
+        self.close_name_fields();
         self.editor.sync();
         self.editor.selection.clear();
         self.editor.hover = None;
@@ -408,13 +425,14 @@ impl Shell {
         });
     }
 
-    /// The folder a typed path starts in: the project's, or the home
-    /// folder for a project that was never saved.
+    /// The folder a typed path starts in: the project's, or for a project
+    /// that was never saved the Projects folder, or else the home folder.
     fn typed_base(&self) -> Option<PathBuf> {
         self.editor
             .project_file()
             .and_then(Path::parent)
             .map(Path::to_owned)
+            .or_else(|| self.home.desktop.projects_folder())
             .or_else(std::env::home_dir)
     }
 

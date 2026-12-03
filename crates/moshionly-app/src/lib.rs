@@ -31,6 +31,8 @@
 //!   and exports.
 //! - [`media`]: reading video and sound with an installed `ffmpeg`.
 //! - [`shell`]: the window's layout and its panels.
+//! - [`home`]: the home screen with the person's projects, and what it
+//!   does to project files.
 //! - [`app`]: the `eframe` application, with [`settings`] and [`dialogs`].
 //! - [`cli`]: the `moshionly` command's arguments, and its headless `mcp`
 //!   and `export` modes.
@@ -47,6 +49,7 @@ pub mod connect;
 pub mod dialogs;
 pub mod editor;
 pub mod export;
+pub mod home;
 pub mod host;
 pub mod key;
 pub mod media;
