@@ -494,8 +494,10 @@ fn shell() {
 }
 
 /// The whole editor window with floating panels: the timeline has the
-/// rounded corners, hairline and shadow of the side panels, and a row
-/// selected near its bottom corner stays inside them.
+/// rounded corners, hairline and shadow of the side panels, and what it
+/// draws at its corners, such as the grey past the end of the tracks at the
+/// bottom right, stays inside them. `floating_panels_are_round_in_the_picture`
+/// checks the corners' pixels.
 #[test]
 fn shell_floating() {
     if !can_render() {
@@ -513,6 +515,98 @@ fn shell_floating() {
         });
         assert_rendered(&image, size, variant);
         println!("wrote {}", path.display());
+    }
+}
+
+/// The corners of the floating panels, on the pixels of the whole window:
+/// where the curve cuts a corner off the picture shows the canvas, or the
+/// canvas darkened by the panel's shadow, and a little further in it shows
+/// the panel. Nothing the panels draw, such as the grey past the end of the
+/// timeline's tracks, shows outside the curve. The panels are lighter than
+/// the canvas in both themes, so a leak or a square corner is a lighter
+/// pixel where only the canvas or its shadow may be.
+#[test]
+fn floating_panels_are_round_in_the_picture() {
+    use egui::{Pos2, Rect};
+    use moshionly_app::shell::ShellLayout;
+
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1440.0, 900.0);
+    for variant in Variant::ALL {
+        let mut shell = demo_shell_in(floating());
+        shell
+            .editor_mut()
+            .selection
+            .select(moshionly_core::NodeId::from("card"));
+        let theme = if variant.dark {
+            Theme::dark()
+        } else {
+            Theme::light()
+        };
+        let layout = ShellLayout::arrange(
+            Rect::from_min_size(Pos2::ZERO, size),
+            &shell.settings().panels,
+            &theme.size,
+            LayoutStyle::Floating,
+        );
+        let image = common::render(size, variant, move |ui| {
+            shell.show(ui);
+        });
+        let colour = |at: Pos2| {
+            let ppp = variant.pixels_per_point;
+            let pixel = image.get_pixel((at.x * ppp) as u32, (at.y * ppp) as u32);
+            [pixel[0], pixel[1], pixel[2]].map(f32::from)
+        };
+        let lightness = |pixel: [f32; 3]| pixel.iter().sum::<f32>() / 3.0;
+        let is = |pixel: [f32; 3], expected: egui::Color32| {
+            let [r, g, b, _] = expected.to_array();
+            pixel
+                .iter()
+                .zip([r, g, b])
+                .all(|(seen, wanted)| (seen - f32::from(wanted)).abs() <= 2.0)
+        };
+        let canvas = lightness(
+            [
+                theme.color.canvas.r(),
+                theme.color.canvas.g(),
+                theme.color.canvas.b(),
+            ]
+            .map(f32::from),
+        );
+        let radius = theme.radius.lg;
+
+        for (panel, rect) in [
+            ("layers panel", layout.left),
+            ("right panel", layout.right),
+            ("timeline", layout.timeline),
+        ] {
+            for (x, dx) in [(rect.left(), 1.0), (rect.right(), -1.0)] {
+                for (y, dy) in [(rect.top(), 1.0), (rect.bottom(), -1.0)] {
+                    // A point `d` in from the corner along both edges is cut
+                    // off by the curve when d is under 0.29 of the radius.
+                    let from_corner = |d: f32| Pos2::new(x + dx * d, y + dy * d);
+                    let corner = format!("{panel} {} {x},{y}", variant.suffix());
+                    for cut in [0.08 * radius, 0.15 * radius] {
+                        let seen = colour(from_corner(cut));
+                        let brightness = lightness(seen);
+                        assert!(
+                            brightness <= canvas + 1.0 && brightness >= canvas - 14.0,
+                            "{corner}: {seen:?} where the curve cuts the corner off, \
+                             and the canvas is {canvas}"
+                        );
+                    }
+                    // Well inside the curve it is the panel's own: its fill,
+                    // or the grey past the end of the timeline's tracks.
+                    let seen = colour(from_corner(0.6 * radius));
+                    assert!(
+                        is(seen, theme.color.surface) || is(seen, theme.color.timeline_outside),
+                        "{corner}: {seen:?} inside the curve"
+                    );
+                }
+            }
+        }
     }
 }
 
