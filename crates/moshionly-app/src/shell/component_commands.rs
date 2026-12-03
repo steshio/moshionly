@@ -149,9 +149,9 @@ impl Shell {
         };
         let Some(artboard) = artboard else {
             let message = if world.is_some() {
-                "Drop the component on an artboard to place an instance of it."
+                "Drop the component on a scene to place an instance of it."
             } else {
-                "Add an artboard first: instances are placed on an artboard."
+                "Add a scene first: instances are placed on a scene."
             };
             self.toasts.push(Toast::info(message));
             return;

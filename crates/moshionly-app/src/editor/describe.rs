@@ -7,7 +7,7 @@ use moshionly_core::{Document, Node, NodeType};
 pub fn type_label(ty: NodeType) -> &'static str {
     use NodeType as T;
     match ty {
-        T::Artboard => "Artboard",
+        T::Artboard => "Scene",
         T::Group => "Group",
         T::MaskGroup => "Mask group",
         T::Rect => "Rectangle",

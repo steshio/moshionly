@@ -81,7 +81,7 @@ fn open_shapes(harness: &mut Harness<'_, Shell>) {
 fn the_tiles_are_the_tools_in_order_with_no_ask_ai_or_image_button() {
     for layout in LayoutStyle::ALL {
         let harness = harness(layout);
-        let tiles: Vec<Rect> = ["Select", "Artboard", "Rectangle", "Shapes", "Pen", "Text"]
+        let tiles: Vec<Rect> = ["Select", "Scene", "Rectangle", "Shapes", "Pen", "Text"]
             .iter()
             .map(|label| harness.get_by_label(label).rect())
             .collect();
