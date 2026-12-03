@@ -113,8 +113,16 @@ pub fn top_bar(
 
     let file = match renaming {
         Some(edit) => {
+            // As wide as the name needs, plus room; then growing only, a
+            // step at a time, so undo and redo stay where they are while
+            // the name is typed.
             let typed = paint::line(&left, &edit.text, theme.title(), theme.color.text);
-            let width = (typed.size().x + theme.space.xxxl).clamp(160.0, 280.0);
+            let width = edit.steady_width(
+                typed.size().x + theme.space.xxxl,
+                theme.space.xxxl * 2.0,
+                160.0,
+                280.0,
+            );
             let (field, _) = left
                 .allocate_exact_size(Vec2::new(width, theme.size.control + 2.0), Sense::hover());
             let id = left.make_persistent_id("project-name");

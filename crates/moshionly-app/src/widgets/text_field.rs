@@ -184,12 +184,15 @@ pub fn search_field(ui: &mut Ui, query: &mut String) -> TextFieldResponse {
 
 /// A name being changed in place: what is typed so far, and why the last
 /// try was refused, if it was.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct NameEdit {
     /// The name as typed.
     pub text: String,
     /// Said under the field when the name could not be used.
     pub note: Option<String>,
+    /// The widest the field for this name has been: see
+    /// [`steady_width`](Self::steady_width).
+    reach: f32,
 }
 
 impl NameEdit {
@@ -198,7 +201,23 @@ impl NameEdit {
         Self {
             text: text.into(),
             note: None,
+            reach: 0.0,
         }
+    }
+
+    /// How wide the field for this name is, while the name is typed, so
+    /// that what sits beside it does not move with every key. `needed` is
+    /// what the text as typed needs now. The first time, the field is as
+    /// wide as the name needs plus `room`; after that it only grows, when
+    /// the text no longer fits, and then by `room` more, so a long name
+    /// moves its neighbours a few times and not with each letter. Never
+    /// narrower than `least` nor wider than `most`.
+    pub fn steady_width(&mut self, needed: f32, room: f32, least: f32, most: f32) -> f32 {
+        if self.reach == 0.0 || needed > self.reach {
+            self.reach = needed + room;
+        }
+        self.reach = self.reach.clamp(least, most);
+        self.reach
     }
 }
 

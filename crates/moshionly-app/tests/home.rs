@@ -1532,3 +1532,40 @@ fn a_card_shows_the_name_the_editor_shows() {
             .is_some()
     );
 }
+
+#[test]
+fn undo_and_redo_stay_put_while_the_project_name_is_typed() {
+    let desk = Desk::new("top-bar-width");
+    let teaser = desk.project(&desk.projects().join("Teaser.moshi"), 60);
+    let mut harness = started(&desk, Vec::new(), Some(&teaser));
+    change(&mut harness);
+    let undo_at =
+        |harness: &Harness<'_, Shell>| harness.get_by_label_contains("Undo").rect().left();
+
+    harness.state_mut().start_project_rename();
+    harness.run();
+    let opened = undo_at(&harness);
+    // A long name, a letter at a time.
+    let mut seen = vec![opened];
+    for _ in 0..30 {
+        type_keys(&mut harness, "w");
+        seen.push(undo_at(&harness));
+    }
+    assert!(
+        seen.windows(2).all(|pair| pair[1] >= pair[0]),
+        "the field shrank: {seen:?}"
+    );
+    let mut steps = seen.clone();
+    steps.dedup();
+    assert!(
+        steps.len() <= 4,
+        "undo moved with the letters, in {} places: {seen:?}",
+        steps.len()
+    );
+    // Deleting the letters does not move it back and forth.
+    let widest = undo_at(&harness);
+    for _ in 0..30 {
+        press(&mut harness, Key::Backspace);
+        assert_eq!(undo_at(&harness), widest);
+    }
+}
