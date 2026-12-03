@@ -558,6 +558,15 @@ impl Shell {
             ui.painter().rect_filled(window, 0.0, c.canvas);
         }
         let mut requested: Vec<CommandId> = Vec::new();
+        // The name field of a scene that is gone (deleted, or undone away)
+        // has nothing to name, and would keep Escape from reaching anyone.
+        if self
+            .scene_rename
+            .as_ref()
+            .is_some_and(|(id, _)| !self.editor.document().contains(id))
+        {
+            self.scene_rename = None;
+        }
         // Escape closes an open menu or the palette, and ends a path or text
         // being edited, before it means anything else.
         let overlay_open = self.overlay_open(&ctx);

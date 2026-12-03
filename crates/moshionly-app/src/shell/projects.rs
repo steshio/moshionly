@@ -110,8 +110,7 @@ impl Shell {
         self.finish_work_in_progress();
         self.pause();
         self.palette.close();
-        self.project_rename = None;
-        self.scene_rename = None;
+        self.close_name_fields();
         self.home.back = true;
         self.home.showing = true;
         self.refresh_home();
@@ -122,9 +121,20 @@ impl Shell {
     pub fn leave_home(&mut self) {
         if self.home.back {
             self.home.showing = false;
-            self.home.renaming = None;
+            self.close_name_fields();
             self.home.trashing = None;
         }
+    }
+
+    /// Closes every field for changing a name: the project's in the top
+    /// bar, a scene's on the canvas and a card's on Home. A field names one
+    /// project or scene, so none may outlive the document it was opened
+    /// on: this runs whenever the document is replaced, when Home is left
+    /// or shown, and when Home's list is rebuilt.
+    pub(super) fn close_name_fields(&mut self) {
+        self.project_rename = None;
+        self.scene_rename = None;
+        self.home.renaming = None;
     }
 
     /// The projects Home lists, newest first.
@@ -147,6 +157,9 @@ impl Shell {
     /// Looks at the Projects folder and the recent files again. A recent
     /// file that is gone is dropped quietly.
     fn refresh_home(&mut self) {
+        // The cards are made again: a card's name field would be on a
+        // card that may be gone or changed.
+        self.home.renaming = None;
         let before = self.settings.recent.len();
         self.settings.recent.retain(|path| path.is_file());
         if self.settings.recent.len() != before {
@@ -571,6 +584,16 @@ impl Shell {
     /// Whether the project's name is being changed in the top bar.
     pub fn is_renaming_project(&self) -> bool {
         self.project_rename.is_some()
+    }
+
+    /// Whether a scene's name is being changed on the canvas.
+    pub fn is_renaming_scene(&self) -> bool {
+        self.scene_rename.is_some()
+    }
+
+    /// Whether a card's name is being changed on Home.
+    pub fn is_renaming_card(&self) -> bool {
+        self.home.renaming.is_some()
     }
 
     /// Uses the name typed in the top bar, or keeps the field open with a

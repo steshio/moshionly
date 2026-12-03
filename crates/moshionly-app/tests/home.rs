@@ -1192,3 +1192,167 @@ fn duplicating_the_open_project_copies_what_is_in_the_window() {
     assert!(!std::fs::read_to_string(other).unwrap().contains("336699"));
     assert_eq!(names(&harness).len(), 4);
 }
+
+#[test]
+fn the_project_name_field_does_not_outlive_its_project() {
+    let desk = Desk::new("field-top-bar");
+    let teaser = desk.project(&desk.projects().join("Teaser.moshi"), 60);
+    let logo = desk.project(&desk.projects().join("Logo.moshi"), 120);
+    let chooser = Chooser::default();
+    let mut shell = shell(&desk, Vec::new());
+    shell.set_dialogs(Box::new(chooser.clone()));
+    shell.start(Some(&teaser));
+    let mut harness = harness(shell);
+
+    // New, with the field open: the new project's name is its own.
+    harness.state_mut().start_project_rename();
+    harness.run();
+    type_keys(&mut harness, "Zed");
+    shortcut(&mut harness, Modifiers::COMMAND, Key::N);
+    assert!(!harness.state().is_renaming_project());
+    assert!(harness.query_by_label("Project name").is_none());
+    press(&mut harness, Key::Enter);
+    assert_eq!(harness.state().project_name(), "Untitled");
+    assert!(desk.projects().join("Untitled.moshi").exists());
+    assert!(!desk.projects().join("Zed.moshi").exists());
+
+    // Open, with the field open: the project opened keeps its file name.
+    harness.state_mut().start_project_rename();
+    harness.run();
+    type_keys(&mut harness, "Zed");
+    *chooser.open.lock().unwrap() = Some(logo.clone());
+    shortcut(&mut harness, Modifiers::COMMAND, Key::O);
+    assert_eq!(open_path(&harness), Some(logo.clone()));
+    assert!(!harness.state().is_renaming_project());
+    press(&mut harness, Key::Enter);
+    assert!(logo.exists());
+    assert!(!desk.projects().join("Zed.moshi").exists());
+    assert_eq!(harness.state().project_name(), "Logo");
+}
+
+#[test]
+fn a_scene_name_field_does_not_outlive_its_document_or_its_scene() {
+    // New with the field open: Escape still deselects in the new project.
+    let mut harness = demo_harness();
+    let name = scene_name(&harness);
+    double_click(&mut harness, name);
+    assert!(harness.query_by_label("Scene name").is_some());
+    shortcut(&mut harness, Modifiers::COMMAND, Key::N);
+    assert!(harness.query_by_label("Scene name").is_none());
+    assert!(!harness.state().is_renaming_scene());
+    let scene = harness.state().editor().document().artboards()[0].clone();
+    harness.state_mut().editor_mut().selection.select(scene);
+    harness.run();
+    press(&mut harness, Key::Escape);
+    assert!(
+        harness.state().editor().selection.ids().is_empty(),
+        "Escape was swallowed by a field that is not there"
+    );
+
+    // The scene deleted while its field is open, with another scene to go on
+    // with.
+    let mut harness = demo_harness();
+    let shell = harness.state_mut();
+    let document = shell.editor().document().clone();
+    let (second, edits) =
+        moshionly_core::build::add_artboard(&document, "Scene 2", 400.0, 300.0).unwrap();
+    shell.editor_mut().apply("Add scene", &edits).unwrap();
+    harness.run();
+    let name = scene_name(&harness);
+    double_click(&mut harness, name);
+    assert!(harness.query_by_label("Scene name").is_some());
+    let shell = harness.state_mut();
+    let document = shell.editor().document().clone();
+    let edits = moshionly_core::build::remove(&document, &[NodeId::from("scene")]);
+    shell.editor_mut().apply("Delete scene", &edits).unwrap();
+    harness.run();
+    assert!(harness.query_by_label("Scene name").is_none());
+    assert!(!harness.state().is_renaming_scene());
+    harness.state_mut().editor_mut().selection.select(second);
+    harness.run();
+    press(&mut harness, Key::Escape);
+    assert!(
+        harness.state().editor().selection.ids().is_empty(),
+        "Escape was swallowed by a field for a scene that is gone"
+    );
+}
+
+#[test]
+fn a_cards_name_field_does_not_outlive_its_list() {
+    let desk = Desk::new("field-card");
+    let teaser = desk.project(&desk.projects().join("Teaser.moshi"), 60);
+    let logo = desk.project(&desk.projects().join("Logo.moshi"), 120);
+    let mut harness = started(&desk, Vec::new(), None);
+
+    // New with the field open, then back to Home.
+    card_menu(&mut harness, "Teaser", "Rename");
+    assert!(harness.query_by_label("Project name").is_some());
+    shortcut(&mut harness, Modifiers::COMMAND, Key::N);
+    assert!(!harness.state().is_home_showing());
+    assert!(!harness.state().is_renaming_card(), "closed with Home");
+    harness.state_mut().go_home();
+    harness.run();
+    assert!(harness.query_by_label("Project name").is_none());
+
+    // A name that was refused leaves the field open; opening another
+    // project does not bring it back.
+    card_menu(&mut harness, "Teaser", "Rename");
+    shortcut(&mut harness, Modifiers::COMMAND, Key::A);
+    type_keys(&mut harness, "Logo");
+    press(&mut harness, Key::Enter);
+    assert!(harness.query_by_label("Project name").is_some());
+    click_card(&mut harness, "Logo");
+    assert_eq!(open_path(&harness), Some(logo.clone()));
+    assert!(!harness.state().is_renaming_card());
+    harness.state_mut().go_home();
+    harness.run();
+    assert!(harness.query_by_label("Project name").is_none());
+
+    // The file deleted meanwhile: Escape is not held up by a field that
+    // cannot be seen.
+    card_menu(&mut harness, "Teaser", "Rename");
+    shortcut(&mut harness, Modifiers::COMMAND, Key::N);
+    std::fs::remove_file(&teaser).unwrap();
+    harness.state_mut().go_home();
+    harness.run();
+    press(&mut harness, Key::Escape);
+    assert!(!harness.state().is_home_showing(), "Escape went back");
+
+    // The list made again, by anything: no field on a card that may be gone.
+    harness.state_mut().go_home();
+    harness.run();
+    card_menu(&mut harness, "Logo", "Rename");
+    assert!(harness.query_by_label("Project name").is_some());
+    harness
+        .state_mut()
+        .home_action(HomeAction::Duplicate(logo.clone()));
+    harness.run();
+    assert!(harness.query_by_label("Project name").is_none());
+
+    // Back to the project, and Home again.
+    card_menu(&mut harness, "Logo", "Rename");
+    assert!(harness.state().is_renaming_card());
+    harness.state_mut().leave_home();
+    assert!(!harness.state().is_renaming_card(), "closed with Back");
+    harness.state_mut().go_home();
+    harness.run();
+    assert!(harness.query_by_label("Project name").is_none());
+}
+
+#[test]
+fn going_home_closes_the_name_fields_of_the_editor() {
+    let desk = Desk::new("field-go-home");
+    let teaser = desk.project(&desk.projects().join("Teaser.moshi"), 60);
+    let mut harness = started(&desk, Vec::new(), Some(&teaser));
+    harness.state_mut().start_project_rename();
+    harness.run();
+    harness.state_mut().go_home();
+    assert!(!harness.state().is_renaming_project());
+
+    let mut harness = demo_harness();
+    let name = scene_name(&harness);
+    double_click(&mut harness, name);
+    assert!(harness.state().is_renaming_scene());
+    harness.state_mut().go_home();
+    assert!(!harness.state().is_renaming_scene());
+}

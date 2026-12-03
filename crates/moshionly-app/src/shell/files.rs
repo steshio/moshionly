@@ -336,6 +336,9 @@ impl Shell {
     /// Starts afresh after another document took the place of the old one:
     /// nothing selected, everything in view, the playhead at the start.
     pub(super) fn after_replace(&mut self) {
+        // A field for a name belongs to the project or scene it was opened
+        // on, which are gone.
+        self.close_name_fields();
         self.editor.sync();
         self.editor.selection.clear();
         self.editor.hover = None;
