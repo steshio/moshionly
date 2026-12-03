@@ -134,6 +134,9 @@ fn harness(shell: Shell) -> Harness<'static, Shell> {
     let mut harness = Harness::builder()
         .with_size(vec2(1440.0, 900.0))
         .with_step_dt(1.0 / 60.0)
+        // Each thumbnail that arrives asks for a frame, whenever it is made:
+        // a run takes as many frames as that needs, never a fixed few.
+        .with_max_steps(10_000)
         .with_context_setup(theme::install)
         .build_ui_state(
             |ui, shell: &mut Shell| {
@@ -580,13 +583,15 @@ fn a_card_is_renamed_in_place_and_refuses_what_cannot_be_a_name() {
 
     card_menu(&mut harness, "Teaser", "Rename");
     assert!(harness.query_by_label("Project name").is_some());
-    // Each refusal keeps the field open and the file as it was.
+    // Each refusal keeps the field open, with what was typed, and the file
+    // as it was.
     for refused in ["Logo", "a/b"] {
+        shortcut(&mut harness, Modifiers::COMMAND, Key::A);
         type_keys(&mut harness, refused);
         press(&mut harness, Key::Enter);
-        assert!(
-            harness.query_by_label("Project name").is_some(),
-            "{refused}"
+        assert_eq!(
+            harness.get_by_label("Project name").value().as_deref(),
+            Some(refused)
         );
         assert!(teaser.exists());
     }
@@ -868,6 +873,16 @@ fn a_single_click_opens_the_menu_and_rename_is_in_it() {
     harness.run();
     assert!(harness.state().is_renaming_project());
     assert!(harness.query_by_label("Project name").is_some());
+    // Going Home drops the field; renaming again starts with the whole
+    // name selected, so typing replaces it.
+    harness.state_mut().go_home();
+    harness.run();
+    press(&mut harness, Key::Escape);
+    harness.state_mut().start_project_rename();
+    harness.run();
+    type_keys(&mut harness, "Fresh");
+    press(&mut harness, Key::Enter);
+    assert_eq!(harness.state().project_name(), "Fresh");
 }
 
 #[test]

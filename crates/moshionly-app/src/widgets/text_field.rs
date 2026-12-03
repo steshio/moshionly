@@ -250,17 +250,22 @@ pub fn name_field(
     if edit.text != before {
         edit.note = None;
     }
-    // The first frame takes the keyboard and selects the whole name, so
-    // typing replaces it.
-    let started = id.with("started");
-    if ui.data(|d| d.get_temp::<bool>(started)).is_none() {
+    // The field's first frame (it was not drawn the frame before) takes the
+    // keyboard and selects the whole name, so typing replaces it. After a
+    // refused name it takes the keyboard back with the text as typed.
+    let pass = ui.ctx().cumulative_pass_nr();
+    let drawn = id.with("drawn");
+    let first = ui
+        .data(|d| d.get_temp::<u64>(drawn))
+        .is_none_or(|last| last + 1 < pass);
+    ui.data_mut(|d| d.insert_temp(drawn, pass));
+    if first {
         response.request_focus();
         let mut state = egui::text_edit::TextEditState::load(ui.ctx(), id).unwrap_or_default();
         state
             .cursor
             .set_char_range(Some(egui::text::CCursorRange::select_all_str(&edit.text)));
         state.store(ui.ctx(), id);
-        ui.data_mut(|d| d.insert_temp(started, true));
     } else if !response.has_focus() && !response.lost_focus() {
         response.request_focus();
     }
@@ -268,7 +273,6 @@ pub fn name_field(
         field_note(ui, rect, note);
     }
     if response.lost_focus() {
-        ui.data_mut(|d| d.remove::<bool>(started));
         return Some(!ui.input(|i| i.key_pressed(egui::Key::Escape)));
     }
     None
