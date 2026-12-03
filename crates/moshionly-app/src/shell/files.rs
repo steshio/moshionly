@@ -12,7 +12,7 @@ use egui::{Context, RichText};
 use moshionly_core::NodeId;
 use moshionly_core::io;
 
-use super::{InspectorTab, Shell, new_document};
+use super::{InspectorTab, Shell};
 use crate::{
     dialogs::{DialogAnswer, file_name},
     editor::assets,
@@ -167,14 +167,7 @@ impl Shell {
 
     fn perform(&mut self, action: FileAction) {
         match action {
-            FileAction::New => {
-                self.editor.session().write(|session| {
-                    session.replace(new_document(), None);
-                    // Nothing in a blank document is worth asking about.
-                    session.mark_clean();
-                });
-                self.after_replace();
-            }
+            FileAction::New => self.new_project(),
             FileAction::Open(path) => {
                 let path = match path {
                     Some(path) => Some(path),
@@ -202,11 +195,13 @@ impl Shell {
         match io::load(path) {
             Ok(document) => {
                 let path = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+                self.leave_project(Some(&path));
                 self.editor
                     .session()
                     .write(|session| session.replace(document, Some(path.clone())));
                 self.settings.remember(&path);
                 self.after_replace();
+                self.home.showing = false;
             }
             Err(error) => {
                 self.settings.forget(path);
@@ -321,7 +316,7 @@ impl Shell {
 
     /// Starts afresh after another document took the place of the old one:
     /// nothing selected, everything in view, the playhead at the start.
-    fn after_replace(&mut self) {
+    pub(super) fn after_replace(&mut self) {
         self.editor.sync();
         self.editor.selection.clear();
         self.editor.hover = None;
@@ -408,13 +403,14 @@ impl Shell {
         });
     }
 
-    /// The folder a typed path starts in: the project's, or the home
-    /// folder for a project that was never saved.
+    /// The folder a typed path starts in: the project's, or for a project
+    /// that was never saved the Projects folder, or else the home folder.
     fn typed_base(&self) -> Option<PathBuf> {
         self.editor
             .project_file()
             .and_then(Path::parent)
             .map(Path::to_owned)
+            .or_else(|| self.home.desktop.projects_folder())
             .or_else(std::env::home_dir)
     }
 

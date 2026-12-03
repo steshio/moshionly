@@ -17,6 +17,7 @@ mod inspector;
 mod layers_panel;
 pub mod layout;
 mod parts;
+mod projects;
 mod tool_bar;
 mod top_bar;
 
@@ -193,6 +194,10 @@ pub struct Shell {
     recent_imports: VecDeque<(Instant, usize)>,
     /// The Export dialog, while it is open.
     export: Option<export_dialog::ExportDialog>,
+    /// Home, the page with the person's projects.
+    home: projects::HomeState,
+    /// The project's name being changed in the top bar.
+    project_rename: Option<crate::widgets::NameEdit>,
 }
 
 /// What [`Shell::show`] hands back to the app.
@@ -286,6 +291,7 @@ impl Shell {
             CommandId::ImportMedia,
             Some(crate::media::FFMPEG_NEEDED.to_owned()),
         );
+        let home = projects::HomeState::new(renderer.fonts().clone());
         Self {
             settings,
             commands,
@@ -343,6 +349,8 @@ impl Shell {
             connect_open: false,
             recent_imports: VecDeque::new(),
             export: None,
+            home,
+            project_rename: None,
         }
     }
 
@@ -358,6 +366,7 @@ impl Shell {
         self.export = None;
         self.shut_down_agent_server();
         self.own_work.wait(QUIT_PATIENCE);
+        self.leave_project(None);
     }
 
     /// Tells the shell that its top bar works as the window's title bar:
@@ -528,6 +537,9 @@ impl Shell {
     /// Draws the whole window. Call once per frame with the window's root
     /// `Ui`; the shell fills the window regardless of that `Ui`'s cursor.
     pub fn show(&mut self, ui: &mut Ui) -> ShellOutput {
+        if self.home.showing {
+            return self.show_home(ui);
+        }
         let ctx = ui.ctx().clone();
         let theme = Theme::of(ui);
         let c = &theme.color;
@@ -596,9 +608,16 @@ impl Shell {
             leading_inset: self.title_inset.filter(|_| !fullscreen).unwrap_or(0.0),
             drags_window: self.title_inset.is_some(),
         };
+        let renaming = &mut self.project_rename;
         let top = parts::panel(ui, "top-bar", layout.top_bar, c.surface, |ui| {
-            top_bar::top_bar(ui, layout.top_bar, &bar)
+            top_bar::top_bar(ui, layout.top_bar, &bar, renaming)
         });
+        match top.rename {
+            Some(true) => self.apply_project_rename(),
+            Some(false) => self.project_rename = None,
+            None if top.start_rename => self.start_project_rename(),
+            None => {}
+        }
         edge_line(ui, layout.top_bar, Edge::Bottom);
         requested.extend(top.commands);
         if let Some(path) = top.open_recent {
@@ -752,6 +771,7 @@ impl Shell {
             || self.connect_open
             || self.export.is_some()
             || self.path_prompt.is_some()
+            || self.project_rename.is_some()
     }
 
     /// Who has the keyboard right now: the editor, or a field or the
@@ -1626,6 +1646,8 @@ impl Shell {
             other if self.component_command(other) => {}
             other if self.edit_command(ctx, other) => {}
             CommandId::NewProject => self.request(FileAction::New),
+            CommandId::GoHome => self.go_home(),
+            CommandId::RenameProject => self.start_project_rename(),
             CommandId::OpenProject => self.request(FileAction::Open(None)),
             CommandId::Save => {
                 self.save();

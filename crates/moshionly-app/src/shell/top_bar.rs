@@ -1,12 +1,13 @@
 //! The bar across the top of the window.
 //!
-//! Left to right: the app mark, the project name (which opens the main menu),
-//! undo and redo; then, from the right edge inwards, Export, play, and the
-//! zoom menu. The chat and connecting an agent are not here: the chat is the
-//! Vibe tab of the right panel, and "Connect an agent…" is in the main menu
-//! and the command palette. When the bar doubles as the window's title
-//! area, its empty space drags the window and a double-click there
-//! maximises it.
+//! Left to right: the app mark (a button to Home, "All projects"), the
+//! project name (which opens the main menu, and turns into a field to
+//! rename the project when double-clicked), undo and redo; then, from the
+//! right edge inwards, Export, play, and the zoom menu. The chat and
+//! connecting an agent are not here: the chat is the Vibe tab of the right
+//! panel, and "Connect an agent…" is in the main menu and the command
+//! palette. When the bar doubles as the window's title area, its empty
+//! space drags the window and a double-click there maximises it.
 
 use egui::{
     Align, Align2, Color32, FontId, Layout, Popup, PopupCloseBehavior, Rect, Response, Sense, Ui,
@@ -18,7 +19,7 @@ use super::parts::{command_item, command_row};
 use crate::{
     commands::{Category, CommandId, CommandRegistry},
     theme::{Theme, ThemeMode, brand, icons},
-    widgets::{IconButton, MenuItem, TextButton, paint, popup_frame},
+    widgets::{IconButton, MenuItem, NameEdit, TextButton, name_field, paint, popup_frame},
 };
 
 /// What the top bar shows.
@@ -59,10 +60,21 @@ pub struct TopBarOutput {
     pub toggle_maximized: bool,
     /// A recent project was chosen from the menu.
     pub open_recent: Option<std::path::PathBuf>,
+    /// The project's name was double-clicked: time to rename it.
+    pub start_rename: bool,
+    /// Renaming ended: `Some(true)` to use the name typed, `Some(false)`
+    /// when it was cancelled.
+    pub rename: Option<bool>,
 }
 
-/// Draws the top bar in `rect`.
-pub fn top_bar(ui: &mut Ui, rect: Rect, bar: &TopBar<'_>) -> TopBarOutput {
+/// Draws the top bar in `rect`. While `renaming` holds a name, a field to
+/// change the project's name takes the place of its menu button.
+pub fn top_bar(
+    ui: &mut Ui,
+    rect: Rect,
+    bar: &TopBar<'_>,
+    renaming: &mut Option<NameEdit>,
+) -> TopBarOutput {
     let theme = Theme::of(ui);
     let mut out = TopBarOutput::default();
 
@@ -91,33 +103,62 @@ pub fn top_bar(ui: &mut Ui, rect: Rect, bar: &TopBar<'_>) -> TopBarOutput {
             .layout(Layout::left_to_right(Align::Center)),
     );
     left.spacing_mut().item_spacing.x = theme.space.xxs;
-    left.add_space(bar.leading_inset.max(theme.space.lg));
-    let (mark, _) = left.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
-    brand::paint_mark(left.painter(), mark, theme);
-    left.add_space(theme.space.sm);
+    // The mark sits where it always did; the button around it is larger.
+    let pad = 4.0;
+    left.add_space(bar.leading_inset.max(theme.space.lg) - pad);
+    if home_button(&mut left, 20.0 + pad * 2.0).clicked() {
+        out.commands.push(CommandId::GoHome);
+    }
+    left.add_space(theme.space.sm - pad);
 
-    let file = caret_button(&mut left, bar.project_name, theme.title(), "Main menu");
+    let file = match renaming {
+        Some(edit) => {
+            let typed = paint::line(&left, &edit.text, theme.title(), theme.color.text);
+            let width = (typed.size().x + theme.space.xxxl).clamp(160.0, 280.0);
+            let (field, _) = left
+                .allocate_exact_size(Vec2::new(width, theme.size.control + 2.0), Sense::hover());
+            let id = left.make_persistent_id("project-name");
+            out.rename = name_field(&mut left, field, edit, id, "Project name", theme.title());
+            None
+        }
+        None => Some(caret_button(
+            &mut left,
+            bar.project_name,
+            theme.title(),
+            "Main menu",
+        )),
+    };
     if bar.unsaved {
         let (dot, response) = left.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
         left.painter()
             .circle_filled(dot.center(), 3.0, theme.color.text_secondary);
         crate::widgets::tooltip(response, "Unsaved changes", None);
     }
-    Popup::menu(&file)
-        .frame(popup_frame(&left))
-        .gap(theme.space.xs)
-        .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
-        .show(|ui| match main_menu(ui, bar) {
-            Some(Chosen::Command(id)) => {
-                out.commands.push(id);
-                ui.close();
-            }
-            Some(Chosen::Recent(path)) => {
-                out.open_recent = Some(path);
-                ui.close();
-            }
-            None => {}
-        });
+    match file {
+        // A double-click renames, and leaves no menu open behind it.
+        Some(file) if file.double_clicked() => {
+            Popup::close_id(left.ctx(), Popup::default_response_id(&file));
+            out.start_rename = true;
+        }
+        Some(file) => {
+            Popup::menu(&file)
+                .frame(popup_frame(&left))
+                .gap(theme.space.xs)
+                .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
+                .show(|ui| match main_menu(ui, bar) {
+                    Some(Chosen::Command(id)) => {
+                        out.commands.push(id);
+                        ui.close();
+                    }
+                    Some(Chosen::Recent(path)) => {
+                        out.open_recent = Some(path);
+                        ui.close();
+                    }
+                    None => {}
+                });
+        }
+        None => {}
+    }
 
     left.add_space(theme.space.md);
     for id in [CommandId::Undo, CommandId::Redo] {
@@ -199,6 +240,31 @@ fn command_button(ui: &mut Ui, id: CommandId, commands: &CommandRegistry) -> Res
             .tooltip(commands.label(id))
             .shortcut(&shortcut),
     )
+}
+
+/// The app's mark as a button that goes to Home.
+fn home_button(ui: &mut Ui, side: f32) -> Response {
+    let theme = Theme::of(ui);
+    let c = &theme.color;
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(side), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "All projects"));
+    let fill = if response.is_pointer_button_down_on() {
+        c.well_pressed
+    } else if response.hovered() {
+        c.well_hover
+    } else {
+        Color32::TRANSPARENT
+    };
+    ui.painter().rect_filled(rect, theme.radius.sm, fill);
+    if response.has_focus() {
+        paint::focus_ring(ui.painter(), rect, theme.radius.sm, c.focus_ring);
+    }
+    brand::paint_mark(
+        ui.painter(),
+        Rect::from_center_size(rect.center(), Vec2::splat(20.0)),
+        theme,
+    );
+    crate::widgets::tooltip(response, "All projects", None)
 }
 
 /// A quiet button made of a text and a small caret, used to open a menu.
