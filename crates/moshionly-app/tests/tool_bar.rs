@@ -77,14 +77,44 @@ fn open_shapes(harness: &mut Harness<'_, Shell>) {
     harness.run();
 }
 
+/// The labels of the bar's tiles and the shapes caret, left to right.
+const TILES: [&str; 6] = ["Select", "Scene", "Rectangle", "Shapes", "Pen", "Text"];
+
+/// The rectangles of the bar's tiles and caret, left to right. Call it while
+/// no menu is open: the menu's rows share the names of some tiles.
+fn tiles(harness: &Harness<'_, Shell>) -> Vec<Rect> {
+    TILES
+        .iter()
+        .map(|label| harness.get_by_label(label).rect())
+        .collect()
+}
+
+/// The bar itself: its tiles with the 8 points of padding around them.
+fn bar_of(tiles: &[Rect]) -> Rect {
+    tiles[0].union(tiles[tiles.len() - 1]).expand(8.0)
+}
+
+/// The frame of the open menu: the smallest pop-up that holds its row `label`.
+fn menu_frame(harness: &Harness<'_, Shell>, label: &str) -> Rect {
+    let row = all(harness, label)[0];
+    harness.ctx.memory(|memory| {
+        memory
+            .areas()
+            .visible_layer_ids()
+            .into_iter()
+            .filter(|layer| layer.order == egui::Order::Foreground)
+            .filter_map(|layer| memory.area_rect(layer.id))
+            .filter(|frame| frame.contains_rect(row))
+            .min_by(|a, b| a.area().total_cmp(&b.area()))
+            .expect("the row is in a pop-up")
+    })
+}
+
 #[test]
 fn the_tiles_are_the_tools_in_order_with_no_ask_ai_or_image_button() {
     for layout in LayoutStyle::ALL {
         let harness = harness(layout);
-        let tiles: Vec<Rect> = ["Select", "Scene", "Rectangle", "Shapes", "Pen", "Text"]
-            .iter()
-            .map(|label| harness.get_by_label(label).rect())
-            .collect();
+        let tiles = tiles(&harness);
         for pair in tiles.windows(2) {
             assert!(pair[0].right() <= pair[1].left(), "{layout:?}: {pair:?}");
             assert_eq!(pair[0].center().y, pair[1].center().y, "{layout:?}");
@@ -110,6 +140,7 @@ fn the_tiles_are_the_tools_in_order_with_no_ask_ai_or_image_button() {
 fn the_shapes_menu_opens_above_the_bar_with_the_current_shape_checked() {
     for layout in LayoutStyle::ALL {
         let mut harness = harness(layout);
+        let tiles = tiles(&harness);
         let tile = harness.get_by_label("Rectangle").rect();
         open_shapes(&mut harness);
         let rows = [
@@ -123,20 +154,37 @@ fn the_shapes_menu_opens_above_the_bar_with_the_current_shape_checked() {
         for row in rows {
             // The menu's row is the highest of that name.
             let rect = all(&harness, row)[0];
-            assert!(
-                rect.bottom() <= tile.top() - 8.0,
-                "{layout:?}: {row} {rect:?}"
-            );
             assert!(harness.ctx.content_rect().contains_rect(rect), "{row}");
             tops.push(rect.top());
         }
         assert!(tops.is_sorted(), "{layout:?}: in order {tops:?}");
-        // Left-aligned with the group, inside the menu's hairline and its 4
-        // points of margin.
-        let menu_left = all(&harness, "Rectangle")[0].left() - 5.0;
+
+        // The menu's frame sits above the tile, and close above the bar, as
+        // in the picture the design follows: no more than 8 points above the
+        // bar's top edge. It never covers a tile.
+        let frame = menu_frame(&harness, "Ellipse");
+        let bar = bar_of(&tiles);
+        assert_eq!(bar.height(), 48.0, "{layout:?}");
+        assert!(frame.bottom() <= tile.top(), "{layout:?}: {frame:?}");
         assert!(
-            (menu_left - tile.left()).abs() < 1.0,
-            "{layout:?}: {menu_left}"
+            frame.bottom() >= bar.top() - 8.0,
+            "{layout:?}: the menu ends {} above the bar",
+            bar.top() - frame.bottom()
+        );
+        for covered in &tiles {
+            assert!(
+                !frame.intersects(*covered),
+                "{layout:?}: the menu {frame:?} covers a tile {covered:?}"
+            );
+        }
+        assert!(
+            harness.ctx.content_rect().contains_rect(frame),
+            "{layout:?}"
+        );
+        // Left-aligned with the group.
+        assert!(
+            (frame.left() - tile.left()).abs() < 1.0,
+            "{layout:?}: {frame:?}"
         );
         // The check is on the shape the tile shows.
         assert!(checked(&harness, "Rectangle"));
