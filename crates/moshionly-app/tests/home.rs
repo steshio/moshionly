@@ -155,6 +155,36 @@ fn started(desk: &Desk, recent: Vec<PathBuf>, project: Option<&Path>) -> Harness
     harness(shell)
 }
 
+/// File dialogs that answer with the file the test has set: where to open,
+/// where to save.
+#[derive(Clone, Default)]
+struct Chooser {
+    open: Arc<Mutex<Option<PathBuf>>>,
+    save: Arc<Mutex<Option<PathBuf>>>,
+}
+
+impl moshionly_app::dialogs::Dialogs for Chooser {
+    fn open_project(&self) -> Option<PathBuf> {
+        self.open.lock().unwrap().clone()
+    }
+
+    fn save_project(&self, _suggested_name: &str) -> Option<PathBuf> {
+        self.save.lock().unwrap().clone()
+    }
+
+    fn import_images(&self) -> Option<Vec<PathBuf>> {
+        None
+    }
+}
+
+/// The window started on Home, with `chooser` for its file dialogs.
+fn started_choosing(desk: &Desk, chooser: &Chooser) -> Harness<'static, Shell> {
+    let mut shell = shell(desk, Vec::new());
+    shell.set_dialogs(Box::new(chooser.clone()));
+    shell.start(None);
+    harness(shell)
+}
+
 /// The names on Home's cards, in order.
 fn names(harness: &Harness<'_, Shell>) -> Vec<String> {
     harness
@@ -997,4 +1027,141 @@ fn a_drag_on_a_scene_name_still_moves_the_scene() {
     let (_, moved_x, moved_y) = scene_state(&harness);
     assert!(moved_x > x && moved_y > y, "{x},{y} -> {moved_x},{moved_y}");
     assert!(harness.query_by_label("Scene name").is_none());
+}
+
+/// A file some other program wrote: another project's content under the
+/// name of the file at `path`.
+fn written_elsewhere(path: &Path, name: &str) {
+    let mut document = moshionly_app::shell::new_document();
+    document.name = name.to_owned();
+    io::save(&document, path).unwrap();
+}
+
+#[test]
+fn a_new_project_is_not_removed_once_something_else_wrote_to_its_file() {
+    let desk = Desk::new("fresh-written");
+    let mut harness = started(&desk, Vec::new(), None);
+    let untitled = desk.projects().join("Untitled.moshi");
+    let second = desk.projects().join("Untitled 2.moshi");
+
+    shortcut(&mut harness, Modifiers::COMMAND, Key::N);
+    assert_eq!(open_path(&harness), Some(untitled.clone()));
+    // Another program (an agent started with `moshionly mcp --save`, a
+    // second window) saves its work into the file. This window never sees
+    // it: its project still looks untouched.
+    written_elsewhere(&untitled, "Work from elsewhere");
+    shortcut(&mut harness, Modifiers::COMMAND, Key::N);
+    assert!(untitled.exists(), "not New's to remove");
+    assert_eq!(io::load(&untitled).unwrap().name, "Work from elsewhere");
+    assert!(harness.state().settings().recent.contains(&untitled));
+    assert_eq!(open_path(&harness), Some(second.clone()));
+
+    // Quitting does not remove it either, while the new one goes.
+    written_elsewhere(&second, "More work from elsewhere");
+    harness.state_mut().prepare_to_quit();
+    assert!(second.exists());
+    assert_eq!(io::load(&second).unwrap().name, "More work from elsewhere");
+}
+
+#[test]
+fn an_untouched_new_project_is_removed_when_another_is_opened_from_home() {
+    let desk = Desk::new("fresh-open");
+    let teaser = desk.project(&desk.projects().join("Teaser.moshi"), 60);
+    let mut harness = started(&desk, Vec::new(), None);
+    let untitled = desk.projects().join("Untitled.moshi");
+
+    shortcut(&mut harness, Modifiers::COMMAND, Key::N);
+    assert!(untitled.exists());
+    harness.state_mut().go_home();
+    harness.run();
+    // Home lists it while it is open; opening another project clears it
+    // away, and out of the recent list.
+    assert!(names(&harness).contains(&"Untitled".to_owned()));
+    click_card(&mut harness, "Teaser");
+    assert_eq!(open_path(&harness), Some(teaser.clone()));
+    assert!(!untitled.exists(), "an untouched new project must go");
+    assert!(!harness.state().settings().recent.contains(&untitled));
+
+    // Opening the same file again keeps it: it is the project in the window.
+    shortcut(&mut harness, Modifiers::COMMAND, Key::N);
+    assert!(untitled.exists());
+    harness.state_mut().open_path(&untitled);
+    harness.run();
+    assert_eq!(open_path(&harness), Some(untitled.clone()));
+    assert!(untitled.exists(), "it was opened again, not left");
+    harness.state_mut().open_path(&teaser);
+    harness.run();
+    assert!(untitled.exists(), "and is no longer New's to remove");
+}
+
+#[test]
+fn saving_a_new_project_as_another_file_clears_away_the_empty_one() {
+    let desk = Desk::new("fresh-save-as");
+    let untitled = desk.projects().join("Untitled.moshi");
+    let teaser = desk.projects().join("Teaser.moshi");
+    let outside = desk.root.join("Desktop/Logo.moshi");
+    std::fs::create_dir_all(desk.root.join("Desktop")).unwrap();
+    let save_as = Modifiers::COMMAND | Modifiers::SHIFT;
+
+    // Changed, then saved as another file in the same folder.
+    let chooser = Chooser::default();
+    let mut harness = started_choosing(&desk, &chooser);
+    shortcut(&mut harness, Modifiers::COMMAND, Key::N);
+    change(&mut harness);
+    *chooser.save.lock().unwrap() = Some(teaser.clone());
+    shortcut(&mut harness, save_as, Key::S);
+    assert_eq!(open_path(&harness), Some(teaser.clone()));
+    assert!(teaser.exists());
+    assert!(!untitled.exists(), "the empty Untitled stayed behind");
+    assert!(!harness.state().settings().recent.contains(&untitled));
+    harness.state_mut().go_home();
+    harness.run();
+    assert_eq!(names(&harness), ["Teaser"]);
+
+    // Not changed at all, saved as a file elsewhere.
+    shortcut(&mut harness, Modifiers::COMMAND, Key::N);
+    assert!(untitled.exists());
+    *chooser.save.lock().unwrap() = Some(outside.clone());
+    shortcut(&mut harness, save_as, Key::S);
+    assert_eq!(open_path(&harness), Some(outside.clone()));
+    assert!(outside.exists());
+    assert!(!untitled.exists());
+
+    // Saved with Save first: the file holds the person's work, and stays.
+    shortcut(&mut harness, Modifiers::COMMAND, Key::N);
+    change(&mut harness);
+    shortcut(&mut harness, Modifiers::COMMAND, Key::S);
+    *chooser.save.lock().unwrap() = Some(desk.root.join("Desktop/Copy.moshi"));
+    shortcut(&mut harness, save_as, Key::S);
+    assert!(untitled.exists(), "it holds work the person saved");
+    assert!(
+        std::fs::read_to_string(&untitled)
+            .unwrap()
+            .contains("336699")
+    );
+    // A file something else wrote to is not New's to remove either.
+    harness.state_mut().open_path(&teaser);
+    shortcut(&mut harness, Modifiers::COMMAND, Key::N);
+    let second = desk.projects().join("Untitled 2.moshi");
+    assert_eq!(open_path(&harness), Some(second.clone()));
+    written_elsewhere(&second, "Work from elsewhere");
+    *chooser.save.lock().unwrap() = Some(desk.root.join("Desktop/Other.moshi"));
+    shortcut(&mut harness, save_as, Key::S);
+    assert!(second.exists(), "another program's work stays");
+}
+
+#[test]
+fn saving_a_new_project_as_its_own_file_keeps_it() {
+    let desk = Desk::new("fresh-same");
+    let untitled = desk.projects().join("Untitled.moshi");
+    let chooser = Chooser::default();
+    let mut harness = started_choosing(&desk, &chooser);
+    shortcut(&mut harness, Modifiers::COMMAND, Key::N);
+    change(&mut harness);
+    *chooser.save.lock().unwrap() = Some(untitled.clone());
+    shortcut(&mut harness, Modifiers::COMMAND | Modifiers::SHIFT, Key::S);
+    assert_eq!(open_path(&harness), Some(untitled.clone()));
+    assert!(untitled.exists());
+    shortcut(&mut harness, Modifiers::COMMAND, Key::N);
+    assert!(untitled.exists(), "it was saved, and is the person's now");
 }

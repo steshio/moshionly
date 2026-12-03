@@ -19,7 +19,8 @@ use crate::{
     dialogs::is_project,
     editor::assets::same_file,
     home::{
-        self, Desktop, HomeAction, HomeView, NoDesktop, Project, Thumbnails, name_of, trash_name,
+        self, Desktop, HomeAction, HomeView, NoDesktop, Project, Thumbnails, Written, name_of,
+        trash_name,
     },
     theme::Theme,
     widgets::{ButtonKind, ModalFrame, NameEdit, TextButton, Toast, modal_footer},
@@ -43,10 +44,11 @@ pub(super) struct HomeState {
     pub thumbnails: Thumbnails,
     /// Where projects and the cache live, the file manager, the Trash.
     pub desktop: Box<dyn Desktop>,
-    /// A project New made, with the document's revision then: while it is
-    /// still at that revision, nothing was ever changed in it, and leaving
-    /// it removes its file again.
-    pub fresh: Option<(PathBuf, u64)>,
+    /// A project New made, with what its file held then and the document's
+    /// revision: while the window's project is still at that revision and
+    /// the file still holds exactly that, nothing was ever done to it, and
+    /// leaving it removes its file again.
+    pub fresh: Option<(Written, u64)>,
 }
 
 impl HomeState {
@@ -362,6 +364,15 @@ impl Shell {
     /// The recent list and Home follow a project file renamed from `from`
     /// to `to`.
     fn follow_rename(&mut self, from: &Path, to: &Path) {
+        // Named by the person: no longer an empty project New made.
+        if self
+            .home
+            .fresh
+            .as_ref()
+            .is_some_and(|(written, _)| written.path == from)
+        {
+            self.home.fresh = None;
+        }
         for known in &mut self.settings.recent {
             if known.as_path() == from {
                 *known = to.to_owned();
@@ -489,7 +500,11 @@ impl Shell {
         match made {
             Some(Ok((path, document))) => {
                 session.write(|s| s.replace(document, Some(path.clone())));
-                self.home.fresh = Some((path.clone(), session.read(|s| s.revision())));
+                // A file that cannot be read back is not tracked: it is
+                // then never removed.
+                self.home.fresh = Written::of(&path)
+                    .ok()
+                    .map(|written| (written, session.read(|s| s.revision())));
                 self.settings.remember(&path);
                 self.settings_changed = true;
             }
@@ -514,19 +529,28 @@ impl Shell {
 
     /// The open project is being left for `next` (another project, a new
     /// one, or the app closing): a project New made that was never changed
-    /// is removed again, so Home does not fill up with empty ones.
+    /// is removed again, so Home does not fill up with empty ones. It goes
+    /// only if the window's project has no changes since and the file is
+    /// still exactly what New wrote: a file anything else wrote to stays.
     pub(super) fn leave_project(&mut self, next: Option<&Path>) {
-        let Some((path, revision)) = self.home.fresh.take() else {
+        let Some((written, revision)) = self.home.fresh.take() else {
             return;
         };
         let untouched = self
             .editor
             .session()
-            .read(|s| s.path() == Some(path.as_path()) && s.revision() == revision);
-        let reopened = next.is_some_and(|next| same_file(next, &path));
+            .read(|s| s.path() == Some(written.path.as_path()) && s.revision() == revision);
+        let reopened = next.is_some_and(|next| same_file(next, &written.path));
         if untouched && !reopened {
-            let _ = std::fs::remove_file(&path);
-            self.settings.forget(&path);
+            self.remove_written(&written);
+        }
+    }
+
+    /// Removes the file New wrote, and forgets it in the recent list, when
+    /// it is still exactly what New wrote. Any other file stays.
+    pub(super) fn remove_written(&mut self, written: &Written) {
+        if written.still_holds() && std::fs::remove_file(&written.path).is_ok() {
+            self.settings.forget(&written.path);
             self.settings_changed = true;
         }
     }

@@ -224,6 +224,57 @@ pub fn reason(error: &std::io::Error) -> String {
     }
 }
 
+/// What a file held when it was written: its length, when it was last
+/// changed and a hash of its bytes. New writes a project file and keeps this,
+/// so that later it can tell whether the file is still exactly what New
+/// wrote before taking it away again. Anything else, a file another program
+/// or another window saved to, is never New's to remove.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Written {
+    /// The file.
+    pub path: PathBuf,
+    len: u64,
+    modified: SystemTime,
+    hash: u64,
+}
+
+impl Written {
+    /// What the file at `path` holds now.
+    pub fn of(path: &Path) -> std::io::Result<Self> {
+        let (len, modified, hash) = fingerprint(path)?;
+        Ok(Self {
+            path: path.to_owned(),
+            len,
+            modified,
+            hash,
+        })
+    }
+
+    /// Whether the file is still as it was: the same length, last changed
+    /// at the same time and with the same bytes. A file that is gone, or that
+    /// cannot be read, is not.
+    pub fn still_holds(&self) -> bool {
+        fingerprint(&self.path).is_ok_and(|now| now == (self.len, self.modified, self.hash))
+    }
+}
+
+/// A file's length, last change and a hash of its bytes, read from one open
+/// file so that they belong together.
+fn fingerprint(path: &Path) -> std::io::Result<(u64, SystemTime, u64)> {
+    use std::hash::Hasher as _;
+    use std::io::Read as _;
+    let mut file = std::fs::File::open(path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() {
+        return Err(std::io::Error::other("not a file"));
+    }
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    let mut hasher = std::hash::DefaultHasher::new();
+    hasher.write(&bytes);
+    Ok((meta.len(), meta.modified()?, hasher.finish()))
+}
+
 /// Makes a new project file in `folder` (made first if need be), named
 /// "Untitled", "Untitled 2" and so on, holding `document` under that name.
 /// Returns the file and the document as saved.
@@ -439,6 +490,43 @@ mod tests {
         // Where a file stands in the folder's place, nothing can be made.
         std::fs::write(root.join("blocked"), "x").unwrap();
         assert!(create_project(&root.join("blocked"), crate::shell::new_document()).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_written_file_is_taken_for_its_own_only_while_nothing_about_it_changed() {
+        let root = scratch("written");
+        let file = root.join("Untitled.moshi");
+        std::fs::write(&file, "abcd").unwrap();
+        let written = Written::of(&file).unwrap();
+        assert!(written.still_holds());
+        let time = std::fs::metadata(&file).unwrap().modified().unwrap();
+        let set_time = |time: SystemTime| {
+            let file = std::fs::File::options().write(true).open(&file).unwrap();
+            file.set_modified(time).unwrap();
+        };
+
+        // Longer, at the same time.
+        std::fs::write(&file, "abcde").unwrap();
+        set_time(time);
+        assert!(!written.still_holds(), "the length");
+        // Other bytes of the same length, at the same time.
+        std::fs::write(&file, "abce").unwrap();
+        set_time(time);
+        assert!(!written.still_holds(), "the bytes");
+        // The same bytes, written again later.
+        std::fs::write(&file, "abcd").unwrap();
+        set_time(time + Duration::from_secs(5));
+        assert!(!written.still_holds(), "the time");
+        // As it was.
+        set_time(time);
+        assert!(written.still_holds());
+        // Gone, or a folder in its place.
+        std::fs::remove_file(&file).unwrap();
+        assert!(!written.still_holds());
+        std::fs::create_dir(&file).unwrap();
+        assert!(!written.still_holds());
+        assert!(Written::of(&file).is_err());
         let _ = std::fs::remove_dir_all(&root);
     }
 
