@@ -18,6 +18,7 @@ mod desktop;
 mod thumbnails;
 mod view;
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -73,49 +74,83 @@ pub fn display_name(document_name: &str, path: &Path) -> String {
     }
 }
 
+/// What tells one project file from another, taken from what is already
+/// known about it: on Unix its device and its number there, so that a file
+/// reached by two paths (a link, another spelling) is one.
+#[cfg(unix)]
+type FileId = (u64, u64);
+
+/// What tells one project file from another: its folder and its name in
+/// lower case, as the file systems of other systems write them.
+#[cfg(not(unix))]
+type FileId = (PathBuf, String);
+
+/// The identity of the file at `path`, whose details are `meta` and whose
+/// folder, as the file system spells it, is `parent`.
+#[cfg(unix)]
+fn file_id(meta: &std::fs::Metadata, _parent: Option<&Path>, _path: &Path) -> Option<FileId> {
+    use std::os::unix::fs::MetadataExt as _;
+    Some((meta.dev(), meta.ino()))
+}
+
+#[cfg(not(unix))]
+fn file_id(_meta: &std::fs::Metadata, parent: Option<&Path>, path: &Path) -> Option<FileId> {
+    let name = path.file_name()?.to_string_lossy().to_lowercase();
+    Some((parent?.to_owned(), name))
+}
+
 /// The projects Home lists: every project file in `projects` (the
 /// Projects folder, if there is one) and those of `recent` that are still
-/// there, each once, the most recently changed first. Reading the folder
-/// and the files' times is all it does, which is quick even for hundreds.
+/// there, each once, the most recently changed first. Each file's details
+/// are read once and remembered, so the work grows with the number of files
+/// and not with their square.
 pub fn list_projects(projects: Option<&Path>, recent: &[PathBuf]) -> Vec<Project> {
-    let modified = |path: &Path| {
+    let details = |path: &Path| {
         std::fs::metadata(path)
             .ok()
             .filter(std::fs::Metadata::is_file)
-            .map(|meta| meta.modified().unwrap_or(SystemTime::UNIX_EPOCH))
     };
+    let modified = |meta: &std::fs::Metadata| meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+    let projects_canonical = projects.and_then(|folder| folder.canonicalize().ok());
     let mut listed: Vec<Project> = Vec::new();
+    let mut known: HashSet<FileId> = HashSet::new();
     if let Some(folder) = projects
         && let Ok(entries) = std::fs::read_dir(folder)
     {
         for entry in entries.flatten() {
             let path = entry.path();
-            if let Some(time) = modified(&path).filter(|_| is_project(&path)) {
-                listed.push(Project {
-                    name: name_of(&path),
-                    path,
-                    modified: time,
-                    folder: None,
-                });
+            if !is_project(&path) {
+                continue;
             }
+            let Some(meta) = details(&path) else {
+                continue;
+            };
+            known.extend(file_id(&meta, projects_canonical.as_deref(), &path));
+            listed.push(Project {
+                name: name_of(&path),
+                modified: modified(&meta),
+                path,
+                folder: None,
+            });
         }
     }
-    let projects_canonical = projects.and_then(|folder| folder.canonicalize().ok());
     for path in recent {
-        let Some(time) = modified(path) else {
+        let Some(meta) = details(path) else {
             continue;
         };
-        if listed.iter().any(|known| same_file(&known.path, path)) {
+        let parent = path.parent().unwrap_or(Path::new(""));
+        let parent_canonical = parent.canonicalize().ok();
+        // Listed already: the Projects folder's own, or an earlier one.
+        if let Some(id) = file_id(&meta, parent_canonical.as_deref(), path)
+            && !known.insert(id)
+        {
             continue;
         }
-        let parent = path.parent().unwrap_or(Path::new(""));
-        let inside = projects_canonical
-            .as_ref()
-            .is_some_and(|folder| parent.canonicalize().ok().as_ref() == Some(folder));
+        let inside = projects_canonical.is_some() && parent_canonical == projects_canonical;
         listed.push(Project {
             name: name_of(path),
             path: path.clone(),
-            modified: time,
+            modified: modified(&meta),
             folder: (!inside).then(|| {
                 parent.file_name().map_or_else(
                     || parent.display().to_string(),
@@ -424,6 +459,43 @@ mod tests {
         // No Projects folder, or one not made yet: only the recent files.
         assert_eq!(list_projects(None, &recent).len(), 2);
         assert_eq!(list_projects(Some(&root.join("none")), &[]).len(), 0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_project_is_listed_once_however_it_was_reached() {
+        let root = scratch("once");
+        let now = SystemTime::now();
+        let projects = root.join("Moshionly");
+        let teaser = projects.join("Teaser.moshi");
+        project(&teaser, "Teaser", now, 10);
+        project(&projects.join("Logo.moshi"), "Logo", now, 20);
+        let mut recent = vec![
+            // Another spelling of the same path, twice, and the same again.
+            projects.join("../Moshionly/./Teaser.moshi"),
+            teaser.clone(),
+            teaser.clone(),
+        ];
+        #[cfg(unix)]
+        {
+            // Reached through a link, from a folder of its own.
+            let links = root.join("Links");
+            std::fs::create_dir_all(&links).unwrap();
+            std::os::unix::fs::symlink(&teaser, links.join("Linked.moshi")).unwrap();
+            recent.push(links.join("Linked.moshi"));
+        }
+        let elsewhere = root.join("Desktop/Other.moshi");
+        project(&elsewhere, "Other", now, 30);
+        recent.push(elsewhere.clone());
+        recent.push(elsewhere);
+        let listed = list_projects(Some(&projects), &recent);
+        let names: Vec<&str> = listed.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["Teaser", "Logo", "Other"]);
+        assert!(!listed[0].is_elsewhere(), "the folder's own listing wins");
+        assert_eq!(listed[2].folder.as_deref(), Some("Desktop"));
+        // Only project files in the folder, whatever is next to them.
+        std::fs::write(projects.join("Teaser.moshi.bak"), "x").unwrap();
+        assert_eq!(list_projects(Some(&projects), &[]).len(), 2);
         let _ = std::fs::remove_dir_all(&root);
     }
 
