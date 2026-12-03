@@ -23,7 +23,7 @@ use egui::vec2;
 use moshionly_app::{
     key::Key,
     settings::Settings,
-    shell::{InspectorTab, LayersTab, Shell},
+    shell::{InspectorTab, LayersTab, LayoutStyle, Shell},
     theme::{Theme, icons},
     timeline::{Timeline, TimelineState},
     viewport::{Artboard, Camera, Measurement, OrientedBox, Overlays, PenOverlay, Viewport},
@@ -421,12 +421,25 @@ const DEMO: &str = concat!(
 /// An editor on the demo project that draws with the bundled fonts on the
 /// test's own thread, so every frame shows finished pictures.
 fn demo_shell() -> Shell {
+    demo_shell_in(Settings::default())
+}
+
+/// [`demo_shell`] with `settings`.
+fn demo_shell_in(settings: Settings) -> Shell {
     let session = moshionly_agent::SessionHandle::open(DEMO).expect("the demo file opens");
     let renderer = moshionly_render::Renderer::new(
         moshionly_render::FontLibrary::bundled(),
         moshionly_render::AssetLoader::default(),
     );
-    Shell::headless(Settings::default(), session, renderer)
+    Shell::headless(settings, session, renderer)
+}
+
+/// Settings with the panels floating over the canvas.
+fn floating() -> Settings {
+    Settings {
+        layout: LayoutStyle::Floating,
+        ..Settings::default()
+    }
 }
 
 /// A chat whose only AI is a scripted stand-in for Claude Code, already
@@ -473,6 +486,29 @@ fn shell() {
             .selection
             .select(moshionly_core::NodeId::from("title"));
         let (path, image) = snapshot("shell", size, variant, move |ui| {
+            shell.show(ui);
+        });
+        assert_rendered(&image, size, variant);
+        println!("wrote {}", path.display());
+    }
+}
+
+/// The whole editor window with floating panels: the timeline has the
+/// rounded corners, hairline and shadow of the side panels, and a row
+/// selected near its bottom corner stays inside them.
+#[test]
+fn shell_floating() {
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1440.0, 900.0);
+    for variant in Variant::ALL {
+        let mut shell = demo_shell_in(floating());
+        shell
+            .editor_mut()
+            .selection
+            .select(moshionly_core::NodeId::from("card"));
+        let (path, image) = snapshot("shell-floating", size, variant, move |ui| {
             shell.show(ui);
         });
         assert_rendered(&image, size, variant);
