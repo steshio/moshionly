@@ -663,6 +663,149 @@ fn shell_with_chat() {
     }
 }
 
+/// Which tab the right panel shows, for the pictures of the tab strip.
+#[derive(Clone, Copy)]
+enum RightTab {
+    Design,
+    Animate,
+    Vibe,
+}
+
+impl RightTab {
+    const ALL: [Self; 3] = [Self::Design, Self::Animate, Self::Vibe];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Design => "design",
+            Self::Animate => "animate",
+            Self::Vibe => "vibe",
+        }
+    }
+}
+
+/// The demo window with the right panel `right` points wide, showing `tab`,
+/// in the layout `style`. A layer is selected so that the inspector has
+/// something to show.
+fn right_tab_shell(tab: RightTab, right: f32, style: LayoutStyle) -> Shell {
+    let mut shell = demo_shell_in(Settings {
+        layout: style,
+        panels: moshionly_app::shell::PanelSizes {
+            right,
+            ..moshionly_app::shell::PanelSizes::default()
+        },
+        ..Settings::default()
+    });
+    shell
+        .editor_mut()
+        .selection
+        .select(moshionly_core::NodeId::from("card"));
+    match tab {
+        RightTab::Design => {}
+        RightTab::Animate => shell.inspector_mut().tab = InspectorTab::Animate,
+        RightTab::Vibe => {
+            shell.set_chat(scripted_chat());
+            shell.panels_mut().chat_open = true;
+        }
+    }
+    shell
+}
+
+/// The right panel's tab strip on each of its three tabs, in the whole
+/// docked window, at the default width and at the narrowest. The panel's
+/// left edge is on the same pixels on every tab, and so is the strip's.
+///
+/// Pictures: `right-tabs-{design,animate,vibe}-{default,min}-<variant>.png`.
+#[test]
+fn right_panel_tabs() {
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1440.0, 900.0);
+    let sizes = &Theme::light().size;
+    let window = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+    for variant in Variant::ALL {
+        for (width_name, right) in [
+            ("default", moshionly_app::shell::PanelSizes::default().right),
+            ("min", sizes.panel_min),
+        ] {
+            let panel = moshionly_app::shell::ShellLayout::arrange(
+                window,
+                &moshionly_app::shell::PanelSizes {
+                    right,
+                    ..moshionly_app::shell::PanelSizes::default()
+                },
+                sizes,
+                LayoutStyle::Docked,
+            )
+            .right;
+            assert_eq!(panel.width(), right);
+            // The panel's edge and its padding before the strip, down the
+            // height of the strip: the same on every tab. (The strip itself
+            // differs, as another tab is raised.)
+            let ppp = variant.pixels_per_point;
+            let edge = [
+                (panel.left() - 4.0) * ppp,
+                panel.top() * ppp,
+                (panel.left() + 16.0) * ppp,
+                (panel.top() + 50.0) * ppp,
+            ]
+            .map(|point| point.round() as u32);
+            let mut bands = Vec::new();
+            for tab in RightTab::ALL {
+                let mut shell = right_tab_shell(tab, right, LayoutStyle::Docked);
+                let name = format!("right-tabs-{}-{width_name}", tab.name());
+                let (path, image) = snapshot(&name, size, variant, move |ui| {
+                    shell.show(ui);
+                });
+                assert_rendered(&image, size, variant);
+                println!("wrote {}", path.display());
+                let [x0, y0, x1, y1] = edge;
+                bands.push(image::imageops::crop_imm(&image, x0, y0, x1 - x0, y1 - y0).to_image());
+            }
+            let first = bands[0].clone();
+            let flat = first.pixels().all(|pixel| *pixel == *first.get_pixel(0, 0));
+            assert!(
+                !flat,
+                "{width_name} {}: the edge is in the band",
+                variant.suffix()
+            );
+            for (band, tab) in bands.iter().zip(RightTab::ALL).skip(1) {
+                assert!(
+                    *band == first,
+                    "{width_name} {}: the panel's edge is not where it is on the Design \
+                     tab, with {} showing",
+                    variant.suffix(),
+                    tab.name()
+                );
+            }
+        }
+    }
+}
+
+/// The floating layout with Vibe showing, at the default width: the tab
+/// strip with its names, in a panel with rounded corners.
+///
+/// Picture: `right-tabs-vibe-floating-<variant>.png`.
+#[test]
+fn right_panel_tabs_floating_with_vibe() {
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1440.0, 900.0);
+    for variant in Variant::ALL {
+        let mut shell = right_tab_shell(
+            RightTab::Vibe,
+            moshionly_app::shell::PanelSizes::default().right,
+            LayoutStyle::Floating,
+        );
+        let (path, image) = snapshot("right-tabs-vibe-floating", size, variant, move |ui| {
+            shell.show(ui);
+        });
+        assert_rendered(&image, size, variant);
+        println!("wrote {}", path.display());
+    }
+}
+
 /// The Animate tab with the title's letter-by-letter action selected: its
 /// timing, easing curve and settings, with the timeline below and the
 /// canvas in the middle of the animation.
