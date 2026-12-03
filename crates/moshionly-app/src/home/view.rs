@@ -547,31 +547,40 @@ fn card(
     let detail = paint::elided(ui, &detail, theme.small(), c.text_secondary, text_width);
     paint::galley_in(&painter, detail_line, Align2::LEFT_CENTER, detail);
 
-    // The "more" button, shown on hover and with the keyboard.
-    if (lit || menu_open) && !renaming {
+    // The "more" button, drawn on hover and with the keyboard. It is there
+    // for the keyboard and screen readers all the time: Tab reaches it from
+    // its card (a button that appears only once the card has the keyboard
+    // is gone again by the time Tab has moved on), and it is drawn the
+    // moment it has the keyboard itself.
+    if !renaming {
         let more = ui.interact(more_rect, more_id, Sense::click());
         more.widget_info(|| {
             WidgetInfo::labeled(Role::Button, true, format!("More options for {shown}"))
         });
-        let fill = if menu_open || more.is_pointer_button_down_on() {
-            c.well_pressed
-        } else if more.hovered() {
-            c.well_hover
+        let clicked = if lit || menu_open || more.has_focus() {
+            let fill = if menu_open || more.is_pointer_button_down_on() {
+                c.well_pressed
+            } else if more.hovered() {
+                c.well_hover
+            } else {
+                Color32::TRANSPARENT
+            };
+            painter.rect_filled(more_rect, theme.radius.sm, fill);
+            if more.has_focus() {
+                paint::focus_ring(&painter, more_rect, theme.radius.sm, c.focus_ring);
+            }
+            icons::paint(
+                &painter,
+                more_rect.center(),
+                icons::DOTS_THREE,
+                theme.size.icon,
+                c.text,
+            );
+            tooltip(more, "More options", None).clicked()
         } else {
-            Color32::TRANSPARENT
+            more.clicked()
         };
-        painter.rect_filled(more_rect, theme.radius.sm, fill);
-        if more.has_focus() {
-            paint::focus_ring(&painter, more_rect, theme.radius.sm, c.focus_ring);
-        }
-        icons::paint(
-            &painter,
-            more_rect.center(),
-            icons::DOTS_THREE,
-            theme.size.icon,
-            c.text,
-        );
-        if tooltip(more, "More options", None).clicked() {
+        if clicked {
             Popup::toggle_id(ui.ctx(), menu_id);
         }
     }
