@@ -383,8 +383,16 @@ impl Shell {
     }
 
     /// Copies the project at `path` next to it under the next free name.
+    /// For the open project the copy holds what is in the window, unsaved
+    /// changes included; its file stays as it is.
     pub fn duplicate_project(&mut self, path: &Path) {
-        match home::duplicate_project_file(path) {
+        let copied = if self.is_open(path) {
+            self.finish_work_in_progress();
+            home::duplicate_document(self.editor.document().as_ref().clone(), path)
+        } else {
+            home::duplicate_project_file(path)
+        };
+        match copied {
             Ok(copy) => {
                 // A copy outside the Projects folder is listed as the
                 // original is: as a recent file.

@@ -327,12 +327,19 @@ pub fn rename_project_file(from: &Path, name: &str) -> Result<PathBuf, String> {
 /// ("Teaser 2"). A project named after its file is named after its copy's.
 /// Returns the copy.
 pub fn duplicate_project_file(from: &Path) -> Result<PathBuf, String> {
-    let mut document = io::load(from).map_err(|error| {
+    let document = io::load(from).map_err(|error| {
         format!(
             "The project can’t be read: {}.",
             error.to_string().trim_end_matches('.')
         )
     })?;
+    duplicate_document(document, from)
+}
+
+/// Writes `document`, a copy of the project whose file is `from`, next to
+/// that file under the next free name, as
+/// [`duplicate_project_file`] does. `from` is not touched. Returns the copy.
+pub fn duplicate_document(mut document: Document, from: &Path) -> Result<PathBuf, String> {
     let folder = from.parent().unwrap_or(Path::new("."));
     let to = free_project_file(folder, &name_of(from), 2);
     if document.name.trim() == name_of(from) || document.name.trim().is_empty() {
@@ -573,6 +580,13 @@ mod tests {
         let copy = duplicate_project_file(&own).unwrap();
         assert_eq!(io::load(&copy).unwrap().name, "Launch teaser");
         assert!(duplicate_project_file(&root.join("gone.moshi")).is_err());
+        // A document that is not what the file holds: the copy holds the
+        // document, and the file stays as it is.
+        let mut changed = io::load(&file).unwrap();
+        changed.name = "Teaser changed".to_owned();
+        let copy = duplicate_document(changed, &file).unwrap();
+        assert_eq!(io::load(&copy).unwrap().name, "Teaser changed");
+        assert_eq!(io::load(&file).unwrap().name, "Teaser");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

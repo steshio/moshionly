@@ -1165,3 +1165,30 @@ fn saving_a_new_project_as_its_own_file_keeps_it() {
     shortcut(&mut harness, Modifiers::COMMAND, Key::N);
     assert!(untitled.exists(), "it was saved, and is the person's now");
 }
+
+#[test]
+fn duplicating_the_open_project_copies_what_is_in_the_window() {
+    let desk = Desk::new("duplicate-open");
+    let teaser = desk.project(&desk.projects().join("Teaser.moshi"), 60);
+    let other = desk.project(&desk.projects().join("Logo.moshi"), 120);
+    let mut harness = started(&desk, Vec::new(), Some(&teaser));
+    change(&mut harness);
+    harness.state_mut().go_home();
+    harness.run();
+
+    card_menu(&mut harness, "Teaser", "Duplicate");
+    let copy = desk.projects().join("Teaser 2.moshi");
+    assert!(
+        std::fs::read_to_string(&copy).unwrap().contains("336699"),
+        "the copy lost the unsaved change"
+    );
+    // The file of the open project stays as it was, and so does the window.
+    assert!(!std::fs::read_to_string(&teaser).unwrap().contains("336699"));
+    assert!(harness.state().editor().has_unsaved_changes());
+    assert_eq!(open_path(&harness), Some(teaser));
+    // A project that is not open is copied from its file.
+    card_menu(&mut harness, "Logo", "Duplicate");
+    assert!(desk.projects().join("Logo 2.moshi").exists());
+    assert!(!std::fs::read_to_string(other).unwrap().contains("336699"));
+    assert_eq!(names(&harness).len(), 4);
+}
