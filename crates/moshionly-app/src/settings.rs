@@ -151,7 +151,6 @@ mod tests {
             panels: PanelSizes {
                 left: 300.0,
                 right: 280.0,
-                chat: 360.0,
                 timeline: 320.0,
                 chat_open: true,
             },
@@ -198,6 +197,77 @@ mod tests {
         let again = Settings::load(Some(&storage));
         again.save(&mut storage);
         assert_eq!(Settings::load(Some(&storage)).layout, LayoutStyle::Floating);
+    }
+
+    /// The settings stored as `text`, read back.
+    fn loaded(text: &str) -> Settings {
+        let mut storage = MemoryStorage::default();
+        storage.set_string(STORAGE_KEY, text.to_owned());
+        Settings::load(Some(&storage))
+    }
+
+    #[test]
+    fn settings_with_a_width_for_the_chat_still_load_with_the_larger_one() {
+        let panel_max = Theme::light().size.panel_max;
+        // What the version with two widths wrote: the chat's was wider.
+        let both = loaded(
+            "(panels: (left: 248.0, right: 264.0, chat: 360.0, timeline: 248.0, chat_open: true))",
+        );
+        assert_eq!(both.panels.right, 360.0);
+        assert_eq!(both.panels.left, 248.0);
+        assert!(both.panels.chat_open, "the rest is kept");
+        // The other way round: the panel keeps the wider one it had.
+        assert_eq!(
+            loaded("(panels: (right: 400.0, chat: 300.0))").panels.right,
+            400.0
+        );
+        // Without one for the chat, the panel's own width.
+        assert_eq!(loaded("(panels: (right: 250.0))").panels.right, 250.0);
+        assert_eq!(
+            loaded("(panels: (right: 250.0, left: 230.0))").panels.left,
+            230.0
+        );
+        // With nothing but the chat's: it is the width.
+        assert_eq!(loaded("(panels: (chat: 350.0))").panels.right, 350.0);
+        // Over the limits it is brought back, as any width is.
+        assert_eq!(
+            loaded("(panels: (right: 264.0, chat: 9000.0))")
+                .panels
+                .right,
+            panel_max
+        );
+        assert_eq!(
+            loaded("(panels: (right: 264.0, chat: 20.0))").panels.right,
+            264.0
+        );
+        // Settings from before panels were remembered at all.
+        assert_eq!(loaded("(theme: Dark)").panels, PanelSizes::default());
+    }
+
+    #[test]
+    fn the_old_chat_width_is_taken_once_and_not_written_again() {
+        let mut storage = MemoryStorage::default();
+        storage.set_string(
+            STORAGE_KEY,
+            "(panels: (right: 264.0, chat: 360.0, chat_open: false))".to_owned(),
+        );
+        let mut settings = Settings::load(Some(&storage));
+        assert_eq!(settings.panels.right, 360.0);
+
+        // Saved again, the file says the one width and nothing for the chat.
+        settings.save(&mut storage);
+        let text = storage.get_string(STORAGE_KEY).unwrap();
+        assert!(!text.contains("chat:"), "{text}");
+        let again = Settings::load(Some(&storage));
+        assert_eq!(again.panels.right, 360.0);
+
+        // A narrower panel stays narrower: nothing takes the larger of it
+        // and the default chat width again.
+        settings.panels.right = 280.0;
+        settings.save(&mut storage);
+        assert_eq!(Settings::load(Some(&storage)).panels.right, 280.0);
+        Settings::load(Some(&storage)).save(&mut storage);
+        assert_eq!(Settings::load(Some(&storage)).panels.right, 280.0);
     }
 
     #[test]

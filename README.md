@@ -77,7 +77,7 @@ cargo run --release -- crates/moshionly-core/examples/demo.moshi
 
 In the editor:
 
-- **Layout**: the layers panel sits along the left edge and the right panel (Design, Animate and Vibe) along the right edge, with the timeline across the whole width below them. Drag a panel's edge to make it wider or narrower. View, Layout: floating panels floats them over the canvas instead, with rounded corners.
+- **Layout**: the layers panel sits along the left edge and the right panel (Design, Animate and Vibe) along the right edge, with the timeline across the whole width below them. Drag a panel's edge to make it wider or narrower; the right panel is as wide on one tab as on the others. View, Layout: floating panels floats them over the canvas instead, with rounded corners.
 - **Tools** are in the bar at the bottom of the canvas: Select (V), Scene (A), the shapes, Pen (P) and Text (T). The small arrow beside the shape opens a menu with Rectangle (R), Ellipse (O) and Star (S), and below them Image (I) and Import video or sound…. The bar shows the shape you used last. Ask AI is in the Vibe tab, the Tools menu and the command palette.
 - **Design** in the Design tab: draw shapes and text, style them in the inspector, arrange layers.
 - **Select** on the canvas: a click on a layer inside a group selects the whole group. ⌘-click (Ctrl-click on Linux and Windows) picks the layer inside instead, and Shift-click adds a layer to the selection or takes it away, so ⌘⇧-click (Ctrl+Shift-click) adds a layer from inside a group. The Layers panel reaches every layer too.

@@ -441,33 +441,76 @@ fn step_and_count_save(harness: &mut Harness<'_, Shell>) -> usize {
     usize::from(harness.state_mut().take_settings_changed())
 }
 
+/// The three tabs, with what the tooltip of each says when it shows its
+/// name.
+const TABS: [(&str, &str); 3] = [
+    ("Design", "How layers look"),
+    ("Animate", "How layers move"),
+    ("Vibe", "Ask the AI for changes"),
+];
+
+/// Where the tab strip puts each tab, in the order of [`TABS`].
+fn tab_cells(harness: &Harness<'_, Shell>) -> [egui::Rect; 3] {
+    TABS.map(|(name, _)| harness.get_by_label(name).rect())
+}
+
 #[test]
-fn the_right_panel_remembers_a_width_for_each_tab() {
-    let mut harness = harness();
-    let defaults = PanelSizes::default();
-    assert_eq!(layout_of(&harness).right.width(), defaults.right);
+fn the_right_panel_is_where_it_was_whichever_tab_shows() {
+    for style in LayoutStyle::ALL {
+        let settings = Settings {
+            layout: style,
+            ..Settings::default()
+        };
+        let (mut harness, _) = harness_in(settings, vec2(1440.0, 900.0), Vec::new());
+        let first = layout_of(&harness).right;
+        let first_cells = tab_cells(&harness);
+        assert_eq!(first.width(), PanelSizes::default().right, "{style:?}");
+        for (name, _) in [TABS[1], TABS[2], TABS[0], TABS[2]] {
+            harness.get_by_label(name).click();
+            harness.run();
+            // Away from the strip, so a tooltip is not in the way.
+            harness.hover_at(pos2(5.0, 500.0));
+            harness.run();
+            assert_eq!(layout_of(&harness).right, first, "{style:?} {name}");
+            assert_eq!(tab_cells(&harness), first_cells, "{style:?} {name}");
+        }
+    }
+}
 
-    // Wider in Design.
-    let from = right_splitter(&harness);
-    drag(&mut harness, from, from - vec2(60.0, 0.0));
-    let designed = harness.state().settings().panels;
-    assert!(designed.right > defaults.right + 40.0, "{designed:?}");
-    assert_eq!(designed.chat, defaults.chat);
+#[test]
+fn resizing_the_right_panel_on_any_tab_sets_the_width_for_all() {
+    for style in LayoutStyle::ALL {
+        let settings = Settings {
+            layout: style,
+            ..Settings::default()
+        };
+        let (mut harness, _) = harness_in(settings, vec2(1440.0, 900.0), Vec::new());
+        let defaults = PanelSizes::default();
+        assert_eq!(layout_of(&harness).right.width(), defaults.right);
 
-    // Vibe has its own width, still the default.
-    cmd_j(&mut harness);
-    assert_eq!(layout_of(&harness).right.width(), defaults.chat);
-    let from = right_splitter(&harness);
-    drag(&mut harness, from, from - vec2(40.0, 0.0));
-    let chatted = harness.state().settings().panels;
-    assert!(chatted.chat > defaults.chat + 20.0, "{chatted:?}");
-    assert_eq!(chatted.right, designed.right, "Design's did not change");
-    assert_eq!(layout_of(&harness).right.width(), chatted.chat);
+        // Wider in Design.
+        let from = right_splitter(&harness);
+        drag(&mut harness, from, from - vec2(60.0, 0.0));
+        let designed = harness.state().settings().panels.right;
+        assert!(designed > defaults.right + 40.0, "{style:?} {designed}");
 
-    // Back in Design, its width is as it was left.
-    cmd_j(&mut harness);
-    assert_eq!(layout_of(&harness).right.width(), designed.right);
-    assert_eq!(harness.state().settings().panels.chat, chatted.chat);
+        // Vibe has the same width, not a width of its own.
+        cmd_j(&mut harness);
+        assert_eq!(layout_of(&harness).right.width(), designed, "{style:?}");
+        // Narrower in Vibe.
+        let from = right_splitter(&harness);
+        drag(&mut harness, from, from + vec2(50.0, 0.0));
+        let chatted = harness.state().settings().panels.right;
+        assert!(chatted < designed - 30.0, "{style:?} {chatted}");
+        assert_eq!(layout_of(&harness).right.width(), chatted, "{style:?}");
+
+        // Back in Design, and in Animate, it is what Vibe left.
+        cmd_j(&mut harness);
+        assert_eq!(layout_of(&harness).right.width(), chatted, "{style:?}");
+        harness.get_by_label("Animate").click();
+        harness.run();
+        assert_eq!(layout_of(&harness).right.width(), chatted, "{style:?}");
+    }
 }
 
 #[test]
@@ -495,7 +538,7 @@ fn a_vibe_resize_is_saved_once_when_it_ends() {
         saves, 1,
         "the new width is written once, when the drag ends"
     );
-    assert!(harness.state().settings().panels.chat > PanelSizes::default().chat + 40.0);
+    assert!(harness.state().settings().panels.right > PanelSizes::default().right + 40.0);
 }
 
 #[test]
@@ -538,7 +581,7 @@ impl eframe::Storage for MemoryStorage {
 
 #[test]
 fn settings_saved_with_the_chat_open_open_on_vibe() {
-    // As written when the chat had a panel of its own.
+    // As written when the chat had a panel of its own and a width of its own.
     use eframe::Storage as _;
     let mut storage = MemoryStorage::default();
     storage.set_string(
