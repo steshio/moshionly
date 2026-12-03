@@ -33,6 +33,6 @@ pub use section::{divider, padded, section, section_header};
 pub use segmented::{Segment, segmented, segmented_mixed, segmented_segments, tabs};
 pub use slider::{Slider, slider_value, slider_with_value, slider_with_value_mixed};
 pub use splitter::{Grow, resized, splitter};
-pub use text_field::{TextField, TextFieldResponse, search_field};
+pub use text_field::{NameEdit, TextField, TextFieldResponse, name_field, search_field};
 pub use toast::{Toast, ToastKind, Toasts};
 pub use tooltip::tooltip;

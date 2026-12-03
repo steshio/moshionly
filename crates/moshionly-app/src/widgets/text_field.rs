@@ -181,3 +181,129 @@ pub fn search_field(ui: &mut Ui, query: &mut String) -> TextFieldResponse {
         .clearable(true)
         .show(ui)
 }
+
+/// A name being changed in place: what is typed so far, and why the last
+/// try was refused, if it was.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NameEdit {
+    /// The name as typed.
+    pub text: String,
+    /// Said under the field when the name could not be used.
+    pub note: Option<String>,
+}
+
+impl NameEdit {
+    /// Starts changing the name `text`.
+    pub fn new(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            note: None,
+        }
+    }
+}
+
+/// A field in `rect` for changing a name in place, in `font`. It takes the
+/// keyboard with the whole name selected. Returns `Some(true)` when the
+/// name is to be used (Enter, or a click elsewhere), `Some(false)` when
+/// Escape cancelled it, and `None` while typing goes on. A note set on
+/// `edit` shows under the field until the name changes.
+pub fn name_field(
+    ui: &mut Ui,
+    rect: Rect,
+    edit: &mut NameEdit,
+    id: egui::Id,
+    name: &str,
+    font: egui::FontId,
+) -> Option<bool> {
+    let theme = Theme::of(ui);
+    let c = &theme.color;
+    paint::panel(
+        ui.painter(),
+        rect,
+        theme.radius.sm,
+        c.raised,
+        Stroke::new(1.0, c.border_strong),
+    );
+    paint::focus_ring(ui.painter(), rect, theme.radius.sm, c.focus_ring);
+    let height = ui.fonts_mut(|fonts| fonts.row_height(&font));
+    let inner = Rect::from_min_max(
+        egui::pos2(rect.left() + theme.space.sm, rect.center().y - height / 2.0),
+        egui::pos2(
+            rect.right() - theme.space.sm,
+            rect.center().y + height / 2.0,
+        ),
+    );
+    let before = edit.text.clone();
+    let response = ui
+        .put(
+            inner,
+            TextEdit::singleline(&mut edit.text)
+                .id(id)
+                .frame(Frame::NONE)
+                .margin(egui::Margin::ZERO)
+                .font(font)
+                .text_color(c.text)
+                .background_color(Color32::TRANSPARENT)
+                .desired_width(inner.width()),
+        )
+        .accessible_name(name);
+    if edit.text != before {
+        edit.note = None;
+    }
+    // The first frame takes the keyboard and selects the whole name, so
+    // typing replaces it.
+    let started = id.with("started");
+    if ui.data(|d| d.get_temp::<bool>(started)).is_none() {
+        response.request_focus();
+        let mut state = egui::text_edit::TextEditState::load(ui.ctx(), id).unwrap_or_default();
+        state
+            .cursor
+            .set_char_range(Some(egui::text::CCursorRange::select_all_str(&edit.text)));
+        state.store(ui.ctx(), id);
+        ui.data_mut(|d| d.insert_temp(started, true));
+    } else if !response.has_focus() && !response.lost_focus() {
+        response.request_focus();
+    }
+    if let Some(note) = &edit.note {
+        field_note(ui, rect, note);
+    }
+    if response.lost_focus() {
+        ui.data_mut(|d| d.remove::<bool>(started));
+        return Some(!ui.input(|i| i.key_pressed(egui::Key::Escape)));
+    }
+    None
+}
+
+/// A short message in a box under `field`, over whatever is there.
+fn field_note(ui: &Ui, field: Rect, note: &str) {
+    let theme = Theme::of(ui);
+    let c = &theme.color;
+    let width = field.width().max(360.0);
+    let galley = paint::wrapped(
+        ui,
+        note,
+        theme.body(),
+        c.danger,
+        width - theme.space.md * 2.0,
+        3,
+    );
+    let size = galley.size() + Vec2::splat(theme.space.md) * 2.0;
+    let rect = Rect::from_min_size(field.left_bottom() + Vec2::new(0.0, theme.space.xs), size);
+    let painter = ui.ctx().layer_painter(egui::LayerId::new(
+        egui::Order::Tooltip,
+        egui::Id::unique("moshionly-field-note"),
+    ));
+    painter.add(theme.shadow.popup.as_shape(rect, theme.radius.sm));
+    painter.rect(
+        rect,
+        theme.radius.sm,
+        c.raised,
+        Stroke::new(1.0, c.border),
+        egui::StrokeKind::Inside,
+    );
+    painter.galley(
+        paint::snap(rect.min + Vec2::splat(theme.space.md)),
+        galley,
+        c.danger,
+    );
+}
