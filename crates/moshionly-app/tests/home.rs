@@ -4,7 +4,7 @@
 //! settings or Trash.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, SystemTime};
 
 use egui::{Event, Key, Modifiers, Pos2, pos2, vec2};
@@ -33,7 +33,11 @@ struct Desk {
     root: PathBuf,
     now: SystemTime,
     shown: Arc<Mutex<Vec<PathBuf>>>,
-    trash_works: bool,
+    /// What the Trash says instead of taking the file, if it refuses.
+    trash_error: Option<String>,
+    /// Open while the Trash may answer; closed, it waits (for five seconds
+    /// at most) for the test to open it.
+    gate: Arc<(Mutex<bool>, Condvar)>,
 }
 
 impl Desk {
@@ -49,8 +53,19 @@ impl Desk {
             root,
             now: SystemTime::now(),
             shown: Arc::default(),
-            trash_works: true,
+            trash_error: None,
+            gate: Arc::new((Mutex::new(true), Condvar::new())),
         }
+    }
+
+    /// From now on the Trash waits for [`release_trash`](Self::release_trash).
+    fn hold_trash(&self) {
+        *self.gate.0.lock().unwrap() = false;
+    }
+
+    fn release_trash(&self) {
+        *self.gate.0.lock().unwrap() = true;
+        self.gate.1.notify_all();
     }
 
     fn projects(&self) -> PathBuf {
@@ -104,8 +119,12 @@ impl Desktop for Desk {
     }
 
     fn trash(&self, path: &Path) -> Result<(), String> {
-        if !self.trash_works {
-            return Err("this computer has no Trash".to_owned());
+        let (open, changed) = &*self.gate;
+        let _ = changed
+            .wait_timeout_while(open.lock().unwrap(), Duration::from_secs(5), |open| !*open)
+            .unwrap();
+        if let Some(why) = &self.trash_error {
+            return Err(why.clone());
         }
         std::fs::rename(path, self.trash().join(path.file_name().unwrap()))
             .map_err(|error| error.to_string())
@@ -720,6 +739,8 @@ fn moving_a_project_to_the_trash_asks_first() {
         .expect("the dialog's button")
         .click();
     harness.run();
+    assert!(harness.state_mut().wait_for_trash(Duration::from_secs(10)));
+    harness.run();
     assert!(!teaser.exists());
     assert!(
         desk.trash().join("Teaser.moshi").exists(),
@@ -731,7 +752,7 @@ fn moving_a_project_to_the_trash_asks_first() {
 #[test]
 fn a_project_the_trash_cannot_take_is_not_deleted() {
     let mut desk = Desk::new("no-trash");
-    desk.trash_works = false;
+    desk.trash_error = Some("this computer has no Trash".to_owned());
     let teaser = desk.project(&desk.projects().join("Teaser.moshi"), 60);
     let mut harness = started(&desk, Vec::new(), None);
     harness
@@ -740,6 +761,8 @@ fn a_project_the_trash_cannot_take_is_not_deleted() {
     harness.run();
     let trash = format!("Move to {}", moshionly_app::home::trash_name());
     harness.get_all_by_label(&trash).last().unwrap().click();
+    harness.run();
+    assert!(harness.state_mut().wait_for_trash(Duration::from_secs(10)));
     harness.run();
     assert!(teaser.exists());
     assert!(
@@ -751,12 +774,77 @@ fn a_project_the_trash_cannot_take_is_not_deleted() {
 }
 
 #[test]
+fn a_drive_without_a_recycle_bin_is_refused_in_one_plain_sentence() {
+    let mut desk = Desk::new("no-bin");
+    desk.trash_error = Some(moshionly_app::home::NO_RECYCLE_BIN.to_owned());
+    let teaser = desk.project(&desk.projects().join("Teaser.moshi"), 60);
+    let mut harness = started(&desk, Vec::new(), None);
+    harness
+        .state_mut()
+        .home_action(HomeAction::Trash(teaser.clone()));
+    harness.run();
+    let trash = format!("Move to {}", moshionly_app::home::trash_name());
+    harness.get_all_by_label(&trash).last().unwrap().click();
+    harness.run();
+    assert!(harness.state_mut().wait_for_trash(Duration::from_secs(10)));
+    harness.run();
+    assert!(teaser.exists());
+    let said = "This drive has no Recycle Bin, so the project was not deleted.";
+    assert!(harness.query_by_label_contains(said).is_some());
+    assert!(
+        harness
+            .query_by_label_contains("not deleted. Nothing was deleted")
+            .is_none(),
+        "said twice"
+    );
+}
+
+#[test]
+fn the_trash_is_asked_off_the_window_thread_and_answers_with_a_message() {
+    let desk = Desk::new("trash-thread");
+    let teaser = desk.project(&desk.projects().join("Teaser.moshi"), 60);
+    let mut harness = started(&desk, Vec::new(), None);
+    desk.hold_trash();
+    harness
+        .state_mut()
+        .home_action(HomeAction::Trash(teaser.clone()));
+    harness.run();
+    let trash = format!("Move to {}", moshionly_app::home::trash_name());
+    harness.get_all_by_label(&trash).last().unwrap().click();
+    // The Trash is waiting. A window that asked it itself would wait too
+    // (here for five seconds) and the file would be gone by now.
+    harness.run();
+    assert!(teaser.exists());
+    assert_eq!(names(&harness), ["Teaser"], "the card shows as it did");
+    assert!(harness.query_by_label_contains("Teaser, edited").is_some());
+    assert!(harness.query_by_label_contains("Moved").is_none());
+    // Asked again meanwhile: not a second time.
+    harness
+        .state_mut()
+        .home_action(HomeAction::Trash(teaser.clone()));
+    harness.run();
+
+    desk.release_trash();
+    assert!(harness.state_mut().wait_for_trash(Duration::from_secs(10)));
+    harness.run();
+    assert!(!teaser.exists());
+    assert!(desk.trash().join("Teaser.moshi").exists());
+    assert!(names(&harness).is_empty(), "the list is made again");
+    assert!(
+        harness
+            .query_by_label_contains("Moved “Teaser” to the")
+            .is_some()
+    );
+}
+
+#[test]
 fn trashing_the_open_project_closes_it() {
     let desk = Desk::new("trash-open");
     let teaser = desk.project(&desk.projects().join("Teaser.moshi"), 60);
     let mut harness = started(&desk, Vec::new(), Some(&teaser));
     harness.state_mut().go_home();
     harness.state_mut().trash_project(&teaser);
+    assert!(harness.state_mut().wait_for_trash(Duration::from_secs(10)));
     harness.run();
     assert_eq!(open_path(&harness), None);
     assert!(harness.query_by_label_contains("Back to").is_none());

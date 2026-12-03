@@ -540,6 +540,8 @@ impl Shell {
     /// Draws the whole window. Call once per frame with the window's root
     /// `Ui`; the shell fills the window regardless of that `Ui`'s cursor.
     pub fn show(&mut self, ui: &mut Ui) -> ShellOutput {
+        // A project moved to the Trash since the last frame.
+        self.finish_trashing();
         if self.home.showing {
             return self.show_home(ui);
         }

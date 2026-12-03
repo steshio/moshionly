@@ -8,7 +8,9 @@
 //! goes back, are Home's).
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::{Duration, Instant};
 
 use egui::{Context, Key, Modifiers, RichText, Ui, ViewportCommand};
 use moshionly_render::FontLibrary;
@@ -25,6 +27,14 @@ use crate::{
     theme::Theme,
     widgets::{ButtonKind, ModalFrame, NameEdit, TextButton, Toast, modal_footer},
 };
+
+/// What the thread that moves a project to the Trash tells back.
+struct Trashed {
+    path: PathBuf,
+    /// The name the person knew the project by.
+    name: String,
+    result: Result<(), String>,
+}
 
 /// What the shell keeps for Home.
 pub(super) struct HomeState {
@@ -43,7 +53,13 @@ pub(super) struct HomeState {
     /// The cards' pictures.
     pub thumbnails: Thumbnails,
     /// Where projects and the cache live, the file manager, the Trash.
-    pub desktop: Box<dyn Desktop>,
+    pub desktop: Arc<dyn Desktop>,
+    /// The way back from the threads that move projects to the Trash.
+    trashed: (Sender<Trashed>, Receiver<Trashed>),
+    /// The projects being moved to the Trash right now.
+    moving: Vec<PathBuf>,
+    /// The window, to wake it when a project was moved.
+    ctx: Option<Context>,
     /// A project New made, with what its file held then and the document's
     /// revision: while the window's project is still at that revision and
     /// the file still holds exactly that, nothing was ever done to it, and
@@ -62,7 +78,10 @@ impl HomeState {
             renaming: None,
             trashing: None,
             thumbnails: Thumbnails::new(fonts),
-            desktop: Box::new(NoDesktop),
+            desktop: Arc::new(NoDesktop),
+            trashed: channel(),
+            moving: Vec::new(),
+            ctx: None,
             fresh: None,
         }
     }
@@ -74,7 +93,7 @@ impl Shell {
     /// then new projects stay unsaved and nothing is cached or deleted.
     pub fn set_desktop(&mut self, desktop: Box<dyn Desktop>) {
         self.home.thumbnails.set_cache(desktop.cache_folder());
-        self.home.desktop = desktop;
+        self.home.desktop = Arc::from(desktop);
     }
 
     /// How the window starts: on `project` when one is given and it opens,
@@ -180,6 +199,7 @@ impl Shell {
     /// there.
     pub(super) fn show_home(&mut self, ui: &mut Ui) -> ShellOutput {
         let ctx = ui.ctx().clone();
+        self.home.ctx = Some(ctx.clone());
         // Escape belongs to a menu, a field or a dialog before it means
         // "back".
         let overlay = egui::Popup::is_any_open(&ctx)
@@ -322,6 +342,11 @@ impl Shell {
             HomeAction::Trash(path) => self.home.trashing = Some(path),
             HomeAction::DragWindow | HomeAction::ToggleMaximized => {}
         }
+    }
+
+    /// The name a project's card shows.
+    fn card_name(&self, path: &Path) -> String {
+        name_of(path)
     }
 
     /// Whether `path` is the project open now.
@@ -477,14 +502,66 @@ impl Shell {
     }
 
     /// Moves the project at `path` to the Trash, where it can be put back.
-    /// When it is the open project, it is closed. When the Trash cannot
-    /// take it, nothing is deleted and a message says why. The `assets`
-    /// folder beside it stays: other projects in the folder may use it.
+    /// The Trash is asked on a thread of its own and its answer comes back
+    /// later, as a message (see [`finish_trashing`](Self::finish_trashing)):
+    /// the window is never held up, and nothing shows different meanwhile.
+    /// When it is done, the project leaves the list, and is closed when it
+    /// is the open project. When the Trash cannot take it, nothing is
+    /// deleted and a message says why. The `assets` folder beside it stays:
+    /// other projects in the folder may use it.
     pub fn trash_project(&mut self, path: &Path) {
-        let open = self.is_open(path);
-        match self.home.desktop.trash(path) {
+        if self.home.moving.iter().any(|moving| moving == path) {
+            return;
+        }
+        self.home.moving.push(path.to_owned());
+        let desktop = Arc::clone(&self.home.desktop);
+        let sender = self.home.trashed.0.clone();
+        let ctx = self.home.ctx.clone();
+        let (path, name) = (path.to_owned(), self.card_name(path));
+        let _ = std::thread::Builder::new()
+            .name("trash".to_owned())
+            .spawn(move || {
+                let result = desktop.trash(&path);
+                let _ = sender.send(Trashed { path, name, result });
+                if let Some(ctx) = ctx {
+                    ctx.request_repaint();
+                }
+            });
+    }
+
+    /// Takes what the threads moving projects to the Trash finished with
+    /// since the last frame.
+    pub(super) fn finish_trashing(&mut self) {
+        let done: Vec<Trashed> = self.home.trashed.1.try_iter().collect();
+        for trashed in done {
+            self.trashed(trashed);
+        }
+    }
+
+    /// Waits until every project being moved to the Trash is done, or
+    /// `limit` has passed, and says whether all were. For tests; the window
+    /// never waits.
+    pub fn wait_for_trash(&mut self, limit: Duration) -> bool {
+        let until = Instant::now() + limit;
+        while !self.home.moving.is_empty() {
+            let left = until.saturating_duration_since(Instant::now());
+            match self.home.trashed.1.recv_timeout(left) {
+                Ok(trashed) => self.trashed(trashed),
+                Err(_) => return false,
+            }
+        }
+        true
+    }
+
+    /// One project's move to the Trash is done, or was refused.
+    fn trashed(&mut self, trashed: Trashed) {
+        let Trashed { path, name, result } = trashed;
+        self.home.moving.retain(|moving| *moving != path);
+        let trash = trash_name();
+        match result {
             Ok(()) => {
-                self.settings.forget(path);
+                let open = self.is_open(&path);
+                self.settings.forget(&path);
                 self.settings_changed = true;
                 if open {
                     self.home.fresh = None;
@@ -496,11 +573,14 @@ impl Shell {
                     self.home.back = false;
                 }
                 self.refresh_home();
+                self.toasts
+                    .push(Toast::info(format!("Moved “{name}” to the {trash}.")));
             }
+            Err(why) if why == home::NO_RECYCLE_BIN => self.toasts.push(Toast::error(format!(
+                "Couldn’t move “{name}” to the {trash}. {why}"
+            ))),
             Err(why) => self.toasts.push(Toast::error(format!(
-                "Couldn’t move “{}” to the {}: {}. Nothing was deleted.",
-                name_of(path),
-                trash_name(),
+                "Couldn’t move “{name}” to the {trash}: {}. Nothing was deleted.",
                 why.trim_end_matches('.')
             ))),
         }
