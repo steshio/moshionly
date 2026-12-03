@@ -89,14 +89,17 @@ pub struct ToolGroup {
     /// The tools the tile can show, in menu order. The first shows until
     /// another is chosen.
     pub tools: &'static [Tool],
-    /// The entries below the hairline, which bring in files. One may be a
-    /// tool's command, such as the image tool's, and then the tile shows
-    /// that tool while it is active.
+    /// The entries below the hairline, which bring in files. Choosing one
+    /// opens a file chooser at once and leaves the tool as it was, so the
+    /// tile never shows one of them as the active tool, the image tool's
+    /// entry included.
     pub imports: &'static [CommandId],
 }
 
 impl ToolGroup {
-    /// The shapes, then the image tool and video and sound.
+    /// The shapes, then what brings in an image, and video and sound. The
+    /// image tool asks for its file straight away, so it is an entry of the
+    /// menu and never the tool the tile shows.
     pub const SHAPES: Self = Self {
         name: "Shapes",
         tools: &Tool::SHAPES,
@@ -134,18 +137,19 @@ impl ToolGroup {
         self.entries().count() > 1
     }
 
-    /// Whether `tool` is one of the group's.
+    /// Whether `tool` is one of the group's tools, the ones that can be the
+    /// active tool.
     pub fn holds(&self, tool: Tool) -> bool {
-        self.entries().any(|id| id == tool.command())
+        self.tools.contains(&tool)
     }
 
-    /// The tool the tile shows: `active` when it is one of the group's,
-    /// otherwise `last`, the one chosen from it last, when it is one of its
-    /// tools, and otherwise the first.
+    /// The tool the tile shows: `active` when it is one of the group's
+    /// tools, otherwise `last`, the one chosen from it last, when it is one
+    /// of them, and otherwise the first.
     pub fn shown(&self, active: Tool, last: Tool) -> Tool {
         if self.holds(active) {
             active
-        } else if self.tools.contains(&last) {
+        } else if self.holds(last) {
             last
         } else {
             self.tools[0]
@@ -200,7 +204,7 @@ pub fn tool_bar_rect(canvas: Rect, theme: &Theme) -> Rect {
 /// tool, or an entry of a group's menu.
 ///
 /// `last_shape` is the shape chosen last. The shapes tile shows it unless
-/// the active tool is one of the group's.
+/// the active tool is one of the group's tools.
 pub fn tool_bar(
     ui: &mut Ui,
     canvas: Rect,
@@ -466,7 +470,7 @@ mod tests {
     }
 
     #[test]
-    fn the_shapes_tile_shows_the_last_shape_or_the_active_image_tool() {
+    fn the_shapes_tile_shows_the_last_shape() {
         let shapes = ToolGroup::SHAPES;
         assert_eq!(shapes.shown(Tool::Select, Tool::Rectangle), Tool::Rectangle);
         // Choosing a shape, from the menu or its key, is what the tile shows.
@@ -474,16 +478,16 @@ mod tests {
         // Leaving the shape tool keeps that shape on the tile.
         assert_eq!(shapes.shown(Tool::Select, Tool::Star), Tool::Star);
         assert_eq!(shapes.shown(Tool::Pen, Tool::Star), Tool::Star);
-        // The image tool shows while it is active, then the last shape again.
-        assert_eq!(shapes.shown(Tool::Image, Tool::Star), Tool::Image);
-        assert!(shapes.holds(Tool::Image));
-        assert_eq!(shapes.shown(Tool::Select, Tool::Star), Tool::Star);
         // A remembered tool that is not a shape falls back to the first.
         assert_eq!(shapes.shown(Tool::Text, Tool::Select), Tool::Rectangle);
+        // The image tool is a menu entry that opens a chooser: it is never
+        // the active tool, so it is not what the tile shows or selects.
+        assert!(!shapes.holds(Tool::Image));
+        assert!(shapes.entries().any(|id| id == CommandId::ToolImage));
         // A group of one always shows its tool.
         let pen = ToolGroup::BAR[3];
         assert_eq!(pen.shown(Tool::Select, Tool::Star), Tool::Pen);
-        assert!(pen.holds(Tool::Pen) && !pen.holds(Tool::Image));
+        assert!(pen.holds(Tool::Pen) && !pen.holds(Tool::Rectangle));
     }
 
     #[test]

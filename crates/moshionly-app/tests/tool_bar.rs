@@ -2,6 +2,11 @@
 //! that opens above it, and what choosing from it does, in both layouts.
 //! Driven the way a person would, without a window.
 
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
+
 use egui::{Key, Rect, vec2};
 use egui_kittest::{
     Harness,
@@ -9,6 +14,7 @@ use egui_kittest::{
 };
 use moshionly_agent::SessionHandle;
 use moshionly_app::{
+    dialogs::Dialogs,
     settings::Settings,
     shell::{LayoutStyle, PanelSizes, Shell, ShellLayout, Tool},
     theme,
@@ -80,6 +86,33 @@ fn checked(harness: &Harness<'_, Shell>, label: &str) -> bool {
 fn open_shapes(harness: &mut Harness<'_, Shell>) {
     harness.get_by_label("Shapes").click();
     harness.run();
+}
+
+/// Clicks the menu row called `label`, which is the highest of that name.
+fn pick(harness: &mut Harness<'_, Shell>, label: &str) {
+    let at = all(harness, label)[0].center();
+    harness.hover_at(at);
+    harness.drag_at(at);
+    harness.drop_at(at);
+    harness.run();
+}
+
+/// A file chooser that cancels, counting how often an image was asked for.
+struct CancelsImages(Arc<AtomicUsize>);
+
+impl Dialogs for CancelsImages {
+    fn open_project(&self) -> Option<std::path::PathBuf> {
+        None
+    }
+
+    fn save_project(&self, _suggested_name: &str) -> Option<std::path::PathBuf> {
+        None
+    }
+
+    fn import_images(&self) -> Option<Vec<std::path::PathBuf>> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        None
+    }
 }
 
 /// The labels of the bar's tiles and the shapes caret, left to right.
@@ -269,11 +302,7 @@ fn with_the_timeline_dragged_to_its_limit_the_menu_still_opens_inside_the_window
 fn picking_a_shape_from_the_menu_makes_it_the_tool_and_the_tile() {
     let mut harness = harness(LayoutStyle::Docked);
     open_shapes(&mut harness);
-    let star = all(&harness, "Star")[0].center();
-    harness.hover_at(star);
-    harness.drag_at(star);
-    harness.drop_at(star);
-    harness.run();
+    pick(&mut harness, "Star");
     assert_eq!(harness.state().tool(), Tool::Star);
     assert_eq!(harness.state().shape_tool(), Tool::Star);
     // The menu closed, and the tile shows the star.
@@ -286,6 +315,33 @@ fn picking_a_shape_from_the_menu_makes_it_the_tool_and_the_tile() {
     assert!(harness.query_by_label("Star").is_some());
     open_shapes(&mut harness);
     assert!(checked(&harness, "Star") && !checked(&harness, "Rectangle"));
+}
+
+#[test]
+fn the_image_entry_opens_the_chooser_and_the_tile_keeps_the_last_shape() {
+    let asked = Arc::new(AtomicUsize::new(0));
+    let mut harness = harness(LayoutStyle::Docked);
+    harness
+        .state_mut()
+        .set_dialogs(Box::new(CancelsImages(Arc::clone(&asked))));
+    // Draw an ellipse first, so that the tile shows it.
+    open_shapes(&mut harness);
+    pick(&mut harness, "Ellipse");
+    assert_eq!(harness.state().tool(), Tool::Ellipse);
+    assert!(checked(&harness, "Ellipse"), "the tile is selected");
+
+    // The image entry asks for a file at once. The image tool is never the
+    // active tool, so the tile stays on the ellipse and is no longer the
+    // selected one.
+    open_shapes(&mut harness);
+    assert_eq!(asked.load(Ordering::SeqCst), 0);
+    pick(&mut harness, "Image");
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+    assert_eq!(harness.state().tool(), Tool::Select);
+    assert_eq!(harness.state().shape_tool(), Tool::Ellipse);
+    assert!(harness.query_by_label("Image").is_none(), "no image tile");
+    assert!(!checked(&harness, "Ellipse"), "the tile is not selected");
+    assert!(checked(&harness, "Select"), "select is the tool");
 }
 
 #[test]

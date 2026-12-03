@@ -445,7 +445,7 @@ impl Shell {
     }
 
     /// What the tool bar's shapes tile shows: the active tool when it is
-    /// one of that group's, otherwise the shape chosen last.
+    /// one of the shapes, otherwise the shape chosen last.
     pub fn shape_tool(&self) -> Tool {
         ToolGroup::SHAPES.shown(self.editor.tool, self.shape)
     }
