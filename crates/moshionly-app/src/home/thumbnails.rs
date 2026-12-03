@@ -5,6 +5,9 @@
 //! so the first moment can be empty). Video is left out: no video is
 //! decoded for a thumbnail, with or without `ffmpeg`.
 //!
+//! The same thread reads the project's own name, which a card shows as the
+//! editor does (the file's name until it is read).
+//!
 //! Thumbnails are made one at a time on a thread of their own, only when a
 //! card asks (cards ask while they are on screen), and kept as PNG files in
 //! the app's cache folder under a name made from the project's path and the
@@ -19,7 +22,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant, SystemTime};
 
 use egui::{ColorImage, Context, TextureHandle, TextureOptions};
-use moshionly_core::{NodeType, build, eval, io};
+use moshionly_core::{Document, NodeType, build, eval, io};
 use moshionly_render::{AssetLoader, FontLibrary, RenderOptions, Renderer};
 
 /// The longer side of a thumbnail, in pixels: sharp on a card at twice the
@@ -52,11 +55,13 @@ enum Work {
     Prune { cache: PathBuf, keep: Vec<String> },
 }
 
-/// A thumbnail made, or why it could not be.
+/// A thumbnail made, or why it could not be, and the name the project
+/// reads in its file, when it could be read.
 struct Done {
     path: PathBuf,
     modified: SystemTime,
     picture: Result<ColorImage, String>,
+    name: Option<String>,
 }
 
 /// The thumbnails of the projects on Home, made off the UI thread.
@@ -67,6 +72,8 @@ pub struct Thumbnails {
     worker: Option<(Sender<Work>, Receiver<Done>)>,
     /// What each project's card shows, for the time its file changed.
     known: HashMap<PathBuf, (SystemTime, Thumb)>,
+    /// The name each project reads in its file, as the editor shows it.
+    titles: HashMap<PathBuf, String>,
     /// Cached pictures to remove once the thread is there.
     prune: Option<Work>,
 }
@@ -80,6 +87,7 @@ impl Thumbnails {
             cache: None,
             worker: None,
             known: HashMap::new(),
+            titles: HashMap::new(),
             prune: None,
         }
     }
@@ -108,6 +116,20 @@ impl Thumbnails {
         };
         let _ = self.sender(ctx).send(work);
         Thumb::Waiting
+    }
+
+    /// The name the project at `path` has in its file, as the editor shows
+    /// it: the project's own name, or its file's when it has none. `None`
+    /// until the thumbnail thread has read it (and for a file it cannot
+    /// read): the card shows the file's name then.
+    pub fn title(&self, path: &Path) -> Option<&str> {
+        self.titles.get(path).map(String::as_str)
+    }
+
+    /// Forgets the name read for `path`: it was renamed, and the file's
+    /// name is the project's.
+    pub fn forget_title(&mut self, path: &Path) {
+        self.titles.remove(path);
     }
 
     /// Takes the thumbnails made since the last frame.
@@ -153,6 +175,8 @@ impl Thumbnails {
             keep.iter()
                 .any(|(kept, kept_time)| kept == path && kept_time == time)
         });
+        self.titles
+            .retain(|path, _| keep.iter().any(|(kept, _)| kept == path));
         let Some(cache) = self.cache.clone() else {
             return;
         };
@@ -176,6 +200,14 @@ impl Thumbnails {
         };
         if *time != done.modified {
             return;
+        }
+        match done.name {
+            Some(name) => {
+                self.titles.insert(done.path.clone(), name);
+            }
+            None => {
+                self.titles.remove(&done.path);
+            }
         }
         *thumb = match done.picture {
             Ok(image) => Thumb::Ready(ctx.load_texture(
@@ -220,12 +252,13 @@ fn run(jobs: &Receiver<Work>, done: &Sender<Done>, fonts: &FontLibrary, ctx: &Co
                 modified,
                 cache,
             } => {
-                let picture = cached(cache.as_deref(), &path, modified, fonts);
+                let (picture, name) = make(cache.as_deref(), &path, modified, fonts);
                 if done
                     .send(Done {
                         path,
                         modified,
                         picture,
+                        name,
                     })
                     .is_err()
                 {
@@ -246,27 +279,39 @@ fn file_name(path: &Path, modified: SystemTime) -> String {
     format!("{:016x}.png", hasher.finish())
 }
 
-/// The thumbnail from the cache, or made and put there.
-fn cached(
+/// The thumbnail from the cache, or made and put there, and the name the
+/// project has in its file. The file is read once for both.
+fn make(
     cache: Option<&Path>,
     path: &Path,
     modified: SystemTime,
     fonts: &FontLibrary,
-) -> Result<ColorImage, String> {
+) -> (Result<ColorImage, String>, Option<String>) {
+    let document = io::load(path);
+    let name = document
+        .as_ref()
+        .ok()
+        .map(|document| super::display_name(&document.name, path));
     let file = cache.map(|cache| cache.join(file_name(path, modified)));
     if let Some(file) = &file
         && let Ok(image) = image::open(file)
     {
         let image = image.to_rgba8();
         let size = [image.width() as usize, image.height() as usize];
-        return Ok(ColorImage::from_rgba_unmultiplied(size, image.as_raw()));
+        return (
+            Ok(ColorImage::from_rgba_unmultiplied(size, image.as_raw())),
+            name,
+        );
     }
-    let picture = render_thumbnail(path, fonts)?;
-    if let Some(file) = &file {
+    let picture = match document {
+        Ok(document) => render_document(document, path, fonts),
+        Err(error) => Err(plain(&error.to_string())),
+    };
+    if let (Ok(picture), Some(file)) = (&picture, &file) {
         // A cache that cannot be written only means drawing it again.
-        let _ = write_png(file, &picture);
+        let _ = write_png(file, picture);
     }
-    Ok(picture)
+    (picture, name)
 }
 
 /// Writes `picture` to `file` whole or not at all.
@@ -308,8 +353,19 @@ fn prune(cache: &Path, keep: &[String]) {
 /// Draws the first scene of the project at `path` at the middle of its
 /// length, [`THUMBNAIL_SIZE`] pixels along its longer side, without its
 /// videos. Says why not, in plain words, when the project cannot be read.
+#[cfg(test)]
 pub fn render_thumbnail(path: &Path, fonts: &FontLibrary) -> Result<ColorImage, String> {
-    let mut document = io::load(path).map_err(|error| plain(&error.to_string()))?;
+    let document = io::load(path).map_err(|error| plain(&error.to_string()))?;
+    render_document(document, path, fonts)
+}
+
+/// [`render_thumbnail`] for `document`, read from the file at `path`
+/// (which its pictures are found next to).
+fn render_document(
+    mut document: Document,
+    path: &Path,
+    fonts: &FontLibrary,
+) -> Result<ColorImage, String> {
     let videos: Vec<_> = document
         .nodes()
         .filter(|node| node.node_type() == NodeType::Video)
@@ -389,6 +445,50 @@ mod tests {
         let why = render_thumbnail(Path::new("/nowhere/gone.moshi"), &FontLibrary::bundled())
             .unwrap_err();
         assert!(why.contains("could not read"), "{why}");
+    }
+
+    #[test]
+    fn a_projects_own_name_is_read_with_its_picture() {
+        let root = scratch("title");
+        let named = root.join("Untitled.moshi");
+        let mut document = moshionly_core::Document::new("  Brand motion ");
+        document.name = "  Brand motion ".to_owned();
+        io::save(&document, &named).unwrap();
+        let unnamed = root.join("Draft.moshi");
+        io::save(&moshionly_core::Document::new(""), &unnamed).unwrap();
+        let broken = root.join("broken.moshi");
+        std::fs::write(&broken, "not a project").unwrap();
+        let ctx = Context::default();
+        let mut thumbnails = Thumbnails::new(FontLibrary::bundled());
+        thumbnails.set_cache(Some(root.join("cache")));
+        for file in [&named, &unnamed, &broken] {
+            thumbnails.get(&ctx, file, time_of(file));
+        }
+        // Not read yet: the card shows the file's name.
+        assert_eq!(thumbnails.title(&named), None);
+        assert!(thumbnails.wait(&ctx, Duration::from_secs(60)));
+        assert_eq!(thumbnails.title(&named), Some("Brand motion"));
+        assert_eq!(
+            thumbnails.title(&unnamed),
+            Some("Draft"),
+            "no name of its own"
+        );
+        assert_eq!(thumbnails.title(&broken), None);
+
+        // Read again, with the picture now from the cache.
+        let mut again = Thumbnails::new(FontLibrary::bundled());
+        again.set_cache(Some(root.join("cache")));
+        again.get(&ctx, &named, time_of(&named));
+        assert!(again.wait(&ctx, Duration::from_secs(60)));
+        assert_eq!(again.title(&named), Some("Brand motion"));
+
+        // Renamed, or gone from the list: forgotten.
+        again.forget_title(&named);
+        assert_eq!(again.title(&named), None);
+        thumbnails.retain(&[(unnamed.clone(), time_of(&unnamed))]);
+        assert_eq!(thumbnails.title(&named), None);
+        assert_eq!(thumbnails.title(&unnamed), Some("Draft"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

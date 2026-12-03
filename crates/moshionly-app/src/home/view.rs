@@ -109,7 +109,9 @@ pub fn home_page(ui: &mut Ui, rect: Rect, mut view: HomeView<'_>) -> Vec<HomeAct
             .layout(Layout::top_down(Align::Min)),
     );
     page.set_clip_rect(body.intersect(ui.clip_rect()));
-    let found = matching(view.projects, view.query);
+    let found = matching(view.projects, view.query, |path| {
+        view.thumbnails.title(path).map(str::to_owned)
+    });
     if view.projects.is_empty() {
         page.add_space((body.height() * 0.2).max(theme.space.xxl));
         empty_state(
@@ -412,6 +414,11 @@ fn card(
         .renaming
         .as_ref()
         .is_some_and(|(path, _)| *path == project.path);
+    // The name the editor shows; the file's until it is read.
+    let shown = view
+        .thumbnails
+        .title(&project.path)
+        .map_or_else(|| project.name.clone(), str::to_owned);
     let edited = edited_ago(project.modified, view.now);
     let detail = match &project.folder {
         Some(folder) => format!("{edited} · {folder}"),
@@ -420,11 +427,7 @@ fn card(
 
     let mut response = ui.interact(rect, id, Sense::click());
     // Read as "Teaser, edited 3 hours ago".
-    let spoken = format!(
-        "{}, e{}",
-        project.name,
-        detail.strip_prefix('E').unwrap_or(&detail)
-    );
+    let spoken = format!("{shown}, e{}", detail.strip_prefix('E').unwrap_or(&detail));
     response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &spoken));
     if response.has_focus() {
         // The arrow keys move between cards (see `arrow_target`), not by
@@ -512,7 +515,7 @@ fn card(
             }
         }
     } else {
-        let name = paint::elided(ui, &project.name, theme.body_medium(), c.text, text_width);
+        let name = paint::elided(ui, &shown, theme.body_medium(), c.text, text_width);
         paint::galley_in(&painter, name_line, Align2::LEFT_CENTER, name);
     }
     let detail = paint::elided(ui, &detail, theme.small(), c.text_secondary, text_width);
@@ -522,11 +525,7 @@ fn card(
     if (lit || menu_open) && !renaming {
         let more = ui.interact(more_rect, more_id, Sense::click());
         more.widget_info(|| {
-            WidgetInfo::labeled(
-                Role::Button,
-                true,
-                format!("More options for {}", project.name),
-            )
+            WidgetInfo::labeled(Role::Button, true, format!("More options for {shown}"))
         });
         let fill = if menu_open || more.is_pointer_button_down_on() {
             c.well_pressed
@@ -556,7 +555,7 @@ fn card(
     if response.clicked() && !renaming {
         out.push(HomeAction::Open(Some(project.path.clone())));
     }
-    card_menu(ui, menu_id, more_rect, project, view.renaming, out);
+    card_menu(ui, menu_id, more_rect, project, &shown, view.renaming, out);
 }
 
 /// The card's menu: open, rename, duplicate, show in the file manager,
@@ -566,6 +565,7 @@ fn card_menu(
     menu_id: Id,
     anchor: Rect,
     project: &Project,
+    shown: &str,
     renaming: &mut Option<(PathBuf, NameEdit)>,
     out: &mut Vec<HomeAction>,
 ) {
@@ -590,7 +590,7 @@ fn card_menu(
                 out.push(HomeAction::Open(Some(path.clone())));
             }
             if item(ui, "Rename", icons::PENCIL_SIMPLE).clicked() {
-                *renaming = Some((path.clone(), NameEdit::new(&project.name)));
+                *renaming = Some((path.clone(), NameEdit::new(shown)));
             }
             if item(ui, "Duplicate", icons::COPY).clicked() {
                 out.push(HomeAction::Duplicate(path.clone()));

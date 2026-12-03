@@ -87,6 +87,17 @@ impl Desk {
         path.to_owned()
     }
 
+    /// A project file at `path` that has the name `name` of its own, which
+    /// is not its file's, last changed `age` seconds ago.
+    fn named_project(&self, path: &Path, name: &str, age: u64) -> PathBuf {
+        self.project(path, age);
+        let mut document = io::load(path).unwrap();
+        document.name = name.to_owned();
+        io::save(&document, path).unwrap();
+        self.age(path, age);
+        path.to_owned()
+    }
+
     /// Makes the file at `path` look last changed `age` seconds ago.
     fn age(&self, path: &Path, age: u64) {
         let file = std::fs::File::options().write(true).open(path).unwrap();
@@ -883,12 +894,19 @@ fn thumbnails_arrive_and_a_save_draws_them_again() {
     };
     let before = pictures(&cache);
     assert_eq!(before.len(), 1, "one picture: the broken file has none");
-    // The broken project says why on its card.
+    // The broken project has its card too (what it says is in
+    // `a_card_with_no_picture_says_why_on_hover_in_plain_words`). The demo
+    // card shows the name the demo has in its file, not its file's.
     assert!(harness.query_by_label_contains("Broken, edited").is_some());
+    assert!(
+        harness
+            .query_by_label_contains("Launch day, edited")
+            .is_some()
+    );
 
     // Opened, changed and saved: Home draws it again and forgets the old
     // picture.
-    click_card(&mut harness, "Demo");
+    click_card(&mut harness, "Launch day");
     change(&mut harness);
     shortcut(&mut harness, Modifiers::COMMAND, Key::S);
     harness.state_mut().go_home();
@@ -1443,4 +1461,74 @@ fn going_home_closes_the_name_fields_of_the_editor() {
     assert!(harness.state().is_renaming_scene());
     harness.state_mut().go_home();
     assert!(!harness.state().is_renaming_scene());
+}
+
+#[test]
+fn a_card_shows_the_name_the_editor_shows() {
+    let desk = Desk::new("card-names");
+    let file = desk.named_project(&desk.projects().join("Untitled.moshi"), "Brand motion", 60);
+    let mut harness = started(&desk, Vec::new(), Some(&file));
+    assert_eq!(harness.state().project_name(), "Brand motion");
+    harness.state_mut().go_home();
+    harness.run();
+    let ctx = harness.ctx.clone();
+    assert!(
+        harness
+            .state_mut()
+            .wait_for_home_pictures(&ctx, Duration::from_secs(60))
+    );
+    harness.run();
+    // The card, its screen reader name and the way back say one name.
+    assert!(
+        harness
+            .query_by_label_contains("Brand motion, edited")
+            .is_some()
+    );
+    assert!(harness.query_by_label("Back to Brand motion").is_some());
+    assert!(
+        harness
+            .query_by_label_contains("Untitled, edited")
+            .is_none()
+    );
+
+    // It is found by that name, and by its file's.
+    harness.get_by_label("Search projects").click();
+    harness.run();
+    type_keys(&mut harness, "brand");
+    assert!(
+        harness
+            .query_by_label_contains("Brand motion, edited")
+            .is_some()
+    );
+    shortcut(&mut harness, Modifiers::COMMAND, Key::A);
+    type_keys(&mut harness, "untitled");
+    assert!(
+        harness
+            .query_by_label_contains("Brand motion, edited")
+            .is_some()
+    );
+    shortcut(&mut harness, Modifiers::COMMAND, Key::A);
+    type_keys(&mut harness, "zzz");
+    assert!(harness.query_by_label_contains(", edited").is_none());
+    shortcut(&mut harness, Modifiers::COMMAND, Key::A);
+    press(&mut harness, Key::Backspace);
+
+    // Renaming starts from the name on the card. Typing the file's name
+    // is a change: it makes the name inside the file the same.
+    card_menu(&mut harness, "Brand motion", "Rename");
+    assert_eq!(
+        harness.get_by_label("Project name").value().as_deref(),
+        Some("Brand motion")
+    );
+    shortcut(&mut harness, Modifiers::COMMAND, Key::A);
+    type_keys(&mut harness, "Untitled");
+    press(&mut harness, Key::Enter);
+    assert!(!harness.state().is_renaming_card());
+    assert_eq!(io::load(&file).unwrap().name, "Untitled");
+    assert_eq!(harness.state().project_name(), "Untitled");
+    assert!(
+        harness
+            .query_by_label_contains("Untitled, edited")
+            .is_some()
+    );
 }

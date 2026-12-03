@@ -310,7 +310,7 @@ impl Shell {
             HomeAction::Open(path) => self.request(FileAction::Open(path)),
             HomeAction::Back => self.leave_home(),
             HomeAction::Rename(path, name) => {
-                let unchanged = name.trim() == name_of(&path);
+                let unchanged = name.trim() == self.card_name(&path);
                 match if unchanged {
                     Ok(())
                 } else {
@@ -329,7 +329,7 @@ impl Shell {
                 if let Err(why) = self.home.desktop.reveal(&path) {
                     self.toasts.push(Toast::error(format!(
                         "Couldn’t show “{}”: {}.",
-                        name_of(&path),
+                        self.card_name(&path),
                         why.trim_end_matches('.')
                     )));
                 }
@@ -344,9 +344,13 @@ impl Shell {
         }
     }
 
-    /// The name a project's card shows.
+    /// The name a project's card shows: the one the editor shows, as read
+    /// from its file, and the file's name until it has been.
     fn card_name(&self, path: &Path) -> String {
-        name_of(path)
+        self.home
+            .thumbnails
+            .title(path)
+            .map_or_else(|| name_of(path), str::to_owned)
     }
 
     /// Whether `path` is the project open now.
@@ -402,6 +406,10 @@ impl Shell {
     /// The recent list and Home follow a project file renamed from `from`
     /// to `to`.
     fn follow_rename(&mut self, from: &Path, to: &Path) {
+        // The file's name is the project's now, until the thumbnail thread
+        // reads it again.
+        self.home.thumbnails.forget_title(from);
+        self.home.thumbnails.forget_title(to);
         // Named by the person: no longer an empty project New made.
         if self
             .home
@@ -461,7 +469,7 @@ impl Shell {
         let mut answer = None;
         let shown = ModalFrame::new(&title).width(400.0).show(ctx, |ui| {
             ui.label(
-                RichText::new(format!("Move “{}” to the {trash}?", name_of(&path)))
+                RichText::new(format!("Move “{}” to the {trash}?", self.card_name(&path)))
                     .font(theme.body())
                     .color(theme.color.text),
             );

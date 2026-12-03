@@ -61,6 +61,18 @@ pub fn name_of(path: &Path) -> String {
         .unwrap_or_default()
 }
 
+/// The name of the project in the file at `path` whose own name is
+/// `document_name`, as the editor shows it: the project's own name when it
+/// has one, and its file's otherwise.
+pub fn display_name(document_name: &str, path: &Path) -> String {
+    let own = document_name.trim();
+    if own.is_empty() {
+        name_of(path)
+    } else {
+        own.to_owned()
+    }
+}
+
 /// The projects Home lists: every project file in `projects` (the
 /// Projects folder, if there is one) and those of `recent` that are still
 /// there, each once, the most recently changed first. Reading the folder
@@ -121,13 +133,26 @@ pub fn list_projects(projects: Option<&Path>, recent: &[PathBuf]) -> Vec<Project
 }
 
 /// The projects whose name contains every word of `query`, in any case.
-pub fn matching<'a>(projects: &'a [Project], query: &str) -> Vec<&'a Project> {
+/// A project is found by its file's name and by the name it has in its file
+/// (`title`, when that is known), as its card shows it.
+pub fn matching<'a>(
+    projects: &'a [Project],
+    query: &str,
+    title: impl Fn(&Path) -> Option<String>,
+) -> Vec<&'a Project> {
     let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+    if words.is_empty() {
+        return projects.iter().collect();
+    }
     projects
         .iter()
         .filter(|project| {
-            let name = project.name.to_lowercase();
-            words.iter().all(|word| name.contains(word.as_str()))
+            let mut names = project.name.to_lowercase();
+            if let Some(title) = title(&project.path) {
+                names.push(' ');
+                names.push_str(&title.to_lowercase());
+            }
+            words.iter().all(|word| names.contains(word.as_str()))
         })
         .collect()
 }
@@ -417,7 +442,7 @@ mod tests {
             named("Teaser v2"),
         ];
         let found = |query: &str| -> Vec<String> {
-            matching(&all, query)
+            matching(&all, query, |_| None)
                 .iter()
                 .map(|p| p.name.clone())
                 .collect()
@@ -426,6 +451,29 @@ mod tests {
         assert_eq!(found("tea v2"), ["Teaser v2"]);
         assert_eq!(found("  "), ["Launch teaser", "Logo sting", "Teaser v2"]);
         assert!(found("nothing like it").is_empty());
+        // A project is found by the name it has in its file too.
+        let title = |path: &Path| {
+            (path == Path::new("/p/Logo sting.moshi")).then(|| "Brand motion".to_owned())
+        };
+        let by_title = |query: &str| -> Vec<String> {
+            matching(&all, query, title)
+                .iter()
+                .map(|p| p.name.clone())
+                .collect()
+        };
+        assert_eq!(by_title("BRAND"), ["Logo sting"]);
+        assert_eq!(by_title("logo motion"), ["Logo sting"]);
+        assert_eq!(by_title("teaser"), ["Launch teaser", "Teaser v2"]);
+        assert!(by_title("brand teaser").is_empty());
+    }
+
+    #[test]
+    fn a_project_is_named_as_the_editor_names_it() {
+        let file = Path::new("/p/Untitled.moshi");
+        assert_eq!(display_name("Brand motion", file), "Brand motion");
+        assert_eq!(display_name("  Brand motion ", file), "Brand motion");
+        assert_eq!(display_name("", file), "Untitled");
+        assert_eq!(display_name("   ", file), "Untitled");
     }
 
     #[test]
