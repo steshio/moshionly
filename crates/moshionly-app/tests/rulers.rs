@@ -2,8 +2,11 @@
 //! between runs, and in the right place whichever way the panels are laid
 //! out.
 
-use egui::{Key, Modifiers, Rect, vec2};
-use egui_kittest::{Harness, kittest::Queryable as _};
+use egui::{Key, Modifiers, Rect, accesskit::Toggled, vec2};
+use egui_kittest::{
+    Harness,
+    kittest::{NodeT as _, Queryable as _},
+};
 use moshionly_agent::SessionHandle;
 use moshionly_app::{
     commands::{Category, CommandId, CommandRegistry},
@@ -174,4 +177,46 @@ fn show_guides_reads_as_the_key_it_is() {
         CommandId::ShowGuides.shortcut_label().as_deref(),
         Some(shortcut)
     );
+}
+
+/// Opens the main menu on its View commands, and says whether the check
+/// marks of Show rulers, Show guides and Lock guides are on.
+fn view_checks(harness: &mut Harness<'_, Shell>) -> [bool; 3] {
+    if harness.query_by_label("Show rulers").is_none() {
+        harness.get_by_label_contains("Main menu:").click();
+        harness.run();
+        let view = harness.get_by_label("View").rect().center();
+        harness.hover_at(view);
+        harness.run();
+    }
+    ["Show rulers", "Show guides", "Lock guides"].map(|name| {
+        harness
+            .get_by_label(name)
+            .accesskit_node()
+            .toggled()
+            .expect("the row has a check mark")
+            == Toggled::True
+    })
+}
+
+#[test]
+fn the_view_menu_checks_show_what_is_on_and_follow_the_commands() {
+    let mut harness = harness(Settings::default());
+    // Rulers start off, guides start shown and unlocked.
+    assert_eq!(view_checks(&mut harness), [false, true, false]);
+
+    for (key, modifiers, now) in [
+        (Key::R, Modifiers::SHIFT, [true, true, false]),
+        (Key::Semicolon, Modifiers::COMMAND, [true, false, false]),
+    ] {
+        harness.key_press(Key::Escape);
+        harness.run();
+        harness.key_press_modifiers(modifiers, key);
+        harness.run();
+        assert_eq!(view_checks(&mut harness), now);
+    }
+    // Locking has no key: it is chosen in the menu itself.
+    harness.get_by_label("Lock guides").click();
+    harness.run();
+    assert_eq!(view_checks(&mut harness), [true, false, true]);
 }
