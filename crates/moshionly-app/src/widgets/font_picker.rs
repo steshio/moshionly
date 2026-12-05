@@ -534,14 +534,25 @@ impl<'a> FontPicker<'a> {
             .max_height(MAX_LIST_HEIGHT)
             .auto_shrink([false, true]);
         if state.reveal {
-            // Keep the highlighted row in view; at the start, a little way
-            // down so that the family in use has some of the list above it.
-            let top = highlighted.unwrap_or(0) as f32 * ROW_HEIGHT;
+            // Keep the highlighted row in view.
+            let row = highlighted.unwrap_or(0);
+            let top = row as f32 * ROW_HEIGHT;
+            // Going up, the heading above the family comes into view with it.
+            let first = match row.checked_sub(1).and_then(|above| rows.get(above)) {
+                Some(Row::Heading(_)) => top - ROW_HEIGHT,
+                _ => top,
+            };
             let mut offset = state.offset;
             if fresh {
-                offset = (top - view / 3.0).max(0.0);
-            } else if top < offset {
-                offset = top;
+                // From the top, unless the family in use is lower than the
+                // first screenful.
+                offset = if top + ROW_HEIGHT <= view {
+                    0.0
+                } else {
+                    (top - view / 3.0).max(0.0)
+                };
+            } else if first < offset {
+                offset = first;
             } else if top + ROW_HEIGHT > offset + view {
                 offset = top + ROW_HEIGHT - view;
             }
