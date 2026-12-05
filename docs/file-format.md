@@ -748,6 +748,8 @@ The outline of a layer.
 | `position` | `"inside"`, `"center"` or `"outside"` | `"center"` | Whether the outline sits inside, on, or outside the edge. |
 | `cap` | `"butt"`, `"round"` or `"square"` | `"butt"` | Shape of the ends of open paths. |
 | `join` | `"miter"`, `"round"` or `"bevel"` | `"miter"` | Shape of corners. |
+| `start_style` | [end_style](#end_style) | `"none"` | What is drawn at the first anchor of every open path: nothing, or an arrowhead or a marker. Its size follows `width`. |
+| `end_style` | [end_style](#end_style) | `"none"` | What is drawn at the last anchor of every open path. |
 
 #### `stroke_position`
 
@@ -778,6 +780,20 @@ The shape of a stroke's corners.
 | `"miter"` | A sharp corner. |
 | `"round"` | A rounded corner. |
 | `"bevel"` | A corner cut off flat. |
+
+#### `end_style`
+
+What is drawn at one end of an open stroked path, on top of its `cap`. Every style is drawn in the stroke's paint and scales with the stroke's width: its size is four times the width. The tip or centre sits on the end point of the path.
+
+| Value | Meaning |
+|---|---|
+| `"none"` | Nothing: the stroke ends as its `cap` says. |
+| `"line_arrow"` | An open arrowhead: two short lines meeting at the end point. |
+| `"triangle_arrow"` | A filled triangle that points away from the path. |
+| `"reversed_triangle"` | A filled triangle that points back along the path: its flat side is at the end point. |
+| `"circle"` | A filled circle centred on the end point. |
+| `"square"` | A filled square centred on the end point and turned with the path. |
+| `"diamond"` | A filled diamond centred on the end point. |
 
 #### `corner_radius`
 

@@ -343,7 +343,9 @@ fn intersection(a: &Rect, b: &Rect) -> Option<Rect> {
 mod tests {
     use super::*;
     use crate::{AssetLoader, Renderer};
-    use moshionly_core::model::{BlendMode, Font, Shadow, StrokeCap, StrokePosition, TextAlign};
+    use moshionly_core::model::{
+        BlendMode, EndStyle, Font, Shadow, StrokeCap, StrokePosition, TextAlign,
+    };
     use moshionly_core::scene::{ScenePaint, TextContent, TextStyle, TextUnit};
     use moshionly_core::{Color, NodeId};
 
@@ -390,6 +392,8 @@ mod tests {
             position,
             cap: StrokeCap::Butt,
             join: StrokeJoin::Miter,
+            start_style: EndStyle::None,
+            end_style: EndStyle::None,
         })
     }
 

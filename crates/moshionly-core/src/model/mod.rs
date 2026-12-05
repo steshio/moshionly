@@ -30,8 +30,8 @@ pub use layer::{
 pub use media::{Audio, ClipTiming, VideoLayer};
 pub use node::{Family, Node, NodeData, NodeType};
 pub use paint::{
-    BlendMode, CornerRadius, Gradient, GradientStop, LinearGradient, Paint, RadialGradient, Shadow,
-    Stroke, StrokeCap, StrokeJoin, StrokePosition,
+    BlendMode, CornerRadius, EndStyle, Gradient, GradientStop, LinearGradient, Paint,
+    RadialGradient, Shadow, Stroke, StrokeCap, StrokeJoin, StrokePosition,
 };
 pub use path::{Anchor, FillRule, PathData, Subpath};
 pub use text::{AutoSize, Font, TextAlign, TextCase, VerticalAlign};

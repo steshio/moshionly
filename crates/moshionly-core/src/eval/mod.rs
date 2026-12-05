@@ -881,6 +881,8 @@ fn stroke(stroke: Option<&Stroke>, width: f64, height: f64) -> Option<SceneStrok
         position: stroke.position,
         cap: stroke.cap,
         join: stroke.join,
+        start_style: stroke.start_style,
+        end_style: stroke.end_style,
     })
 }
 

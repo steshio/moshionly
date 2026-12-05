@@ -127,7 +127,7 @@ mod tests {
     use super::*;
     use crate::draw::geometry;
     use moshionly_core::Color;
-    use moshionly_core::model::{Anchor, FillRule, PathData, Subpath};
+    use moshionly_core::model::{Anchor, EndStyle, FillRule, PathData, Subpath};
     use moshionly_core::scene::ScenePaint;
 
     fn stroke(width: f64, position: StrokePosition) -> SceneStroke {
@@ -137,6 +137,8 @@ mod tests {
             position,
             cap: StrokeCap::Butt,
             join: StrokeJoin::Miter,
+            start_style: EndStyle::None,
+            end_style: EndStyle::None,
         }
     }
 

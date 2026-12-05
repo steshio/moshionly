@@ -751,6 +751,7 @@ mod tests {
                 "StrokePosition",
                 "StrokeCap",
                 "StrokeJoin",
+                "EndStyle",
                 "CornerRadius"
             ]
         );
