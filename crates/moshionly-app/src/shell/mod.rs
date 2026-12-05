@@ -2497,7 +2497,8 @@ mod tests {
             ]}"##,
         )
         .unwrap();
-        let chosen: [(&str, fn(&mut Shell)); 2] = [
+        type Choose = fn(&mut Shell);
+        let chosen: [(&str, Choose); 2] = [
             ("the Sound row", |shell| {
                 shell.timeline_event(TimelineEvent::GroupClicked {
                     key: Key::new(SOUND_GROUP),
