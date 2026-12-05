@@ -1026,3 +1026,61 @@ fn the_menu_works_in_the_floating_layout_and_covers_its_panels_too() {
     assert!(!listed(&harness, "Cut"), "the menu closed");
     assert_eq!(selection(&harness), [NodeId::from("card")]);
 }
+
+#[test]
+fn a_menu_taller_than_the_window_scrolls_to_its_last_line() {
+    let mut harness = harness_in(Settings::default(), vec2(1440.0, 500.0));
+    let at = screen(&harness, pos2(400.0, 500.0));
+    right_click(&mut harness, at);
+    assert!(listed(&harness, "Cut"));
+    // The menu is no taller than the window.
+    let top = harness.get_by_label("Cut").rect();
+    assert!(top.bottom() < 500.0, "{top:?}");
+    // The last line is further down than the window shows: scroll to it.
+    assert!(harness.get_by_label("Rename layer").rect().top() > 500.0);
+    harness.hover_at(top.center());
+    for _ in 0..4 {
+        harness.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(0.0, -400.0),
+            modifiers: Modifiers::NONE,
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+        });
+        harness.run_steps(3);
+    }
+    let last = harness.get_by_label("Rename layer").rect();
+    assert!(last.bottom() <= 500.0, "still out of sight: {last:?}");
+    choose(&mut harness, "Rename layer");
+    harness.get_by_label("Layer name");
+}
+
+#[test]
+fn a_shortcut_while_the_menu_is_open_works_on_the_selection_and_closes_it() {
+    let mut harness = harness();
+    let at = on_card(&harness);
+    right_click(&mut harness, at);
+    assert!(listed(&harness, "Cut"));
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::D);
+    harness.run_steps(6);
+    assert!(!listed(&harness, "Cut"), "the menu closed");
+    assert_eq!(undo_label(&harness).as_deref(), Some("Undo Duplicate"));
+    let cards = layers_of(&harness, &NodeId::from("scene")).len();
+    assert_eq!(cards, 2);
+}
+
+#[test]
+fn paste_here_from_the_palette_pastes_in_the_middle_of_the_view() {
+    let mut harness = harness();
+    copy_the_card(&mut harness);
+    let layers = harness.state().editor().document().len();
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::K);
+    harness.run();
+    assert!(harness.state_mut().palette_mut().is_open());
+    harness.event(egui::Event::Text("Paste here".to_owned()));
+    harness.run_steps(4);
+    harness.key_press(Key::Enter);
+    harness.run_steps(6);
+    assert!(harness.state().editor().document().len() > layers);
+    assert_eq!(undo_label(&harness).as_deref(), Some("Undo Paste here"));
+}
