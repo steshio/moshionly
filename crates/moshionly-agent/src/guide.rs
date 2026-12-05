@@ -66,6 +66,22 @@ that value before it starts too, which is how a fade_in at 800 ms keeps its laye
 until then. scale values multiply the resting scale; opacity, sizes, colours, radii and blur are \
 absolute.
 
+# Repeating
+Any animation with a length can play more than once: \"repeat\" is how many times it plays in \
+all (2, 3, ...) or \"forever\" for until the artboard ends, \"alternate\": true makes every \
+other play run backwards (with its easing), and \"repeat_gap\" is a pause in milliseconds \
+between plays. start and end describe the first play. Use them for loops instead of adding the \
+same animation again and again: a spinner is a rotate to 360 with repeat \"forever\" and a \
+linear easing; a pulse is a scale to 1.1 with alternate and repeat 6; a floating icon is a move \
+to y -16 with alternate and repeat \"forever\". move and rotate carry on from where the play \
+before ended (a rotate to 360 that plays 3 times turns 1080), unless alternate is on, which \
+swings them back and forth between the two ends; every other kind starts over in each play. \
+Text animations and counters play again as a whole. The first play keeps its place in the \
+order of starts, so an animation that starts later on the same property takes over and the loop \
+does not come back: loop a property that nothing else animates, or put the layer in a group \
+and loop the group. A forever loop needs no extra duration; the artboard's own duration still ends the \
+animation. evaluate and screenshot show the repeats.
+
 # Units
 Pixels; degrees, clockwise; milliseconds from the start of the artboard; opacity 0 to 100; \
 colours \"#RRGGBB\" or \"#RRGGBBAA\". An easing is {\"type\": ..., \"intensity\": 0 to 100}: \
@@ -243,6 +259,8 @@ mod tests {
             "glow",
             "noise",
             "directional_blur",
+            "repeat_gap",
+            "alternate",
             "Be brief",
         ] {
             assert!(GUIDE.contains(topic), "the guide does not mention {topic}");

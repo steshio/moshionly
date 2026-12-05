@@ -564,6 +564,43 @@ fn warnings_point_at_things_nobody_will_see() {
 }
 
 #[test]
+fn a_repeating_animation_is_added_checked_and_warned_about_by_its_last_play() {
+    let tools = demo_tools();
+    // Three plays of 500 ms from 3000 end at 4500, after the timeline's 4000.
+    let result = apply(
+        &tools,
+        json!([{ "op": "add", "node": {
+            "type": "rotate", "target": "badge", "start": 3000, "end": 3500, "to": 90,
+            "repeat": 3, "alternate": true, "repeat_gap": 0 } }]),
+    );
+    let warnings = result["warnings"].to_string();
+    assert!(warnings.contains("ends at 4500 ms"), "{warnings}");
+    let spin = result["created"][0]["id"].as_str().unwrap().to_owned();
+    assert_eq!(field(&tools, &spin, "repeat"), json!(3));
+    assert_eq!(field(&tools, &spin, "alternate"), json!(true));
+
+    // Forever has no last play: the first one has to fit, and does.
+    let result = apply(
+        &tools,
+        json!([{ "op": "update", "id": spin, "set": { "repeat": "forever", "end": 3600 } }]),
+    );
+    assert!(!result.to_string().contains("ends at"), "{result}");
+    assert_eq!(field(&tools, &spin, "repeat"), json!("forever"));
+    // A repeat that is not a count says what it can be.
+    let error = refused(
+        &tools,
+        json!([{ "op": "update", "id": spin, "set": { "repeat": "often" } }]),
+    );
+    assert!(error.to_string().contains("forever"), "{error}");
+    let error = refused(
+        &tools,
+        json!([{ "op": "update", "id": spin, "set": { "repeat": 0 } }]),
+    );
+    assert!(error.to_string().contains("at least once"), "{error}");
+    assert_eq!(field(&tools, &spin, "repeat"), json!("forever"));
+}
+
+#[test]
 fn a_dry_run_checks_without_applying() {
     let tools = demo_tools();
     let before = document(&tools);
