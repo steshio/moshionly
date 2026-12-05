@@ -125,6 +125,11 @@ fn click(harness: &mut Harness<'_, Shell>, at: Pos2) {
     harness.run_steps(6);
 }
 
+/// Whether the line or button called `label` is greyed out.
+fn greyed(harness: &Harness<'_, Shell>, label: &str) -> bool {
+    harness.get_by_label(label).accesskit_node().is_disabled()
+}
+
 /// The line of an open menu called `label` that is nearest `near`: the
 /// buttons at the top of the Design tab have the same names as the lines of
 /// the menus.
@@ -292,6 +297,84 @@ fn the_shortcuts_do_nothing_while_a_number_field_is_being_typed_in() {
     }
     assert_eq!(at(&harness, "r2"), (300.0, 220.0));
     assert_eq!(undo_label(&harness), None);
+}
+
+#[test]
+fn the_buttons_at_the_top_of_the_design_tab_line_layers_up() {
+    let mut harness = row(&["r1", "r2", "r3"]);
+    harness.get_by_label("Align right").click();
+    harness.run_steps(6);
+    assert_eq!(at(&harness, "r1"), (700.0, 100.0));
+    assert_eq!(at(&harness, "r2"), (740.0, 220.0));
+    assert_eq!(undo_label(&harness).as_deref(), Some("Undo Align right"));
+    for name in [
+        "Align left",
+        "Align horizontal center",
+        "Align top",
+        "Align vertical center",
+        "Align bottom",
+    ] {
+        assert!(!greyed(&harness, name), "{name}");
+    }
+}
+
+#[test]
+fn the_row_is_not_there_for_scenes_and_has_nothing_to_do_with_nothing_selected() {
+    let mut harness = row(&["scene"]);
+    assert!(harness.query_by_label("Align left").is_none());
+    select(&mut harness, &[]);
+    assert!(harness.query_by_label("Align left").is_none());
+    // A layer: it is there.
+    select(&mut harness, &["r1"]);
+    assert!(harness.query_by_label("Align left").is_some());
+}
+
+#[test]
+fn the_more_menu_spaces_out_and_greys_out_what_cannot_run_saying_why() {
+    // One layer: it can be lined up, not spaced out.
+    let mut harness = row(&["r1"]);
+    harness.get_by_label("Space out and tidy up").click();
+    harness.run_steps(6);
+    assert!(greyed(&harness, "Distribute horizontal spacing"));
+    assert!(greyed(&harness, "Tidy up"));
+    let line = harness
+        .get_by_label("Distribute vertical spacing")
+        .rect()
+        .center();
+    harness.hover_at(line);
+    harness.run_steps(40);
+    assert!(
+        harness
+            .query_by_label("Select three or more layers to space out.")
+            .is_some(),
+        "the reason"
+    );
+
+    // Three: the line runs.
+    let mut harness = row(&["r1", "r2", "r3"]);
+    harness.get_by_label("Space out and tidy up").click();
+    harness.run_steps(6);
+    harness
+        .get_by_label("Distribute horizontal spacing")
+        .click();
+    harness.run_steps(6);
+    assert_eq!(at(&harness, "r2"), (420.0, 220.0));
+}
+
+#[test]
+fn a_disabled_button_says_what_it_needs() {
+    let mut harness = row(&["r4"]);
+    // Only a locked layer is selected.
+    assert!(greyed(&harness, "Align left"));
+    let button = harness.get_by_label("Align left").rect().center();
+    harness.hover_at(button);
+    harness.run_steps(40);
+    assert!(
+        harness
+            .query_by_label("Align left. Unlock the layers to move them.")
+            .is_some(),
+        "the reason"
+    );
 }
 
 #[test]

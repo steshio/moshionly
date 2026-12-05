@@ -1606,6 +1606,7 @@ impl Shell {
                     ui,
                     &mut self.inspector,
                     &mut self.editor,
+                    &self.commands,
                     canvas_gesture,
                 ),
                 chat: None,

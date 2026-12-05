@@ -9,6 +9,7 @@
 
 mod action;
 mod animate;
+mod arrange;
 mod component;
 mod design;
 mod easing;
@@ -24,7 +25,7 @@ use egui::{RichText, ScrollArea, Ui};
 use moshionly_core::{Document, Edit};
 
 use crate::{
-    commands::CommandId,
+    commands::{CommandId, CommandRegistry},
     editor::{
         Editor,
         describe::{display_name, type_label},
@@ -190,6 +191,8 @@ pub(super) struct Bind<'a> {
     editor: &'a mut Editor,
     state: &'a mut InspectorState,
     out: &'a mut InspectorOutput,
+    /// Which commands can run, for the buttons that ask for one.
+    commands: &'a CommandRegistry,
 }
 
 impl Bind<'_> {
@@ -355,11 +358,12 @@ pub(super) fn tab_strip(ui: &mut Ui, shown: PanelTab) -> Option<PanelTab> {
 
 /// Draws the inspector for the selection, under the tab strip.
 /// `canvas_gesture` says that the canvas holds an undo step open (a drag,
-/// or text being added).
+/// or text being added); `commands` is which commands can run.
 pub(super) fn inspector(
     ui: &mut Ui,
     state: &mut InspectorState,
     editor: &mut Editor,
+    commands: &CommandRegistry,
     canvas_gesture: bool,
 ) -> InspectorOutput {
     let theme = Theme::of(ui);
@@ -386,6 +390,7 @@ pub(super) fn inspector(
                         editor,
                         state,
                         out: &mut out,
+                        commands,
                     };
                     media::sound_only(ui, &mut bind);
                     divider(ui);
@@ -425,6 +430,7 @@ pub(super) fn inspector(
                 editor,
                 state,
                 out: &mut out,
+                commands,
             };
             let inspected = Inspected::new(&document, &ids);
             match bind.state.tab {
