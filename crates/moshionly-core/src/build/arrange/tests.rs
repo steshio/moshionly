@@ -350,6 +350,143 @@ fn what_cannot_be_lined_up_is_refused_with_the_reason() {
     );
 }
 
+/// Four rects in a row, unevenly spaced. Each is 100 wide, except "b", 50.
+fn row() -> Document {
+    document(json!([
+        { "id": "ab", "type": "artboard", "width": 1000, "height": 600 },
+        { "id": "a", "parent": "ab", "type": "rect", "x": 0, "y": 10, "width": 100, "height": 60 },
+        { "id": "b", "parent": "ab", "type": "rect", "x": 130, "y": 200, "width": 50, "height": 60 },
+        { "id": "c", "parent": "ab", "type": "rect", "x": 400, "y": 300, "width": 100, "height": 60 },
+        { "id": "d", "parent": "ab", "type": "rect", "x": 700, "y": 500, "width": 100, "height": 60 }
+    ]))
+}
+
+#[test]
+fn distribute_makes_the_gaps_equal_and_keeps_the_outermost_two() {
+    let document = row();
+    // 0 to 800 holds 350 of layers: three gaps of 150.
+    let edits = distribute(&document, &ids(&["a", "b", "c", "d"]), Axis::Horizontal).unwrap();
+    let done = applied(&document, &edits);
+    at_is(&done, "a", 0.0, 10.0);
+    at_is(&done, "b", 250.0, 200.0);
+    at_is(&done, "c", 450.0, 300.0);
+    at_is(&done, "d", 700.0, 500.0);
+    // Only "b" and "c" had to move, and only across.
+    assert_eq!(edits.len(), 2);
+    // The order they were listed in does not matter.
+    let shuffled = distribute(&document, &ids(&["d", "b", "a", "c"]), Axis::Horizontal).unwrap();
+    assert_eq!(applied(&document, &shuffled), done);
+    // Done already: nothing more to do.
+    assert!(
+        distribute(&done, &ids(&["a", "b", "c", "d"]), Axis::Horizontal)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn distribute_down_spaces_by_the_tops_and_bottoms() {
+    let document = document(json!([
+        { "id": "ab", "type": "artboard", "width": 600, "height": 1000 },
+        { "id": "a", "parent": "ab", "type": "rect", "x": 10, "y": 0, "width": 60, "height": 100 },
+        { "id": "b", "parent": "ab", "type": "rect", "x": 200, "y": 130, "width": 60, "height": 50 },
+        { "id": "c", "parent": "ab", "type": "rect", "x": 300, "y": 400, "width": 60, "height": 100 },
+        { "id": "d", "parent": "ab", "type": "rect", "x": 500, "y": 700, "width": 60, "height": 100 }
+    ]));
+    let edits = distribute(&document, &ids(&["a", "b", "c", "d"]), Axis::Vertical).unwrap();
+    let done = applied(&document, &edits);
+    at_is(&done, "b", 200.0, 250.0);
+    at_is(&done, "c", 300.0, 450.0);
+    at_is(&done, "a", 10.0, 0.0);
+    at_is(&done, "d", 500.0, 700.0);
+}
+
+#[test]
+fn distribute_takes_layers_in_the_order_of_their_middles() {
+    // Listed, and in the tree, in another order than they sit.
+    let document = document(json!([
+        { "id": "ab", "type": "artboard", "width": 1000, "height": 600 },
+        { "id": "far", "parent": "ab", "type": "rect", "x": 900, "y": 0, "width": 100, "height": 50 },
+        { "id": "near", "parent": "ab", "type": "rect", "x": 0, "y": 0, "width": 100, "height": 50 },
+        { "id": "mid", "parent": "ab", "type": "rect", "x": 100, "y": 0, "width": 100, "height": 50 }
+    ]));
+    let edits = distribute(&document, &ids(&["far", "near", "mid"]), Axis::Horizontal).unwrap();
+    at_is(&applied(&document, &edits), "mid", 450.0, 0.0);
+}
+
+#[test]
+fn layers_that_overlap_too_much_are_spread_with_an_equal_overlap() {
+    let document = document(json!([
+        { "id": "ab", "type": "artboard", "width": 1000, "height": 600 },
+        { "id": "a", "parent": "ab", "type": "rect", "x": 0, "y": 0, "width": 100, "height": 50 },
+        { "id": "b", "parent": "ab", "type": "rect", "x": 10, "y": 0, "width": 100, "height": 50 },
+        { "id": "c", "parent": "ab", "type": "rect", "x": 100, "y": 0, "width": 100, "height": 50 }
+    ]));
+    // 200 across for 300 of layers: a gap of -50 each.
+    let edits = distribute(&document, &ids(&["a", "b", "c"]), Axis::Horizontal).unwrap();
+    at_is(&applied(&document, &edits), "b", 50.0, 0.0);
+}
+
+#[test]
+fn distribute_leaves_locked_layers_out_of_the_spacing() {
+    let mut document = row();
+    document.apply(&[Edit::set("c", "locked", true)]).unwrap();
+    // Without "c": "a", "b" and "d" with two gaps of 275.
+    let edits = distribute(&document, &ids(&["a", "b", "c", "d"]), Axis::Horizontal).unwrap();
+    let done = applied(&document, &edits);
+    at_is(&done, "b", 375.0, 200.0);
+    at_is(&done, "c", 400.0, 300.0);
+    // Three layers with one locked leave two to move, too few.
+    let error = distribute(&document, &ids(&["a", "b", "c"]), Axis::Horizontal).unwrap_err();
+    assert_eq!(
+        error,
+        BuildError::TooFew {
+            action: "distributing",
+            needed: 3,
+            found: 2
+        }
+    );
+}
+
+#[test]
+fn distribute_needs_three_layers() {
+    let document = row();
+    for list in [vec!["a", "b"], vec!["a"]] {
+        let error = distribute(&document, &ids(&list), Axis::Horizontal).unwrap_err();
+        assert!(matches!(error, BuildError::TooFew { .. }), "{error}");
+    }
+    let message = distribute(&document, &ids(&["a", "b"]), Axis::Horizontal)
+        .unwrap_err()
+        .to_string();
+    assert_eq!(
+        message,
+        "distributing needs at least 3 layers that can move, and only 2 can"
+    );
+    assert_eq!(
+        check_arrange(&document, &ids(&["a", "b", "c"]), Arrange::Distribute),
+        Ok(())
+    );
+}
+
+#[test]
+fn distribute_spaces_layers_of_a_turned_group_as_seen_on_the_scene() {
+    // Turned a quarter, a layer's x in the group is its y on the scene.
+    let document = document(json!([
+        { "id": "ab", "type": "artboard", "width": 800, "height": 800 },
+        { "id": "g", "parent": "ab", "type": "group", "x": 0, "y": 0, "width": 300, "height": 300,
+          "rotation": 90 },
+        { "id": "p1", "parent": "g", "type": "rect", "x": 0, "y": 0, "width": 50, "height": 50 },
+        { "id": "p2", "parent": "g", "type": "rect", "x": 70, "y": 0, "width": 50, "height": 50 },
+        { "id": "p3", "parent": "g", "type": "rect", "x": 250, "y": 0, "width": 50, "height": 50 }
+    ]));
+    let edits = distribute(&document, &ids(&["p1", "p2", "p3"]), Axis::Vertical).unwrap();
+    let done = applied(&document, &edits);
+    // Gaps of 75 down the scene: the middle one is at 125.
+    at_is(&done, "p2", 125.0, 0.0);
+    let (first, middle, last) = (seen(&done, "p1"), seen(&done, "p2"), seen(&done, "p3"));
+    close(middle.y - first.bottom(), last.y - middle.bottom());
+}
+
 #[test]
 fn a_layer_moves_in_whole_hundredths() {
     // 100 across at a third of a pixel: the turn leaves noise that is

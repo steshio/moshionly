@@ -50,6 +50,15 @@ pub enum Align {
     Bottom,
 }
 
+/// The direction layers are spread along.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Axis {
+    /// From left to right.
+    Horizontal,
+    /// From top to bottom.
+    Vertical,
+}
+
 /// The three ways of lining layers up, for asking whether a selection is
 /// fit for one (see [`check_arrange`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -145,6 +154,57 @@ pub fn align(document: &Document, ids: &[NodeId], how: Align) -> Result<Vec<Edit
     Ok(move_edits(&moves))
 }
 
+/// Edits that make the gaps between layers equal along `axis`.
+///
+/// The outermost two stay where they are, and the layers between them are
+/// moved so that the same space is left between each layer and the next.
+/// The layers are taken in the order of their middles. When they overlap
+/// more than the room allows, the gap is negative, and they overlap evenly.
+///
+/// Needs three or more layers that are not locked. Returns no edits when
+/// the gaps are equal already.
+pub fn distribute(
+    document: &Document,
+    ids: &[NodeId],
+    axis: Axis,
+) -> Result<Vec<Edit>, BuildError> {
+    let parts = participants(document, ids, Arrange::Distribute)?;
+    let mut row: Vec<(&Node, Rect)> = parts
+        .iter()
+        .filter(|part| !part.held)
+        .map(|part| (part.node, world_box(document, part)))
+        .collect();
+    row.sort_by(|(_, a), (_, b)| {
+        let (a, b) = (extent(a, axis), extent(b, axis));
+        (a.0 + a.1)
+            .total_cmp(&(b.0 + b.1))
+            .then(a.0.total_cmp(&b.0))
+    });
+    let (first, last) = (extent(&row[0].1, axis), extent(&row[row.len() - 1].1, axis));
+    let used: f64 = row
+        .iter()
+        .map(|(_, rect)| {
+            let (from, to) = extent(rect, axis);
+            to - from
+        })
+        .sum();
+    let gap = (last.1 - first.0 - used) / (row.len() - 1) as f64;
+
+    let mut moves: Vec<(&Node, Point)> = Vec::new();
+    let mut at = first.1 + gap;
+    for (node, rect) in &row[1..row.len() - 1] {
+        let (from, to) = extent(rect, axis);
+        let along = at - from;
+        let on_scene = match axis {
+            Axis::Horizontal => Point::new(along, 0.0),
+            Axis::Vertical => Point::new(0.0, along),
+        };
+        moves.push((node, in_parent(document, node, on_scene)));
+        at += (to - from) + gap;
+    }
+    Ok(move_edits(&moves))
+}
+
 /// A layer that takes part, and whether it stays where it is.
 struct Part<'a> {
     node: &'a Node,
@@ -223,6 +283,14 @@ fn shift_to(how: Align, rect: &Rect, target: &Rect) -> Point {
         Align::Top => Point::new(0.0, target.y - rect.y),
         Align::VerticalCenter => Point::new(0.0, target.center().y - rect.center().y),
         Align::Bottom => Point::new(0.0, target.bottom() - rect.bottom()),
+    }
+}
+
+/// The start and the end of `rect` along `axis`.
+fn extent(rect: &Rect, axis: Axis) -> (f64, f64) {
+    match axis {
+        Axis::Horizontal => (rect.x, rect.right()),
+        Axis::Vertical => (rect.y, rect.bottom()),
     }
 }
 
