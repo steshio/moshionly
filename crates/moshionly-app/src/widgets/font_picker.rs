@@ -449,6 +449,10 @@ impl<'a> FontPicker<'a> {
         if escape {
             return true;
         }
+        // Enter on the field is what opened the panel, in this very frame
+        // (a focused field opens on Enter, as on Space): it is not Enter
+        // in the panel, which picks the highlighted font and closes it.
+        let enter = enter && !fresh;
 
         let search = id.with("search");
         let typed = state.query.clone();

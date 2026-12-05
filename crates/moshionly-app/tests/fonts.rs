@@ -236,3 +236,38 @@ fn escape_puts_the_text_back_when_another_kind_of_layer_is_selected_with_it() {
     assert_eq!(undo_label(&harness), None);
     assert!(!harness.state().editor().in_gesture());
 }
+
+#[test]
+fn enter_on_the_focused_font_field_opens_the_picker_and_chooses_nothing() {
+    let mut harness = harness(&[("a", "Inter", 400)]);
+    select(&mut harness, &["a"], &["Inter", "Lora"]);
+    // The keyboard is on the field, as after tabbing to it.
+    harness.get_by_label("Font: Inter").focus();
+    harness.run();
+    assert!(harness.query_by_label("Search fonts").is_none());
+
+    press(&mut harness, Key::Enter);
+    harness.get_by_label("Search fonts");
+    assert!(harness.state().settings().recent_fonts.is_empty());
+    assert!(!harness.state_mut().take_settings_changed());
+    assert_eq!(undo_label(&harness), None);
+    assert_eq!(family_of(&harness, "a"), "Inter");
+
+    // In the open panel Enter does choose: the first press only opened it.
+    press(&mut harness, Key::ArrowDown);
+    press(&mut harness, Key::Enter);
+    assert!(harness.query_by_label("Search fonts").is_none());
+    assert_eq!(family_of(&harness, "a"), "Lora");
+    assert_eq!(harness.state().settings().recent_fonts, ["Lora"]);
+}
+
+#[test]
+fn space_on_the_focused_font_field_opens_the_picker_too() {
+    let mut harness = harness(&[("a", "Inter", 400)]);
+    select(&mut harness, &["a"], &["Inter", "Lora"]);
+    harness.get_by_label("Font: Inter").focus();
+    harness.run();
+    press(&mut harness, Key::Space);
+    harness.get_by_label("Search fonts");
+    assert_eq!(family_of(&harness, "a"), "Inter");
+}
