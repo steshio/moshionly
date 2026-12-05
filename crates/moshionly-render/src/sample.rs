@@ -2,7 +2,9 @@
 //! name.
 //!
 //! The picture is white ink on a transparent ground, so one picture serves
-//! any text colour: the menu tints it when it draws it. It is made without
+//! any text colour: the menu tints it when it draws it. The baseline is
+//! always one font size below the top, whatever the font's own ascent and
+//! descent, so names set in different fonts line up in a list. It is made without
 //! storing anything in the layout cache the canvas uses, so drawing the
 //! names of hundreds of fonts leaves the text on the canvas where it was.
 
@@ -62,6 +64,13 @@ impl FontLibrary {
             return None;
         }
 
+        // Fonts put their baseline at different heights in a line; the
+        // picture puts every one a font size from the top.
+        let baseline = block
+            .runs
+            .first()
+            .and_then(|run| run.positions.first())
+            .map_or(font_size as f32, |position| position.y);
         let wide = (block.width + 2.0 * MARGIN).min(max_width);
         let width = (wide * scale).ceil() as u32;
         let height = (style.line_height * scale).ceil() as u32;
@@ -81,7 +90,7 @@ impl FontLibrary {
             let mut paint = sk::Paint::default();
             paint.set_anti_alias(true);
             paint.set_color(sk::Color::WHITE);
-            let origin = sk::Point::new(MARGIN as f32, 0.0);
+            let origin = sk::Point::new(MARGIN as f32, font_size as f32 - baseline);
             for run in &block.runs {
                 canvas.draw_glyphs_at(
                     &run.glyphs,
@@ -129,6 +138,26 @@ mod tests {
         }
         // The corners are clear.
         assert_eq!(&frame.premultiplied()[..4], &[0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn the_baseline_is_a_font_size_from_the_top_so_names_line_up() {
+        let library = FontLibrary::bundled();
+        // An H stands on the baseline: its last row of ink is just above it.
+        let frame = library.sample("Inter", "H", 40.0, 1.0, 100.0).unwrap();
+        let width = frame.width() as usize;
+        let last_inked = frame
+            .premultiplied()
+            .as_chunks::<BYTES_PER_PIXEL>()
+            .0
+            .iter()
+            .enumerate()
+            .filter(|(_, pixel)| pixel[3] > 128)
+            .map(|(n, _)| n / width)
+            .max()
+            .expect("the H has ink");
+        assert!((38..=39).contains(&last_inked), "{last_inked}");
+        assert!(frame.height() > 40 + 10, "room below it for descenders");
     }
 
     #[test]
