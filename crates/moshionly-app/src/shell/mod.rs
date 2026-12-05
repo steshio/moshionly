@@ -1583,6 +1583,10 @@ impl Shell {
     /// Playing and moving the playhead only make Animate the editing mode:
     /// someone watching what the chat made keeps the chat.
     fn show_actions(&mut self) {
+        // Actions are now what is selected, and Delete must reach them, not
+        // a guide that was selected before. (Layers selected with them clear
+        // the guide when the canvas is drawn, but sound has no layer.)
+        self.selected_guide = None;
         self.inspector.tab = InspectorTab::Animate;
         self.show_inspector();
     }
@@ -2445,6 +2449,52 @@ mod tests {
         // Delete then takes the sound away.
         assert!(shell.run(&Context::default(), CommandId::Delete));
         assert!(!shell.editor().document().contains(&NodeId::from("song")));
+    }
+
+    #[test]
+    fn delete_removes_the_sound_chosen_after_a_guide_not_the_guide() {
+        let document = moshionly_core::io::parse(
+            r##"{"format":"moshionly","version":5,"name":"Media","nodes":[
+            {"id":"ab","parent":null,"index":"a0","type":"artboard","duration":5000,
+             "guides":[{"axis":"vertical","position":96}]},
+            {"id":"song","parent":"ab","index":"a0","type":"audio","source":"/no/song.mp3",
+             "start":0,"end":2000}
+            ]}"##,
+        )
+        .unwrap();
+        let chosen: [(&str, fn(&mut Shell)); 2] = [
+            ("the Sound row", |shell| {
+                shell.timeline_event(TimelineEvent::GroupClicked {
+                    key: Key::new(SOUND_GROUP),
+                });
+            }),
+            ("the sound's bar", |shell| {
+                shell.timeline_event(TimelineEvent::SelectionChanged {
+                    bars: vec![Key::new("song")],
+                });
+            }),
+        ];
+        for (what, choose) in chosen {
+            let renderer = Renderer::new(FontLibrary::bundled(), AssetLoader::default());
+            let mut shell = Shell::headless(
+                Settings::default(),
+                SessionHandle::from_document(document.clone()),
+                renderer,
+            );
+            let scene = NodeId::from("ab");
+            shell.selected_guide = Some(GuideRef {
+                scene: scene.clone(),
+                index: 0,
+            });
+            choose(&mut shell);
+            assert!(shell.selected_guide().is_none(), "{what}");
+            assert!(shell.run(&Context::default(), CommandId::Delete));
+            assert!(
+                !shell.editor().document().contains(&NodeId::from("song")),
+                "{what}: the sound goes"
+            );
+            assert_eq!(shell.editor().guides_of(&scene).len(), 1, "{what}");
+        }
     }
 
     #[test]
