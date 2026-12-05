@@ -162,3 +162,16 @@ fn the_view_menu_and_palette_know_show_rulers() {
     assert!(registry.search("rulers").contains(&id));
     assert!(registry.search("show ruler").contains(&id));
 }
+
+#[test]
+fn show_guides_reads_as_the_key_it_is() {
+    let shortcut = if cfg!(target_os = "macos") {
+        "⌘;"
+    } else {
+        "Ctrl+;"
+    };
+    assert_eq!(
+        CommandId::ShowGuides.shortcut_label().as_deref(),
+        Some(shortcut)
+    );
+}
