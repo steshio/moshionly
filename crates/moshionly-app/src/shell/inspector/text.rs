@@ -5,7 +5,7 @@ use moshionly_core::model::{AutoSize, ImageFit, TextAlign, TextCase};
 use moshionly_core::{NodeType, io};
 use serde_json::{Value, json};
 
-use super::{Bind, numeric};
+use super::{Bind, PickerSeen, numeric};
 use crate::{
     editor::{
         assets::is_data_uri,
@@ -117,6 +117,7 @@ pub(super) fn text_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspect
         .map_or(AutoSize::WidthAndHeight, |s| *s.value());
 
     let mut changes: Vec<TextChange> = Vec::new();
+    let mut picker = None;
     let mut open = bind.state.open.text;
     let samples = &mut bind.state.samples;
     let recent_fonts = bind.state.recent_fonts.as_slice();
@@ -137,6 +138,11 @@ pub(super) fn text_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspect
                     .mixed(family.as_ref().is_some_and(|f| f.is_mixed()))
                     .samples(samples, &library)
                     .show(ui);
+                picker = Some(PickerSeen {
+                    frame: ui.ctx().cumulative_frame_nr(),
+                    field: picked.response.rect,
+                    panel: picked.panel,
+                });
                 if let Some(name) = picked.preview {
                     changes.push(TextChange::FontPreview(name));
                 }
@@ -230,6 +236,11 @@ pub(super) fn text_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspect
         },
     );
     bind.state.open.text = open;
+    // Drawn this frame, or not at all if the section is folded: the
+    // picker's open panel is watched for being gone (see `watch_font_preview`).
+    if picker.is_some() {
+        bind.state.font_picker = picker;
+    }
     for change in changes {
         match change {
             TextChange::FontPreview(name) => bind.preview_font(&ids, &name),

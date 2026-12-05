@@ -583,6 +583,9 @@ impl Shell {
         {
             self.scene_rename = None;
         }
+        // A font the font picker is only showing is put back before anything
+        // else this frame can begin an undo step of its own.
+        inspector::watch_font_preview(&mut self.inspector, &mut self.editor, &ctx);
         // Escape closes an open menu or the palette, and ends a path or text
         // being edited, before it means anything else.
         let overlay_open = self.overlay_open(&ctx);
@@ -1571,6 +1574,10 @@ impl Shell {
         if let Some(chosen) = inspector::tab_strip(ui, shown) {
             match chosen {
                 PanelTab::Design | PanelTab::Animate => {
+                    // What the tab being left was doing ends with it: a font
+                    // its picker was showing is put back, a field's edit
+                    // is one undo step.
+                    inspector::finish_edit(&mut self.inspector, &mut self.editor);
                     if let Some(tab) = chosen.editing() {
                         self.inspector.tab = tab;
                     }

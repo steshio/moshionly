@@ -18,7 +18,7 @@ mod values;
 
 use std::sync::Arc;
 
-use egui::{RichText, ScrollArea, Ui};
+use egui::{Context, Pos2, Rect, RichText, ScrollArea, Ui};
 use moshionly_core::{Document, Edit, NodeId};
 use serde_json::json;
 
@@ -108,6 +108,8 @@ pub struct InspectorState {
     /// were selected, text or not, so that the selection can be compared
     /// with them as it is.
     font_preview: Option<Vec<NodeId>>,
+    /// Where the font picker was drawn the last time it was.
+    font_picker: Option<PickerSeen>,
     /// Milliseconds between actions added to several layers at once, and
     /// between actions spaced out one after another.
     stagger: f64,
@@ -169,7 +171,51 @@ impl Default for InspectorState {
             samples: FontSamples::new(),
             recent_fonts: Vec::new(),
             font_preview: None,
+            font_picker: None,
             stagger: 100.0,
+        }
+    }
+}
+
+/// Where the font picker was last drawn, and in which frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct PickerSeen {
+    /// The frame it was drawn in.
+    frame: u64,
+    /// Its field.
+    field: Rect,
+    /// Its panel, while it was open.
+    panel: Option<Rect>,
+}
+
+/// Whether, and why, a font the picker shows is no longer the picker's to
+/// show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Left {
+    /// The picker is still there.
+    No,
+    /// It was not drawn in the frame before: the tab or the section that
+    /// holds it went away, and with them the click-away that would have
+    /// told it to put things back.
+    Vanished,
+    /// The pointer was pressed somewhere else, such as on the canvas, where
+    /// it may begin an undo step of its own.
+    PressedElsewhere,
+}
+
+impl Left {
+    /// Whether the picker, as last drawn (`seen`), is gone at `frame`, with
+    /// the pointer pressed at `press` in it, if it was.
+    fn of(seen: Option<PickerSeen>, frame: u64, press: Option<Pos2>) -> Self {
+        let Some(seen) = seen.filter(|seen| seen.frame + 1 >= frame) else {
+            return Self::Vanished;
+        };
+        let inside = |at: Pos2| {
+            seen.field.contains(at) || seen.panel.is_some_and(|panel| panel.contains(at))
+        };
+        match press {
+            Some(at) if !inside(at) => Self::PressedElsewhere,
+            _ => Self::No,
         }
     }
 }
@@ -409,6 +455,38 @@ pub(super) fn finish_edit(state: &mut InspectorState, editor: &mut Editor) {
         if editor.in_gesture() {
             editor.commit_gesture();
         }
+    }
+}
+
+/// Puts a font the picker shows back when the picker is no longer there to
+/// ask for it, before the frame does anything else to the document. Called
+/// at the start of every frame, whichever tab shows.
+///
+/// A picker closes itself and puts things back when the person clicks away
+/// or presses Escape, but only while it is drawn. It is not drawn once its
+/// tab is left or its section folded, and a drag that begins on the canvas
+/// would close the picker's undo step as a permanent one before the click
+/// could reach it. So a pointer pressed away from the picker closes it, and
+/// puts the font back, at once, and so does a picker that was not drawn in
+/// the frame before.
+pub(super) fn watch_font_preview(state: &mut InspectorState, editor: &mut Editor, ctx: &Context) {
+    if state.font_preview.is_none() {
+        return;
+    }
+    let press = ctx.input(|input| {
+        input
+            .pointer
+            .any_pressed()
+            .then(|| input.pointer.press_origin())
+            .flatten()
+    });
+    let left = Left::of(state.font_picker, ctx.cumulative_frame_nr(), press);
+    if left != Left::No {
+        give_up_font_preview(state, editor);
+    }
+    if left == Left::PressedElsewhere {
+        // The panel goes with it; the press itself goes on to what it hit.
+        egui::Popup::close_all(ctx);
     }
 }
 
@@ -738,6 +816,55 @@ mod tests {
         assert!(!state.is_previewing_font() && !editor.in_gesture());
         editor.selection.select(text_id);
         assert_eq!(text_family(&editor), "Inter");
+    }
+
+    #[test]
+    fn a_picker_is_left_when_it_was_not_drawn_in_the_frame_before_or_a_press_missed_it() {
+        let field = Rect::from_min_size(egui::pos2(100.0, 100.0), egui::vec2(200.0, 28.0));
+        let panel = Rect::from_min_size(egui::pos2(100.0, 132.0), egui::vec2(200.0, 300.0));
+        let seen = |frame: u64, panel: Option<Rect>| {
+            Some(PickerSeen {
+                frame,
+                field,
+                panel,
+            })
+        };
+        let (inside_panel, inside_field, away) = (
+            egui::pos2(150.0, 200.0),
+            egui::pos2(150.0, 110.0),
+            egui::pos2(600.0, 200.0),
+        );
+        // Drawn in the frame before, or in this one: it is there.
+        assert_eq!(Left::of(seen(9, Some(panel)), 10, None), Left::No);
+        assert_eq!(Left::of(seen(10, Some(panel)), 10, None), Left::No);
+        // Not drawn since two frames ago, or never: it vanished.
+        assert_eq!(Left::of(seen(8, Some(panel)), 10, None), Left::Vanished);
+        assert_eq!(Left::of(None, 10, None), Left::Vanished);
+        // A press on the panel or on the field is the picker's own.
+        assert_eq!(
+            Left::of(seen(9, Some(panel)), 10, Some(inside_panel)),
+            Left::No
+        );
+        assert_eq!(
+            Left::of(seen(9, Some(panel)), 10, Some(inside_field)),
+            Left::No
+        );
+        // Anywhere else it is not: the canvas, say.
+        assert_eq!(
+            Left::of(seen(9, Some(panel)), 10, Some(away)),
+            Left::PressedElsewhere
+        );
+        // Without a panel, only the field is the picker's.
+        assert_eq!(
+            Left::of(seen(9, None), 10, Some(inside_panel)),
+            Left::PressedElsewhere
+        );
+        assert_eq!(Left::of(seen(9, None), 10, Some(inside_field)), Left::No);
+        // Having vanished comes first.
+        assert_eq!(
+            Left::of(seen(5, Some(panel)), 10, Some(away)),
+            Left::Vanished
+        );
     }
 
     #[test]

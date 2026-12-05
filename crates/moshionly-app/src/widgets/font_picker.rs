@@ -311,6 +311,9 @@ pub struct FontPickerResponse {
     /// The panel closed without a family being picked: Escape, or a click
     /// away. Whatever was previewed is to be put back.
     pub cancelled: bool,
+    /// Where the panel is while it is open, so that the caller can tell a
+    /// press inside it from one away from it.
+    pub panel: Option<Rect>,
 }
 
 impl<'a> FontPicker<'a> {
@@ -392,11 +395,12 @@ impl<'a> FontPicker<'a> {
             preview: None,
             chosen: None,
             cancelled: false,
+            panel: None,
         };
 
         let panel_width = response.rect.width().max(MIN_WIDTH);
         let mut closing = false;
-        Popup::from_toggle_button_response(&response)
+        let shown = Popup::from_toggle_button_response(&response)
             .frame(popup_frame(ui))
             .gap(theme.space.xs)
             .width(panel_width)
@@ -404,6 +408,7 @@ impl<'a> FontPicker<'a> {
             .show(|ui| {
                 closing = self.panel(ui, id, panel_width, &mut state, &mut out);
             });
+        out.panel = shown.map(|shown| shown.response.rect);
 
         let open = Popup::is_id_open(&ctx, id) && !closing;
         if closing {
