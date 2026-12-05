@@ -100,6 +100,8 @@ scene.
 - Stagger related elements by 40 to 120 ms in reading order instead of moving them all at once \
 (clone with time_offset, add animations with stepped starts, or give instances of one animated \
 component stepped time_offset values).
+- To give several layers the same motion, clone one animation once per layer with \"target\" \
+(and a stepped time_offset to stagger them) instead of adding each one by hand.
 - Give the eye time: let the main element land before supporting ones move, hold the finished \
 composition for a second or more, and make sure the artboard's duration covers every animation.
 
@@ -236,6 +238,7 @@ mod tests {
             "Stagger",
             "make_component",
             "time_offset",
+            "once per layer",
             "detach",
             "import_media",
             "trim_start",
