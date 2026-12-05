@@ -236,31 +236,38 @@ impl Shell {
         let ids = mask_layers(&document, self.editor.selection.ids());
         // A mask with nothing to mask is not a mask; the command is greyed
         // out then, and this keeps a stray call from making one.
-        if ids.len() > 1 {
-            self.make_group(&ids, GroupKind::Mask, "Use as mask");
+        if ids.len() > 1
+            && let Some(group) = self.make_group(&ids, GroupKind::Mask, "Use as mask")
+        {
+            // Opened, so that the layers panel shows which layer is the mask.
+            let document = std::sync::Arc::clone(self.editor.document());
+            self.tree.set_expanded(&document, &group, true);
         }
     }
 
-    /// Wraps `ids` in a new group of `kind` as one undo step, and selects it.
-    fn make_group(&mut self, ids: &[NodeId], kind: GroupKind, summary: &str) {
+    /// Wraps `ids` in a new group of `kind` as one undo step, and selects
+    /// it. Returns the group, or `None` when nothing was grouped.
+    fn make_group(&mut self, ids: &[NodeId], kind: GroupKind, summary: &str) -> Option<NodeId> {
         // Text that hugs its words is given the box it is drawn in first,
         // in the same step, so that the group is made around the words.
         let settle = self.editor.settle_edits(ids, false);
         let mut working = (**self.editor.document()).clone();
         if let Err(error) = working.apply(&settle) {
             self.toasts.push(Toast::error(error.problem.to_string()));
-            return;
+            return None;
         }
         match build::group(&working, ids, kind) {
             Ok((group, edits)) => {
                 if self.apply_or_toast(summary, &[settle, edits].concat()) {
-                    self.editor.selection.select(group);
+                    self.editor.selection.select(group.clone());
+                    return Some(group);
                 }
             }
             Err(error) => self
                 .toasts
                 .push(Toast::warning(sentence(&error.to_string()))),
         }
+        None
     }
 
     /// Dissolves the selected groups and selects what was in them.

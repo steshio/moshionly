@@ -218,6 +218,13 @@ fn one_selected_layer_masks_the_layers_in_front_of_it() {
     );
     // What was behind it stays behind.
     assert_eq!(layers(&harness, "scene"), [id("backdrop"), group]);
+    // The group is open in the layers panel, where the mask has its mark.
+    assert!(
+        harness
+            .query_by_role_and_label(egui::accesskit::Role::ListItem, "Window")
+            .is_some(),
+        "the mask's row shows"
+    );
 }
 
 #[test]
