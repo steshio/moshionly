@@ -1804,6 +1804,24 @@ fn the_gradients_handles_go_when_its_section_is_closed() {
 }
 
 #[test]
+fn the_gradients_handles_go_while_the_chat_tab_is_shown() {
+    let mut harness = harness_on_the_accent_bar();
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::J);
+    harness.run();
+    assert!(harness.state().is_vibe_showing());
+    let width = size_of(&harness, "accent").0;
+    // The inspector is not on screen, and the Fill section is only open
+    // behind the chat: the same drag takes hold of the box's edge.
+    let (from, to) = (accent_end(&harness, 1.0), accent_end(&harness, 0.5));
+    drag(&mut harness, from, to);
+    assert_eq!(
+        gradient_line(&gradient_of(&harness, "accent")),
+        ([0.0, 0.5], [1.0, 0.5])
+    );
+    assert!(size_of(&harness, "accent").0 < width);
+}
+
+#[test]
 fn layers_that_share_a_gradient_are_edited_together_and_others_show_mixed() {
     let mut harness = harness();
     let accent = serde_json::to_value(fill_of(&harness, "accent")).unwrap();

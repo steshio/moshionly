@@ -226,8 +226,10 @@ impl Shell {
                 .collect();
         } else {
             overlays.selection = self.editor.selection_box();
-            // The handles of a gradient show while its Fill section does.
-            if self.inspector.fill_open() {
+            // The handles of a gradient show while its Fill section does,
+            // and the inspector is on screen to show it: the Animate tab
+            // is the other branch, and Vibe takes the panel's place.
+            if self.inspector.fill_open() && !self.is_vibe_showing() {
                 overlays.gradient = self.editor.gradient_handles();
             }
         }
