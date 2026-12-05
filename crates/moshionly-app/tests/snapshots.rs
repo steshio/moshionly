@@ -1807,9 +1807,9 @@ fn edit_menu_with_actions_and_easing() {
         // The pointer moves off the entries, so that none is lit.
         harness.hover_at(egui::pos2(edit.x, edit.y - 80.0));
         harness.run();
-        // The category column and the commands, from the first to the last
-        // row; other things on screen may share a name.
-        let area = ["Edit", "Cut", "Detach instance"]
+        // The category column and the commands, from the File row at the
+        // top to the last command; other things on screen may share a name.
+        let area = ["File", "Edit", "Detach instance"]
             .into_iter()
             .filter_map(|label| {
                 harness

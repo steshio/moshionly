@@ -892,6 +892,71 @@ fn the_layers_menu_and_the_palette_have_the_commands_for_actions() {
     harness.run();
     assert!(harness.query_by_label("Copy easing").is_none());
     assert!(harness.query_by_label("Paste easing").is_some());
+    harness.key_press(Key::Escape);
+    harness.run();
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::K);
+    harness.run();
+    harness.get_by_label("Search commands").type_text("actions");
+    harness.run();
+    for name in ["Copy actions", "Paste actions"] {
+        assert!(harness.query_by_label(name).is_some(), "{name}");
+    }
+}
+
+/// Copies with ⌘C and returns the text that went on the clipboard.
+fn copy_now(harness: &mut Harness<'_, Shell>) -> String {
+    harness.event(egui::Event::Copy);
+    harness.step();
+    let text = copied_text(harness);
+    harness.run();
+    text
+}
+
+#[test]
+fn a_folder_of_actions_is_copied_and_pasted_as_a_folder_for_each_layer() {
+    use moshionly_core::NodeType;
+    let mut harness = demo();
+    harness.key_press(Key::M);
+    harness.run();
+    // The card's fade and slide in a folder, selected as a whole.
+    let editor = harness.state_mut().editor_mut();
+    editor.set_actions([NodeId::from("cardfade"), NodeId::from("cardslide")]);
+    let folder = editor.group_actions().expect("the folder is made");
+    editor.select_folder(&folder);
+    editor.select_targets();
+    harness.run();
+    let text = copy_now(&mut harness);
+    assert!(text.contains("\"moshionly\":\"actions\""), "{text}");
+    assert!(text.contains("animation_group"), "{text}");
+    let folders = |harness: &Harness<'_, Shell>| {
+        let document = harness.state().editor().document();
+        document
+            .nodes()
+            .filter(|node| node.node_type() == NodeType::AnimationGroup)
+            .count()
+    };
+    assert_eq!(folders(&harness), 1);
+    harness
+        .state_mut()
+        .editor_mut()
+        .selection
+        .set([NodeId::from("title"), NodeId::from("dot")]);
+    harness.run();
+    harness.event(egui::Event::Paste(text));
+    harness.run();
+    // A new folder for each layer, each with its own two actions.
+    assert_eq!(folders(&harness), 3);
+    for layer in ["title", "dot"] {
+        let types: Vec<NodeType> = actions_of(&harness, layer)
+            .into_iter()
+            .map(|(_, ty, _)| ty)
+            .filter(|ty| matches!(ty, NodeType::FadeIn | NodeType::SlideIn))
+            .collect();
+        assert_eq!(types, [NodeType::FadeIn, NodeType::SlideIn], "{layer}");
+    }
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    harness.run();
+    assert_eq!(folders(&harness), 1, "one undo takes the folders away");
 }
 
 #[test]

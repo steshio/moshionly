@@ -2516,7 +2516,7 @@ mod tests {
             (300.0, 900.0),
             "at the playhead, as long as it was"
         );
-        // Sound belongs to no layer and is not copied.
+        // With nothing selected there is nowhere to paste.
         shell.editor_mut().selection.clear();
         shell.editor_mut().set_actions([]);
         assert!(shell.run(&ctx, CommandId::Paste), "with nothing selected");
