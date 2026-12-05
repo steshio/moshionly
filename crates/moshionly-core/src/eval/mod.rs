@@ -302,9 +302,22 @@ pub fn value_at(
     property: Property,
     time_ms: f64,
 ) -> Option<PropertyValue> {
-    let node = document.get(layer)?;
     let animations = document.animations_targeting(layer);
-    let state = Channels::of(animations).resolve(node, clean_time(time_ms))?;
+    value_among(document, layer, &animations, property, time_ms)
+}
+
+/// [`value_at`] with `animations`, in the order they start, in place of
+/// those in the document that target the layer: to see a layer with one of
+/// them changed without copying the document.
+pub fn value_among(
+    document: &Document,
+    layer: &NodeId,
+    animations: &[&Node],
+    property: Property,
+    time_ms: f64,
+) -> Option<PropertyValue> {
+    let node = document.get(layer)?;
+    let state = Channels::of(animations.iter().copied()).resolve(node, clean_time(time_ms))?;
     let ty = node.node_type();
     let has = |field: &str| {
         crate::schema::field_names(ty)
@@ -348,9 +361,20 @@ pub fn effects_at(
     layer: &NodeId,
     time_ms: f64,
 ) -> Option<(Glow, Noise, DirectionalBlur)> {
-    let node = document.get(layer)?;
     let animations = document.animations_targeting(layer);
-    Some(Channels::of(animations).effects(node.layer()?, clean_time(time_ms)))
+    effects_among(document, layer, &animations, time_ms)
+}
+
+/// [`effects_at`] with `animations` in place of those in the document that
+/// target the layer, as [`value_among`] does.
+pub fn effects_among(
+    document: &Document,
+    layer: &NodeId,
+    animations: &[&Node],
+    time_ms: f64,
+) -> Option<(Glow, Noise, DirectionalBlur)> {
+    let node = document.get(layer)?;
+    Some(Channels::of(animations.iter().copied()).effects(node.layer()?, clean_time(time_ms)))
 }
 
 /// Evaluates an artboard at a time into a scene.

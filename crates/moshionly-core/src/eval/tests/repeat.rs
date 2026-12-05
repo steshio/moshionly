@@ -4,6 +4,7 @@
 use serde_json::json;
 
 use super::*;
+use crate::model::Repeat;
 
 /// The opacity of the layer at each time.
 fn opacity(document: &Document, times: &[f64]) -> Vec<f64> {
@@ -322,6 +323,37 @@ fn the_values_of_every_play_stay_in_range() {
     assert!(values.iter().all(|value| (0.0..=100.0).contains(value)));
     assert!(values.iter().any(|value| *value < 5.0));
     assert!(values.iter().any(|value| *value > 95.0));
+}
+
+#[test]
+fn an_action_can_be_read_as_if_it_played_once_without_copying_the_document() {
+    let document = fading(json!({ "repeat": 3 }));
+    let layer = id("r");
+    let animations = document.animations_targeting(&layer);
+    let mut once = animations[0].clone();
+    once.data.timing_mut().unwrap().repeat = Repeat::Times(1);
+    let opacity_at = |animations: &[&Node], time: f64| match value_among(
+        &document,
+        &layer,
+        animations,
+        Property::Opacity,
+        time,
+    ) {
+        Some(PropertyValue::Number(opacity)) => opacity,
+        other => panic!("not a number: {other:?}"),
+    };
+    // The second play starts over at 1000 ms; played once, 1000 ms is the
+    // end of the fade.
+    assert_eq!(opacity_at(&animations, 1000.0), 0.0);
+    assert_eq!(opacity_at(&[&once], 1000.0), 100.0);
+    // With none standing in, the layer is at rest; and the document itself
+    // is as it was.
+    assert_eq!(opacity_at(&[], 1000.0), 100.0);
+    assert_eq!(opacity(&document, &[1000.0]), [0.0]);
+    assert_eq!(
+        effects_among(&document, &layer, &animations, 500.0),
+        effects_at(&document, &layer, 500.0)
+    );
 }
 
 #[test]

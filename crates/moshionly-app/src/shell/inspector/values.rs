@@ -14,7 +14,8 @@
 //! a written one has its own × to leave it out again.
 
 use egui::{Align, Layout, Ui};
-use moshionly_core::eval::{Property, PropertyValue, effects_at, value_at};
+use moshionly_core::eval::{Property, PropertyValue, effects_among, value_among};
+use moshionly_core::model::Repeat;
 use moshionly_core::text::find_number;
 use moshionly_core::{Color, Document, Edit, Node, NodeType};
 use serde_json::{Value, json};
@@ -266,22 +267,6 @@ pub(super) fn with_part(value: &Value, key: Option<&str>, part: Value) -> Value 
 /// what the layer has at the action's start (for `from`) or at rest with
 /// the action done (for `to`), in the action's own terms.
 pub(super) fn resolved(document: &Document, node: &Node, slot: Slot) -> Option<Value> {
-    // An action that plays again starts over where it ends: read it from
-    // its first play alone, so that its end is where it ends.
-    let once;
-    let document = if node
-        .data
-        .timing()
-        .is_some_and(|timing| timing.cycles().is_some())
-    {
-        let mut copy = document.clone();
-        copy.apply(&[Edit::set(node.id.clone(), "repeat", json!(1))])
-            .ok()?;
-        once = copy;
-        &once
-    } else {
-        document
-    };
     let ty = node.node_type();
     let target = node.target()?;
     let (start, end) = node.data.span()?;
@@ -289,7 +274,24 @@ pub(super) fn resolved(document: &Document, node: &Node, slot: Slot) -> Option<V
         Slot::From => start,
         Slot::To => end,
     };
-    let get = |property| value_at(document, target, property, time);
+    // An action that plays again starts over where it ends: read it as if it
+    // played once, so that its end is where it ends.
+    let mut once = node.clone();
+    if let Some(timing) = once.data.timing_mut() {
+        timing.repeat = Repeat::Times(1);
+    }
+    let animations: Vec<&Node> = document
+        .animations_targeting(target)
+        .into_iter()
+        .map(|animation| {
+            if animation.id == node.id {
+                &once
+            } else {
+                animation
+            }
+        })
+        .collect();
+    let get = |property| value_among(document, target, &animations, property, time);
     let number = |property| match get(property) {
         Some(PropertyValue::Number(n)) => Some(n),
         _ => None,
@@ -337,7 +339,7 @@ pub(super) fn resolved(document: &Document, node: &Node, slot: Slot) -> Option<V
         // (a layer without one has an invisible one), so that a faded glow
         // keeps its size and a faded directional blur its angle.
         NodeType::Glow => {
-            let (glow, _, _) = effects_at(document, target, time)?;
+            let (glow, _, _) = effects_among(document, target, &animations, time)?;
             json!({
                 "color": glow.color.to_hex(),
                 "radius": glow.radius,
@@ -345,11 +347,11 @@ pub(super) fn resolved(document: &Document, node: &Node, slot: Slot) -> Option<V
             })
         }
         NodeType::Noise => {
-            let (_, noise, _) = effects_at(document, target, time)?;
+            let (_, noise, _) = effects_among(document, target, &animations, time)?;
             json!({ "amount": noise.amount, "size": noise.size })
         }
         NodeType::DirectionalBlur => {
-            let (_, _, blur) = effects_at(document, target, time)?;
+            let (_, _, blur) = effects_among(document, target, &animations, time)?;
             json!({ "amount": blur.amount, "angle": blur.angle })
         }
         NodeType::Counter => match get(Property::Content)? {
