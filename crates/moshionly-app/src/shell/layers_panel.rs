@@ -228,6 +228,13 @@ pub(super) fn layers_panel(ui: &mut Ui, panel: &mut LayersPanel<'_>) -> LayersOu
                             out.commands.push(id);
                         }
                     }
+                    // The motion of the selected layers, onto others.
+                    menu_separator(ui);
+                    for id in [CommandId::CopyActions, CommandId::PasteActions] {
+                        if command_item(ui, id, panel.registry, None) {
+                            out.commands.push(id);
+                        }
+                    }
                     // The component commands that apply to the selection.
                     let components: Vec<CommandId> = [
                         CommandId::CreateComponent,
