@@ -438,7 +438,8 @@ pub fn insert(
 /// `existing` is the top layer of the old design (an artboard, or a layer in
 /// one). `nodes` is the new design, with exactly one top-level layer, which
 /// takes the old one's place: same parent, same position among its siblings,
-/// same `x` and `y`, and for an artboard the same timeline length.
+/// same `x` and `y`, and for an artboard the same timeline length and the
+/// same guides.
 ///
 /// Old and new layers are paired up by `source_id` (the two top layers are
 /// a pair whatever theirs say). Where several old layers share a
@@ -488,6 +489,7 @@ pub fn replace_keeping_animations(
     }
     if let (NodeData::Artboard(new), NodeData::Artboard(old)) = (&mut root.data, &old_root.data) {
         new.duration = old.duration;
+        new.guides = old.guides.clone();
     }
     let root_type = root.node_type();
     let root_id = root.id.clone();
@@ -651,6 +653,7 @@ fn keep_components(
 mod tests {
     use super::*;
     use crate::geometry::Rect;
+    use crate::model::GuideAxis;
 
     fn id(text: &str) -> NodeId {
         NodeId::from(text)
@@ -1146,6 +1149,35 @@ mod tests {
         assert_eq!(
             result.get(&id("tint")).unwrap().target(),
             Some(&replaced.root)
+        );
+    }
+
+    #[test]
+    fn a_replaced_artboard_keeps_its_guides() {
+        let document = base();
+        let first = insert(&document, &design(card()), &Destination::NewArtboards).unwrap();
+        let mut document = applied(&document, &first.edits);
+        let board = first.roots[0].clone();
+        let guides = json!([
+            { "axis": "vertical", "position": 96 },
+            { "axis": "horizontal", "position": 54.5 }
+        ]);
+        document
+            .apply(&[Edit::set(&board, "guides", guides)])
+            .unwrap();
+
+        let replaced = replace_keeping_animations(&document, &board, &design(card())).unwrap();
+        let result = applied(&document, &replaced.edits);
+        let NodeData::Artboard(artboard) = &result.get(&replaced.root).unwrap().data else {
+            panic!("the scene is still a scene");
+        };
+        assert_eq!(
+            artboard
+                .guides
+                .iter()
+                .map(|guide| (guide.axis, guide.position))
+                .collect::<Vec<_>>(),
+            [(GuideAxis::Vertical, 96.0), (GuideAxis::Horizontal, 54.5)]
         );
     }
 
