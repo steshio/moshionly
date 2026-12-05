@@ -1890,6 +1890,40 @@ fn layers_that_share_a_gradient_are_edited_together_and_others_show_mixed() {
 }
 
 #[test]
+fn the_angle_says_it_is_judged_on_the_first_layer_when_shapes_differ() {
+    let mut harness = harness();
+    let accent = serde_json::to_value(fill_of(&harness, "accent")).unwrap();
+    harness
+        .state_mut()
+        .editor_mut()
+        .apply(
+            "Test",
+            &[moshionly_core::Edit::set("dot", "fill", accent.clone())],
+        )
+        .unwrap();
+    let note = "The angle fits the first selected layer's shape.";
+    // One layer, or layers of one shape: nothing to say.
+    harness
+        .state_mut()
+        .editor_mut()
+        .selection
+        .select(NodeId::from("accent"));
+    harness.run();
+    harness.run();
+    assert!(harness.query_by_label(note).is_none());
+    // A wide bar and a round dot share the gradient.
+    assert_ne!(size_of(&harness, "accent"), size_of(&harness, "dot"));
+    harness
+        .state_mut()
+        .editor_mut()
+        .selection
+        .set([NodeId::from("accent"), NodeId::from("dot")]);
+    harness.run();
+    harness.run();
+    assert!(harness.query_by_label(note).is_some());
+}
+
+#[test]
 fn the_gradient_rows_fit_the_narrowest_inspector() {
     let mut harness = harness();
     let narrowest = theme::Theme::of_ctx(&harness.ctx).size.panel_min;

@@ -4,8 +4,10 @@
 //! A gradient's geometry is kept in the unit square of its layer's box, but
 //! what a person judges is the box as drawn, so lengths and angles are
 //! worked out with the box's [`Size`]: a gradient at 45° looks like 45° in a
-//! box of any shape. Everything here is plain numbers, so it can be tested
-//! without a window.
+//! box of any shape. Layers that share a gradient share its unit-square
+//! geometry, so the angle is right for the one box it was worked out on (the
+//! first selected layer's) and only about right for a box of another shape.
+//! Everything here is plain numbers, so it can be tested without a window.
 //!
 //! Angles are in degrees, clockwise from pointing right, as in a document.
 

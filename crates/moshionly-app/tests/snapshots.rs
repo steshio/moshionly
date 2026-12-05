@@ -673,6 +673,41 @@ fn editing_a_gradient() {
     }
 }
 
+/// Two layers of different shapes that share a gradient, both selected: the
+/// Fill section edits it for both, and says whose shape the angle fits.
+#[test]
+fn a_gradient_shared_by_layers_of_different_shapes() {
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1440.0, 900.0);
+    for variant in Variant::ALL {
+        let mut shell = demo_shell();
+        let accent = serde_json::to_value(
+            shell
+                .editor()
+                .document()
+                .get(&moshionly_core::NodeId::from("accent"))
+                .and_then(|node| node.data.fill().cloned())
+                .unwrap(),
+        )
+        .unwrap();
+        shell
+            .editor_mut()
+            .apply("Test", &[moshionly_core::Edit::set("card", "fill", accent)])
+            .unwrap();
+        shell.editor_mut().selection.set([
+            moshionly_core::NodeId::from("accent"),
+            moshionly_core::NodeId::from("card"),
+        ]);
+        let (path, image) = snapshot("gradient-shared-shapes", size, variant, move |ui| {
+            shell.show(ui);
+        });
+        assert_rendered(&image, size, variant);
+        println!("wrote {}", path.display());
+    }
+}
+
 /// A fill action whose From and To are gradients, selected in the Animate
 /// tab: each end has the bar, direction and stops of the Design tab's Fill.
 #[test]

@@ -617,6 +617,15 @@ fn fill_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspected<'_>) {
         .first()
         .and_then(|node| bind.editor.frame_at_rest(&node.id))
         .map_or((1.0, 1.0), |frame| (frame.width, frame.height));
+    // Layers that share a gradient share its unit-square geometry, so an
+    // angle can be right for one shape only: the first layer's.
+    let shapes_differ = !mixed
+        && matches!(current, Some(Paint::Gradient(_)))
+        && filled.iter().skip(1).any(|node| {
+            bind.editor
+                .frame_at_rest(&node.id)
+                .is_some_and(|frame| (frame.width, frame.height) != size)
+        });
     let mut steps: Vec<Step> = Vec::new();
     let mut toggled = None;
     let mut open = bind.state.open.fill;
@@ -640,6 +649,9 @@ fn fill_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspected<'_>) {
         |ui| match &current {
             Some(paint) if !mixed || all_solid => {
                 paint_editor(ui, "Fill", paint, size, mixed, &mut steps);
+                if shapes_differ {
+                    quiet_note(ui, "The angle fits the first selected layer's shape.");
+                }
             }
             Some(_) => {
                 kind_row(ui, "Fill", None, &mut steps);
