@@ -1782,3 +1782,45 @@ fn canvas_menu_empty_canvas() {
         vec!["Paste here", "Zoom to fit"]
     });
 }
+
+/// The menu of a right click inside two selected scenes: what takes one
+/// scene is greyed out, and the pointer rests on Export, which says why.
+#[test]
+fn canvas_menu_several_scenes() {
+    use egui_kittest::kittest::Queryable as _;
+    canvas_menu_picture("canvas-menu-several-scenes", |harness| {
+        // A second scene: the first one's copy.
+        let corner = {
+            let rect = harness
+                .state()
+                .editor()
+                .artboard_rect(&moshionly_core::NodeId::from("scene"))
+                .unwrap();
+            on_screen(harness, rect.min)
+        };
+        right_click_at(harness, egui::pos2(corner.x + 12.0, corner.y - 11.0));
+        harness.get_by_label("Duplicate scene").click();
+        harness.run_steps(6);
+        let scenes = harness.state().editor().document().artboards().to_vec();
+        harness
+            .state_mut()
+            .editor_mut()
+            .selection
+            .set(scenes.iter().cloned());
+        harness.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::Num1);
+        harness.run();
+        let inside = {
+            let rect = harness.state().editor().artboard_rect(&scenes[0]).unwrap();
+            on_screen(harness, rect.min + vec2(100.0, 100.0))
+        };
+        right_click_at(harness, inside);
+        let line = harness.get_by_label("Export this scene…").rect().center();
+        harness.hover_at(line);
+        harness.run_steps(40);
+        vec![
+            "Rename scene",
+            "Delete scene",
+            "Select one scene to export.",
+        ]
+    });
+}
