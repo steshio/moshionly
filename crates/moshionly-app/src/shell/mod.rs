@@ -1765,6 +1765,9 @@ impl Shell {
         } else {
             self.editor.redo()
         };
+        // A step may add or take away guides, which moves the others to
+        // other places in the list.
+        self.selected_guide = None;
         if let Err(error) = result {
             self.toasts.push(Toast::error(format!(
                 "That step could not be {}: {}",

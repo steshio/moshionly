@@ -222,6 +222,46 @@ fn dragging_a_guide_back_onto_the_ruler_removes_it() {
 }
 
 #[test]
+fn a_guide_dragged_off_leaves_no_other_guide_selected_to_delete() {
+    let mut harness = harness();
+    for y in [200.0, 300.0, 400.0] {
+        pull_horizontal(&mut harness, y);
+    }
+    let before = guides(&harness);
+    assert_eq!(before.len(), 3);
+    let from = screen(&harness, pos2(400.0, 200.0));
+    let to = top_ruler(&harness);
+    drag(&mut harness, from, to);
+    assert_eq!(guides(&harness), before[1..], "the first one is gone");
+    assert!(
+        harness.state().selected_guide().is_none(),
+        "the guide that moved up into its place is not selected"
+    );
+    harness.key_press(Key::Delete);
+    harness.run();
+    assert_eq!(guides(&harness).len(), 2, "so Delete takes nothing away");
+}
+
+#[test]
+fn undo_lets_go_of_a_selected_guide() {
+    let mut harness = harness();
+    for y in [200.0, 300.0, 400.0] {
+        pull_horizontal(&mut harness, y);
+    }
+    let from = screen(&harness, pos2(400.0, 200.0));
+    let to = top_ruler(&harness);
+    drag(&mut harness, from, to);
+    // The guide at 300 is first in the list now.
+    click_world(&mut harness, pos2(700.0, 300.0));
+    assert_eq!(harness.state().selected_guide().map(|g| g.index), Some(0));
+    // Undoing brings the guide at 200 back in front of it.
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    harness.run();
+    assert_eq!(guides(&harness).len(), 3);
+    assert!(harness.state().selected_guide().is_none());
+}
+
+#[test]
 fn a_clicked_guide_is_selected_and_delete_removes_it() {
     let mut harness = harness();
     pull_vertical(&mut harness, 150.0);

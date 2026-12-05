@@ -463,6 +463,11 @@ impl Shell {
     /// Ends a guide drag: what it did stays, as one undo step.
     fn finish_guide_drag(&mut self, drag: GuideDrag) {
         let full = drag.found_full();
+        // The guides after a removed one move up, so a selection by place
+        // would name the wrong guide.
+        if drag.removes_a_guide() {
+            self.selected_guide = None;
+        }
         self.editor.end_guide(drag);
         self.guide_measurements.clear();
         if full {

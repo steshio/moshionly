@@ -56,6 +56,12 @@ impl GuideDrag {
     pub fn found_full(&self) -> bool {
         self.full
     }
+
+    /// Whether the drag took an existing guide off, so that letting go
+    /// removes it and the guides after it move up one place.
+    pub fn removes_a_guide(&self) -> bool {
+        self.guide.is_some() && self.placed.is_none()
+    }
 }
 
 /// What a step of a guide drag shows.
