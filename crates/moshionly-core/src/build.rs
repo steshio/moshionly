@@ -67,7 +67,8 @@ pub enum BuildError {
     Empty,
     /// The layers to line up cannot move: they are locked, or inside a
     /// locked group. The text says which, as a clause that starts a
-    /// sentence: `the rect "a" is locked`.
+    /// sentence: `rect "a" is locked`, or `rect "a" is inside the locked
+    /// group "g"`.
     #[error("{0}, so nothing can be moved")]
     Locked(String),
     /// Fewer layers can move than lining them up needs.

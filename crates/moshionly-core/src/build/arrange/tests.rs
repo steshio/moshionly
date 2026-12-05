@@ -307,6 +307,63 @@ fn layers_inside_a_locked_group_are_not_moved_either() {
 }
 
 #[test]
+fn a_layer_in_a_locked_group_says_the_group_is_what_is_locked() {
+    let mut document = document(json!([
+        { "id": "ab", "type": "artboard", "width": 800, "height": 600 },
+        { "id": "g", "parent": "ab", "type": "group", "name": "Logo", "x": 300, "y": 100,
+          "width": 200, "height": 200, "locked": true },
+        { "id": "inner", "parent": "g", "type": "group", "x": 0, "y": 0, "width": 100, "height": 100 },
+        { "id": "deep", "parent": "inner", "type": "rect", "x": 0, "y": 0, "width": 50, "height": 50 },
+        { "id": "inside", "parent": "g", "type": "rect", "x": 100, "y": 100, "width": 50, "height": 50 },
+        { "id": "free", "parent": "ab", "type": "rect", "x": 0, "y": 0, "width": 50, "height": 50 }
+    ]));
+    // The layer is not locked; its group is, and the text says so.
+    let error = align(&document, &ids(&["inside"]), Align::Left).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "rect \"inside\" is inside the locked group \"g\" (Logo), so nothing can be moved"
+    );
+    // A group between the layer and the locked one is not the one named.
+    let error = align(&document, &ids(&["deep"]), Align::Top).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("is inside the locked group \"g\" (Logo)"),
+        "{error}"
+    );
+    // Several that are all held, not locked themselves.
+    let error = align(&document, &ids(&["inside", "deep"]), Align::Left).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "every one of the layers is locked or inside a locked group, so nothing can be moved"
+    );
+    // Spacing out and tidying up say the same.
+    let error = tidy_up(&document, &ids(&["inside"])).unwrap_err();
+    assert!(
+        error.to_string().contains("is inside the locked group"),
+        "{error}"
+    );
+    // A layer that is locked itself is said to be locked, even in a locked group.
+    document
+        .apply(&[Edit::set("inside", "locked", true)])
+        .unwrap();
+    let error = align(&document, &ids(&["inside"]), Align::Left).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "rect \"inside\" is locked, so nothing can be moved"
+    );
+    // And several that are each locked themselves are said to be.
+    document
+        .apply(&[Edit::set("deep", "locked", true)])
+        .unwrap();
+    let error = align(&document, &ids(&["inside", "deep"]), Align::Left).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "every one of the layers is locked, so nothing can be moved"
+    );
+}
+
+#[test]
 fn a_layer_listed_with_a_layer_it_is_in_moves_with_it() {
     let document = document(json!([
         { "id": "ab", "type": "artboard", "width": 800, "height": 600 },

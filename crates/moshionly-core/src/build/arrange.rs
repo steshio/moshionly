@@ -382,10 +382,7 @@ fn participants<'a>(
     }
     let movable = parts.iter().filter(|part| !part.held).count();
     if movable == 0 {
-        return Err(BuildError::Locked(match parts.as_slice() {
-            [only] => format!("{} is locked", only.node.label()),
-            _ => "every one of the layers is locked".to_owned(),
-        }));
+        return Err(BuildError::Locked(why_held(document, &parts)));
     }
     if movable < what.fewest() {
         return Err(BuildError::TooFew {
@@ -400,12 +397,41 @@ fn participants<'a>(
 /// Whether a layer stays where it is: it is locked, or a group above it is.
 /// A scene's lock holds only the scene.
 fn is_held(document: &Document, node: &Node) -> bool {
-    let locked = |node: &Node| node.layer().is_some_and(|layer| layer.locked);
-    locked(node)
-        || document
-            .ancestors(&node.id)
-            .filter(|above| above.node_type() != NodeType::Artboard)
-            .any(locked)
+    is_locked(node) || locked_group_of(document, node).is_some()
+}
+
+/// Whether a layer is locked itself.
+fn is_locked(node: &Node) -> bool {
+    node.layer().is_some_and(|layer| layer.locked)
+}
+
+/// The nearest group above a layer that is locked, which holds the layer
+/// even when the layer itself is not locked. A scene's lock holds only the
+/// scene.
+fn locked_group_of<'a>(document: &'a Document, node: &Node) -> Option<&'a Node> {
+    document
+        .ancestors(&node.id)
+        .filter(|above| above.node_type() != NodeType::Artboard)
+        .find(|above| is_locked(above))
+}
+
+/// Why none of `parts` can move, as a clause that starts a sentence: which
+/// layer is locked, or which locked group it is inside.
+fn why_held(document: &Document, parts: &[Part<'_>]) -> String {
+    match parts {
+        [only] => match locked_group_of(document, only.node) {
+            Some(group) if !is_locked(only.node) => format!(
+                "{} is inside the locked {}",
+                only.node.label(),
+                group.label()
+            ),
+            _ => format!("{} is locked", only.node.label()),
+        },
+        _ if parts.iter().all(|part| is_locked(part.node)) => {
+            "every one of the layers is locked".to_owned()
+        }
+        _ => "every one of the layers is locked or inside a locked group".to_owned(),
+    }
 }
 
 /// The box around a layer as drawn, in the coordinates of its scene.
