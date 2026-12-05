@@ -32,6 +32,8 @@
 //! - [`components`]: main components, where new instances of them go, and
 //!   what deleting a main does to its instances.
 //! - [`snap`]: snapping to edges and centres, with guides.
+//! - [`guides`]: the guide lines pulled out of the rulers: making, moving
+//!   and removing them.
 //! - [`tree`]: the rows of the layer list.
 //! - [`timeline`]: the timeline's rows, from an artboard's animations.
 //! - [`clips`]: video and sound clips on the timeline: moving and
@@ -50,6 +52,7 @@ pub mod create;
 pub mod describe;
 pub mod drag;
 pub mod effects;
+pub mod guides;
 pub mod inspect;
 pub mod media;
 pub mod motion;
@@ -128,6 +131,9 @@ pub struct Editor {
     animating: bool,
     /// The active tool.
     pub tool: Tool,
+    /// Whether guides are showing. Hidden guides are not snapped to. On
+    /// unless the window turns it off.
+    pub guides_shown: bool,
     /// Draws, hit-tests and measures. Shared with the canvas workers.
     renderer: Renderer,
     scenes: HashMap<NodeId, CachedScene>,
@@ -170,6 +176,7 @@ impl Editor {
             playhead: 0.0,
             animating: false,
             tool: Tool::default(),
+            guides_shown: true,
             renderer,
             scenes: HashMap::new(),
             rest_scenes: HashMap::new(),
@@ -472,9 +479,11 @@ impl Editor {
 }
 
 /// Whether an artboard and everything in it are the same in two documents.
+/// Its guides do not count: they are not drawn into its picture, so moving
+/// one does not make the picture again.
 fn same_artboard(a: &Document, b: &Document, artboard: &NodeId) -> bool {
     use moshionly_core::Family;
-    if a.get(artboard) != b.get(artboard) {
+    if without_guides(a.get(artboard)) != without_guides(b.get(artboard)) {
         return false;
     }
     [Family::Layer, Family::Animation]
@@ -490,6 +499,15 @@ fn same_artboard(a: &Document, b: &Document, artboard: &NodeId) -> bool {
                 }
             }
         })
+}
+
+/// A node as it is drawn: an artboard without its guides.
+fn without_guides(node: Option<&moshionly_core::Node>) -> Option<moshionly_core::Node> {
+    let mut node = node.cloned()?;
+    if let moshionly_core::model::NodeData::Artboard(artboard) = &mut node.data {
+        artboard.guides.clear();
+    }
+    Some(node)
 }
 
 /// Whether every component that instances inside `root` show, directly or

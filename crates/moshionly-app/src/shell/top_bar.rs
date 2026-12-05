@@ -43,6 +43,10 @@ pub struct TopBar<'a> {
     pub layout: LayoutStyle,
     /// Whether the rulers are showing, for the check mark in the menu.
     pub rulers: bool,
+    /// Whether the guides are showing.
+    pub guides_shown: bool,
+    /// Whether the guides are locked.
+    pub guides_locked: bool,
     /// Which commands are enabled.
     pub commands: &'a CommandRegistry,
     /// Room to leave at the left edge for the window's own buttons.
@@ -399,6 +403,8 @@ fn main_menu(ui: &mut Ui, bar: &TopBar<'_>) -> Option<Chosen> {
                     CommandId::LayoutFloating => Some(bar.layout == LayoutStyle::Floating),
                     CommandId::LayoutDocked => Some(bar.layout == LayoutStyle::Docked),
                     CommandId::ShowRulers => Some(bar.rulers),
+                    CommandId::ShowGuides => Some(bar.guides_shown),
+                    CommandId::LockGuides => Some(bar.guides_locked),
                     _ => None,
                 };
                 let row = command_row(ui, id, bar.commands, checked);

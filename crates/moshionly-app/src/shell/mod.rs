@@ -59,6 +59,7 @@ use crate::{
         Editor,
         actions::{ActionError, targets_of, with_emptied_folders},
         clips::{ClipDrag, clip_key, clip_of},
+        guides::GuideRef,
         pen::Pen,
         playback::{Playback, step_frames},
         text::TextEditing,
@@ -69,7 +70,7 @@ use crate::{
     settings::Settings,
     theme::{self, Theme, ThemeMode},
     timeline::{BarCommand, Timeline, TimelineEvent, TimelineLayout, TimelineState},
-    viewport::Camera,
+    viewport::{Camera, Measurement},
     widgets::{Grow, Toast, Toasts, splitter},
 };
 
@@ -161,6 +162,18 @@ pub struct Shell {
     drag: Option<CanvasDrag>,
     /// Snapping guides to draw while dragging.
     guides: Vec<[Pos2; 2]>,
+    /// Whether the guide lines are drawn, and snapped to. Not remembered:
+    /// guides that were hidden last time would look lost.
+    show_guides: bool,
+    /// Guides cannot be moved, removed or added while this is on.
+    lock_guides: bool,
+    /// The guide that was clicked, which Delete removes.
+    selected_guide: Option<GuideRef>,
+    /// The guides the canvas was given in the last frame, in the order its
+    /// events number them.
+    guide_refs: Vec<GuideRef>,
+    /// The distances shown while a guide is dragged.
+    guide_measurements: Vec<Measurement>,
     /// The world position under the pointer, while it is over the canvas.
     pointer: Option<Pos2>,
     /// A path being drawn with the pen.
@@ -336,6 +349,11 @@ impl Shell {
             timeline_layout: None,
             drag: None,
             guides: Vec::new(),
+            show_guides: true,
+            lock_guides: false,
+            selected_guide: None,
+            guide_refs: Vec::new(),
+            guide_measurements: Vec::new(),
             pointer: None,
             pen: None,
             text_edit: None,
@@ -517,6 +535,21 @@ impl Shell {
         &mut self.commands
     }
 
+    /// Whether the guide lines are showing.
+    pub fn guides_shown(&self) -> bool {
+        self.show_guides
+    }
+
+    /// Whether the guides are locked.
+    pub fn guides_locked(&self) -> bool {
+        self.lock_guides
+    }
+
+    /// The guide that was clicked, if one is selected.
+    pub fn selected_guide(&self) -> Option<&GuideRef> {
+        self.selected_guide.as_ref()
+    }
+
     /// The command palette, for opening it from outside.
     pub fn palette_mut(&mut self) -> &mut Palette {
         &mut self.palette
@@ -619,6 +652,8 @@ impl Shell {
                 .then_some(theme::SYSTEM_THEME_UNKNOWN),
             layout: self.settings.layout,
             rulers: self.settings.view.rulers,
+            guides_shown: self.show_guides,
+            guides_locked: self.lock_guides,
             commands: &self.commands,
             leading_inset: self.title_inset.filter(|_| !fullscreen).unwrap_or(0.0),
             drags_window: self.title_inset.is_some(),
@@ -802,7 +837,12 @@ impl Shell {
     fn canvas_gesture(&self) -> bool {
         matches!(
             self.drag,
-            Some(CanvasDrag::Selection(_) | CanvasDrag::Create(_) | CanvasDrag::Animate(_))
+            Some(
+                CanvasDrag::Selection(_)
+                    | CanvasDrag::Create(_)
+                    | CanvasDrag::Animate(_)
+                    | CanvasDrag::Guide(_)
+            )
         ) || self
             .text_edit
             .as_ref()
@@ -1396,10 +1436,19 @@ impl Shell {
         self.commands.set_enabled(CommandId::Redo, redo.is_some());
         self.commands.set_label(CommandId::Undo, undo);
         self.commands.set_label(CommandId::Redo, redo);
-        let selected = !self.editor.selection.is_empty();
+        let selected = !self.editor.selection.is_empty() || self.selected_guide.is_some();
         for id in [CommandId::Delete, CommandId::Deselect] {
             self.commands.set_enabled(id, selected);
         }
+        // Guides are cleared from the scene being worked on, unless locked.
+        let has_guides = self.editor.current_scene_has_guides();
+        self.commands
+            .set_enabled(CommandId::ClearGuides, has_guides && !self.lock_guides);
+        self.commands.set_disabled_reason(
+            CommandId::ClearGuides,
+            self.lock_guides
+                .then(|| "The guides are locked. Unlock them to clear them.".to_owned()),
+        );
         edit_commands::enable_edit_commands(&mut self.commands, &self.editor);
         component_commands::enable_component_commands(&mut self.commands, &self.editor);
         // Selected actions can be deleted, copied and grouped on their own.
@@ -1602,6 +1651,16 @@ impl Shell {
             CommandId::LayoutFloating => self.set_layout(LayoutStyle::Floating),
             CommandId::LayoutDocked => self.set_layout(LayoutStyle::Docked),
             CommandId::ShowRulers => self.set_rulers(!self.settings.view.rulers),
+            CommandId::ShowGuides => {
+                self.show_guides = !self.show_guides;
+                self.selected_guide = None;
+            }
+            CommandId::LockGuides => {
+                self.lock_guides = !self.lock_guides;
+                self.selected_guide = None;
+            }
+            CommandId::ClearGuides => self.clear_guides(),
+            CommandId::Delete if self.selected_guide.is_some() => self.delete_selected_guide(),
             CommandId::CommandPalette => self.palette.toggle(),
             CommandId::Undo => self.undo_or_redo(true),
             CommandId::Redo => self.undo_or_redo(false),
@@ -1630,6 +1689,7 @@ impl Shell {
             CommandId::Deselect => {
                 self.editor.selection.clear();
                 self.editor.set_actions([]);
+                self.selected_guide = None;
             }
             CommandId::PlayPause => self.set_playing(!self.playback.is_playing()),
             CommandId::JumpToStart => self.editor.set_playhead(0.0),
@@ -1945,6 +2005,7 @@ fn ends_a_canvas_drag(id: CommandId) -> bool {
             | CommandId::Paste
             | CommandId::Duplicate
             | CommandId::Delete
+            | CommandId::ClearGuides
             | CommandId::Group
             | CommandId::Ungroup
             | CommandId::BringToFront

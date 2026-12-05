@@ -550,6 +550,113 @@ fn rulers() {
     }
 }
 
+/// A demo editor with rulers, and the safe-area guides of a video on the
+/// scene: a margin of 5% on every side.
+fn guided_shell(layout: LayoutStyle) -> Shell {
+    let mut settings = Settings {
+        layout,
+        ..Settings::default()
+    };
+    settings.view.rulers = true;
+    let mut shell = demo_shell_in(settings);
+    shell
+        .editor_mut()
+        .apply(
+            "Add guides",
+            &[moshionly_core::Edit::set(
+                "scene",
+                "guides",
+                serde_json::json!([
+                    { "axis": "vertical", "position": 54 },
+                    { "axis": "vertical", "position": 1026 },
+                    { "axis": "horizontal", "position": 54 },
+                    { "axis": "horizontal", "position": 1026 },
+                    { "axis": "vertical", "position": 540 }
+                ]),
+            )],
+        )
+        .expect("the guides are added");
+    shell
+}
+
+/// The guides of a scene over the canvas, with the rulers beside them, docked
+/// and floating.
+#[test]
+fn guides() {
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1440.0, 900.0);
+    for (name, layout) in [
+        ("guides", LayoutStyle::Docked),
+        ("guides-floating", LayoutStyle::Floating),
+    ] {
+        for variant in Variant::ALL {
+            let mut shell = guided_shell(layout);
+            shell
+                .editor_mut()
+                .selection
+                .select(moshionly_core::NodeId::from("card"));
+            let (path, image) = snapshot(name, size, variant, move |ui| {
+                shell.show(ui);
+            });
+            assert_rendered(&image, size, variant);
+            println!("wrote {}", path.display());
+        }
+    }
+}
+
+/// A guide being pulled out of the left ruler, with its distances from the
+/// scene's edges, and one that was clicked and is selected.
+#[test]
+fn guide_being_dragged() {
+    use egui_kittest::kittest::Queryable as _;
+    if !can_render() {
+        return;
+    }
+    for variant in Variant::ALL {
+        let mut harness = interactive_in(
+            vec2(1100.0, 720.0),
+            variant,
+            guided_shell(LayoutStyle::Docked),
+        );
+        let from = harness
+            .get_by_label("Ruler down the left side")
+            .rect()
+            .center();
+        let to = {
+            let shell = harness.state();
+            let canvas = shell.canvas_rect().unwrap();
+            shell
+                .camera()
+                .world_to_screen(canvas, egui::pos2(300.0, 420.0))
+        };
+        harness.hover_at(from);
+        harness.drag_at(from);
+        for step in 1..=4 {
+            harness.hover_at(from + (to - from) * (step as f32 / 4.0));
+            harness.run();
+        }
+        save_render(&mut harness, "guide-dragged", variant);
+        harness.drop_at(to);
+        harness.run();
+        // A click on the guide selects it, and it shows in the accent colour.
+        let on_guide = {
+            let shell = harness.state();
+            let canvas = shell.canvas_rect().unwrap();
+            shell
+                .camera()
+                .world_to_screen(canvas, egui::pos2(1026.0, 700.0))
+        };
+        harness.hover_at(on_guide);
+        harness.drag_at(on_guide);
+        harness.drop_at(on_guide);
+        harness.run();
+        assert!(harness.state().selected_guide().is_some());
+        save_render(&mut harness, "guide-selected", variant);
+    }
+}
+
 /// The corners of the floating panels, on the pixels of the whole window:
 /// where the curve cuts a corner off the picture shows the canvas, or the
 /// canvas darkened by the panel's shadow, and a little further in it shows
@@ -1571,6 +1678,15 @@ fn home_card_menu() {
 /// The demo in a window of `size` that takes clicks and keys, as a
 /// person's would, and renders in `variant`.
 fn interactive(size: egui::Vec2, variant: Variant) -> egui_kittest::Harness<'static, Shell> {
+    interactive_in(size, variant, demo_shell())
+}
+
+/// [`interactive`] on `shell`.
+fn interactive_in(
+    size: egui::Vec2,
+    variant: Variant,
+    shell: Shell,
+) -> egui_kittest::Harness<'static, Shell> {
     let mut harness = egui_kittest::Harness::builder()
         .with_size(size)
         .with_pixels_per_point(variant.pixels_per_point)
@@ -1586,7 +1702,7 @@ fn interactive(size: egui::Vec2, variant: Variant) -> egui_kittest::Harness<'sta
             |ui, shell: &mut Shell| {
                 shell.show(ui);
             },
-            demo_shell(),
+            shell,
         );
     harness.run();
     harness

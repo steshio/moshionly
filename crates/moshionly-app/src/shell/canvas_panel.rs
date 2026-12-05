@@ -13,6 +13,7 @@ use crate::{
         Pick,
         create::{CreateDrag, CreateError, click_origin, tool_type},
         drag::Drag,
+        guides::GuideDrag,
         inspect::{artboard_of, text_of},
         motion::MoveDrag,
         pen::{Pen, PenPress},
@@ -46,6 +47,8 @@ pub(super) enum CanvasDrag {
     Create(CreateDrag),
     /// Pulling out the handles of the pen's newest anchor.
     PenHandles,
+    /// Making or moving a guide.
+    Guide(GuideDrag),
 }
 
 impl Shell {
@@ -102,6 +105,29 @@ impl Shell {
                 }
             })
             .collect();
+        // A guide that was selected stays selected until something else is,
+        // or it is gone.
+        self.editor.guides_shown = self.show_guides;
+        if self.selected_guide.as_ref().is_some_and(|guide| {
+            self.editor.guide(guide).is_none() || !self.editor.selection.is_empty()
+        }) {
+            self.selected_guide = None;
+        }
+        let (refs, lines): (Vec<_>, Vec<_>) = if self.show_guides {
+            self.editor
+                .guide_lines(self.selected_guide.as_ref())
+                .into_iter()
+                .unzip()
+        } else {
+            (Vec::new(), Vec::new())
+        };
+        self.guide_refs = refs;
+        // Guides are grabbed with the select tool, and not while text or a
+        // path is being made.
+        let editable = !self.lock_guides
+            && self.editor.tool == Tool::Select
+            && self.pen.is_none()
+            && self.text_edit.is_none();
         let overlays = self.overlays();
         let tool = self.editor.tool;
         let keys = self.keyboard(ui.ctx()).is_editor();
@@ -117,8 +143,8 @@ impl Shell {
                 .selection
                 .map(|selection| selection.bounds())
                 .or_else(|| union_of(overlays.outlines.iter().copied())),
-            guides: &[],
-            editable: false,
+            guides: &lines,
+            editable,
         };
         let renaming = &mut self.scene_rename;
         let (viewport, picked) = parts::panel(ui, "canvas", canvas, c.canvas, |ui| {
@@ -251,6 +277,7 @@ impl Shell {
             overlays.marquee = Some(Rect::from_two_pos(*start, *current));
         }
         overlays.guides.clone_from(&self.guides);
+        overlays.measurements.clone_from(&self.guide_measurements);
         overlays
     }
 
@@ -269,12 +296,35 @@ impl Shell {
                     | ViewportEvent::HandleDragStarted { .. }
                     | ViewportEvent::ArtboardNameClicked { .. }
                     | ViewportEvent::ArtboardNameDragStarted { .. }
+                    | ViewportEvent::GuideClicked { .. }
+                    | ViewportEvent::GuideDragStarted { .. }
             )
         {
             self.finish_text_edit();
             if matches!(event, ViewportEvent::Clicked { .. }) {
                 return;
             }
+        }
+        // Pressing on anything else lets go of a selected guide.
+        if matches!(
+            event,
+            ViewportEvent::Clicked { .. }
+                | ViewportEvent::DragStarted { .. }
+                | ViewportEvent::HandleDragStarted { .. }
+                | ViewportEvent::ArtboardNameClicked { .. }
+                | ViewportEvent::ArtboardNameDragStarted { .. }
+        ) {
+            self.selected_guide = None;
+        }
+        if matches!(
+            event,
+            ViewportEvent::GuideClicked { .. }
+                | ViewportEvent::GuideDragStarted { .. }
+                | ViewportEvent::GuideDragged { .. }
+                | ViewportEvent::GuideDragStopped { .. }
+        ) {
+            self.guide_event(event, zoom);
+            return;
         }
         match self.editor.tool {
             Tool::Select | Tool::Image => self.select_event(event, zoom),
@@ -330,10 +380,122 @@ impl Shell {
             ViewportEvent::DragStopped { .. } | ViewportEvent::HandleDragStopped { .. } => {
                 self.stop_drag();
             }
+            // Taken before the tools see events.
             ViewportEvent::GuideDragStarted { .. }
             | ViewportEvent::GuideDragged { .. }
             | ViewportEvent::GuideDragStopped { .. }
             | ViewportEvent::GuideClicked { .. } => {}
+        }
+    }
+
+    /// Acts on a click on a guide, or a drag of a guide or from a ruler.
+    fn guide_event(&mut self, event: ViewportEvent, zoom: f32) {
+        match event {
+            ViewportEvent::GuideClicked { guide, .. } => {
+                if let Some(reference) = self.guide_refs.get(guide).cloned() {
+                    // A guide is selected instead of layers, not with them.
+                    self.editor.selection.clear();
+                    self.editor.set_actions([]);
+                    self.editor.set_artboard(Some(reference.scene.clone()));
+                    self.selected_guide = Some(reference);
+                }
+            }
+            ViewportEvent::GuideDragStarted { guide, axis, .. } => {
+                if self.lock_guides {
+                    return;
+                }
+                let reference = guide.and_then(|index| self.guide_refs.get(index).cloned());
+                if guide.is_some() && reference.is_none() {
+                    return;
+                }
+                match &reference {
+                    // Grabbing a guide selects it, for Delete.
+                    Some(reference) => {
+                        self.editor.selection.clear();
+                        self.editor.set_actions([]);
+                        self.editor.set_artboard(Some(reference.scene.clone()));
+                        self.selected_guide = Some(reference.clone());
+                    }
+                    // A new guide would not be seen while they are hidden.
+                    None => {
+                        self.show_guides = true;
+                        self.editor.guides_shown = true;
+                        self.selected_guide = None;
+                    }
+                }
+                self.drag = Some(CanvasDrag::Guide(self.editor.begin_guide(reference, axis)));
+            }
+            ViewportEvent::GuideDragged {
+                world,
+                modifiers,
+                off,
+            } => {
+                if let Some(CanvasDrag::Guide(drag)) = &mut self.drag {
+                    match self.editor.drag_guide(drag, world, modifiers, zoom, off) {
+                        Ok(shown) => self.guide_measurements = shown.measurements,
+                        Err(error) => self.abandon_guide_drag(&error.problem.message),
+                    }
+                }
+            }
+            ViewportEvent::GuideDragStopped {
+                world,
+                modifiers,
+                off,
+            } => {
+                if let Some(CanvasDrag::Guide(mut drag)) = self.drag.take() {
+                    // The pointer may have moved since the last step.
+                    match self
+                        .editor
+                        .drag_guide(&mut drag, world, modifiers, zoom, off)
+                    {
+                        Ok(_) => self.finish_guide_drag(drag),
+                        Err(error) => {
+                            self.drag = Some(CanvasDrag::Guide(drag));
+                            self.abandon_guide_drag(&error.problem.message);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Ends a guide drag: what it did stays, as one undo step.
+    fn finish_guide_drag(&mut self, drag: GuideDrag) {
+        let full = drag.found_full();
+        self.editor.end_guide(drag);
+        self.guide_measurements.clear();
+        if full {
+            self.toasts
+                .push(Toast::warning("A scene can have 200 guides at most."));
+        }
+    }
+
+    /// Stops a guide drag that went wrong, with nothing changed.
+    fn abandon_guide_drag(&mut self, message: &str) {
+        self.toasts.push(Toast::error(message.to_owned()));
+        let _ = self.editor.cancel_gesture();
+        self.drag = None;
+        self.guide_measurements.clear();
+    }
+
+    /// Removes the selected guide as one undo step.
+    pub(super) fn delete_selected_guide(&mut self) {
+        if let Some(guide) = self.selected_guide.take()
+            && let Err(error) = self.editor.remove_guide(&guide)
+        {
+            self.toasts.push(Toast::error(error.problem.to_string()));
+        }
+    }
+
+    /// Removes every guide of the scene being worked on, as one undo step.
+    pub(super) fn clear_guides(&mut self) {
+        let Some(scene) = self.editor.artboard().cloned() else {
+            return;
+        };
+        self.selected_guide = None;
+        if let Err(error) = self.editor.clear_guides(&scene) {
+            self.toasts.push(Toast::error(error.problem.to_string()));
         }
     }
 
@@ -733,6 +895,7 @@ impl Shell {
                 }
                 self.editor.tool = Tool::Select;
             }
+            Some(CanvasDrag::Guide(drag)) => self.finish_guide_drag(drag),
             Some(CanvasDrag::Marquee { .. }) | None => {}
             Some(pen @ CanvasDrag::PenHandles) => self.drag = Some(pen),
         }

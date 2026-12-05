@@ -159,6 +159,9 @@ commands! {
     ZoomToFit: View, "Zoom to fit", Some(icons::ARROWS_IN_SIMPLE), shift(Key::Num1);
     ZoomTo100: View, "Zoom to 100%", None, cmd(Key::Num0);
     ShowRulers: View, "Show rulers", Some(icons::RULER), shift(Key::R);
+    ShowGuides: View, "Show guides", None, cmd(Key::Semicolon);
+    LockGuides: View, "Lock guides", Some(icons::LOCK_SIMPLE), None;
+    ClearGuides: View, "Clear guides", None, None;
     ToggleChat: View, "Show or hide Vibe chat", Some(icons::CHAT_TEARDROP_TEXT), cmd(Key::J);
     ThemeSystem: View, "Theme: follow the system", Some(icons::CIRCLE_HALF), None;
     ThemeLight: View, "Theme: light", Some(icons::SUN), None;
