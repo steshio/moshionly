@@ -1416,12 +1416,25 @@ fn clicking_the_gradient_bar_adds_a_stop_in_the_colour_there() {
 #[test]
 fn the_plus_and_minus_add_and_remove_a_stop_and_two_stay() {
     let mut harness = harness_on_the_accent_bar();
+    // A gradient keeps two stops: with two there is nothing to remove.
+    assert!(
+        harness
+            .get_by_label("Remove stop")
+            .accesskit_node()
+            .is_disabled()
+    );
     harness.get_by_label("Add stop").click();
     harness.run();
     let stops = gradient_of(&harness, "accent").stops().to_vec();
     assert_eq!(stops.len(), 3);
     // In the middle of the widest gap, and selected.
     assert_eq!(stops[1].offset, 0.5);
+    assert!(
+        !harness
+            .get_by_label("Remove stop")
+            .accesskit_node()
+            .is_disabled()
+    );
     harness.get_by_label("Remove stop").click();
     harness.run();
     assert_eq!(gradient_of(&harness, "accent").stops().len(), 2);
