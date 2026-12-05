@@ -1633,3 +1633,19 @@ fn scene_rename() {
         save_render(&mut harness, "scene-rename", variant);
     }
 }
+
+/// The main menu's File commands, with autosave's switch among them.
+#[test]
+fn file_menu_with_autosave() {
+    use egui_kittest::kittest::Queryable as _;
+    if !can_render() {
+        return;
+    }
+    for variant in Variant::ALL {
+        let mut harness = interactive(vec2(1100.0, 560.0), variant);
+        harness.get_by_label_contains("Main menu:").click();
+        harness.run();
+        harness.get_by_label("Turn autosave off");
+        save_render(&mut harness, "file-menu-autosave", variant);
+    }
+}

@@ -6,6 +6,7 @@
 //! [`Shell::show`] draws the whole window once per frame and returns the
 //! commands it could not carry out itself.
 
+mod autosave;
 mod canvas_panel;
 mod chat_panel;
 mod component_commands;
@@ -196,6 +197,8 @@ pub struct Shell {
     export: Option<export_dialog::ExportDialog>,
     /// Home, the page with the person's projects.
     home: projects::HomeState,
+    /// Autosave's recovery copy.
+    autosave: autosave::Autosave,
     /// The project's name being changed in the top bar.
     project_rename: Option<crate::widgets::NameEdit>,
     /// The scene whose name is being changed on the canvas.
@@ -352,6 +355,7 @@ impl Shell {
             recent_imports: VecDeque::new(),
             export: None,
             home,
+            autosave: autosave::Autosave::new(),
             project_rename: None,
             scene_rename: None,
         }
@@ -369,6 +373,7 @@ impl Shell {
         self.export = None;
         self.shut_down_agent_server();
         self.own_work.wait(QUIT_PATIENCE);
+        self.finish_autosave(QUIT_PATIENCE);
         self.leave_project(None);
     }
 
@@ -542,6 +547,7 @@ impl Shell {
     pub fn show(&mut self, ui: &mut Ui) -> ShellOutput {
         // A project moved to the Trash since the last frame.
         self.finish_trashing();
+        self.autosave_tick(ui.ctx());
         if self.home.showing {
             return self.show_home(ui);
         }
@@ -612,6 +618,7 @@ impl Shell {
             project_name: &project_name,
             recent: &recent,
             unsaved: self.editor.has_unsaved_changes(),
+            autosaved: self.has_recovery_copy(),
             zoom: self.camera.zoom,
             playing: self.playback.is_playing(),
             theme_mode: self.settings.theme,
@@ -1391,6 +1398,17 @@ impl Shell {
     fn update_commands(&mut self) {
         let undo = self.editor.undo_label();
         let redo = self.editor.redo_label();
+        self.commands.set_label(
+            CommandId::ToggleAutosave,
+            Some(
+                if self.settings.autosave {
+                    "Turn autosave off"
+                } else {
+                    "Turn autosave on"
+                }
+                .to_owned(),
+            ),
+        );
         self.commands.set_enabled(CommandId::Undo, undo.is_some());
         self.commands.set_enabled(CommandId::Redo, redo.is_some());
         self.commands.set_label(CommandId::Undo, undo);
@@ -1654,6 +1672,7 @@ impl Shell {
             }
             CommandId::AskAi => self.show_vibe(),
             CommandId::ConnectAgent => self.connect_open = true,
+            CommandId::ToggleAutosave => self.set_autosave(!self.settings.autosave),
             CommandId::Export => self.open_export_dialog(),
             CommandId::ImportImage => self.import_image_dialog(),
             CommandId::ImportMedia => self.import_media_dialog(),

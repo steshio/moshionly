@@ -93,6 +93,7 @@ impl Shell {
     /// then new projects stay unsaved and nothing is cached or deleted.
     pub fn set_desktop(&mut self, desktop: Box<dyn Desktop>) {
         self.home.thumbnails.set_cache(desktop.cache_folder());
+        self.set_recovery_folder(desktop.recovery_folder());
         self.home.desktop = Arc::from(desktop);
     }
 

@@ -30,6 +30,13 @@ pub trait Desktop: Send + Sync {
     /// keep nothing.
     fn cache_folder(&self) -> Option<PathBuf>;
 
+    /// The folder autosave keeps recovery copies in, or `None` to keep
+    /// none. Not the Projects folder: a copy is never next to the
+    /// person's own file.
+    fn recovery_folder(&self) -> Option<PathBuf> {
+        None
+    }
+
     /// Shows `path` in the file manager, or says in plain words why not.
     /// Starts the file manager without waiting for it.
     fn reveal(&self, path: &Path) -> Result<(), String>;
@@ -86,6 +93,15 @@ impl Desktop for NativeDesktop {
             "moshionly"
         };
         dirs::cache_dir().map(|cache| cache.join(name))
+    }
+
+    fn recovery_folder(&self) -> Option<PathBuf> {
+        let name = if cfg!(target_os = "macos") {
+            crate::app::APP_ID
+        } else {
+            "moshionly"
+        };
+        dirs::data_local_dir().map(|data| data.join(name).join("recovery"))
     }
 
     fn reveal(&self, path: &Path) -> Result<(), String> {

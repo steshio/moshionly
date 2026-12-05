@@ -42,6 +42,11 @@ pub struct Settings {
     pub agents: AgentSettings,
     /// The Export dialog's last choices.
     pub export: ExportChoices,
+    /// Keep a recovery copy of unsaved work, so a crash loses little. On
+    /// unless turned off. The settings window (#48) will also set how
+    /// often; until then the copy is made a moment after the last change
+    /// and at least every half minute.
+    pub autosave: bool,
 }
 
 impl Default for Settings {
@@ -54,6 +59,7 @@ impl Default for Settings {
             recent: Vec::new(),
             agents: AgentSettings::default(),
             export: ExportChoices::default(),
+            autosave: true,
         }
     }
 }
@@ -160,6 +166,7 @@ mod tests {
                 scale: 2.0,
                 ..ExportChoices::default()
             },
+            autosave: false,
         };
         settings.save(&mut storage);
         assert_eq!(Settings::load(Some(&storage)), settings);
@@ -171,6 +178,15 @@ mod tests {
         let mut storage = MemoryStorage::default();
         storage.set_string(STORAGE_KEY, "not settings at all {".to_owned());
         assert_eq!(Settings::load(Some(&storage)), Settings::default());
+    }
+
+    #[test]
+    fn autosave_is_on_unless_turned_off() {
+        assert!(Settings::default().autosave);
+        // Settings from before autosave existed.
+        assert!(loaded("(theme: Dark)").autosave);
+        assert!(!loaded("(autosave: false)").autosave);
+        assert!(loaded("(autosave: true)").autosave);
     }
 
     #[test]

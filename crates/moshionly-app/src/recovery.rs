@@ -16,7 +16,7 @@
 //! ([`Recovery::start`]) and offers what they guard ([`Leftover`]).
 
 use std::collections::HashSet;
-use std::fs::File;
+use std::fs::{File, TryLockError};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -230,7 +230,7 @@ fn leftovers(folder: &Path, own: &str) -> Vec<Leftover> {
             continue;
         };
         // Held: that run is alive (another window of the app).
-        if !matches!(lock.try_lock(), Ok(())) {
+        if is_held(&lock) {
             continue;
         }
         let slot = Slot::named(folder, run);
@@ -262,6 +262,25 @@ fn leftovers(folder: &Path, own: &str) -> Vec<Leftover> {
         leftover.discard();
     }
     keep
+}
+
+/// Takes `lock` for good if no other process holds it, and says whether one
+/// does. A process that has only just ended (the crash that is being
+/// recovered from, and the app started again at once) can still hold it for
+/// a moment while the system clears up after it, so a few more tries are made
+/// before saying it is alive.
+fn is_held(lock: &File) -> bool {
+    const TRIES: u32 = 5;
+    for attempt in 1..=TRIES {
+        match lock.try_lock() {
+            Ok(()) => return false,
+            Err(TryLockError::WouldBlock) if attempt < TRIES => {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(_) => return true,
+        }
+    }
+    true
 }
 
 /// Whether the copy is of work newer than its project's file: written after
