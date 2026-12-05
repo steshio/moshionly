@@ -930,7 +930,7 @@ mod tests {
     /// a radial gradient and a locked one with a gradient.
     fn editor() -> Editor {
         let linear = r##"{"type":"linear_gradient","stops":[{"offset":0,"color":"#000000"},{"offset":1,"color":"#FFFFFF"}]}"##;
-        let radial = r##"{"type":"radial_gradient","stops":[{"offset":0,"color":"#FFFFFF"},{"offset":1,"color":"#000000"}]}"##;
+        let radial = r##"{"type":"radial_gradient","radius":[0.5,0.3],"stops":[{"offset":0,"color":"#FFFFFF"},{"offset":1,"color":"#000000"}]}"##;
         let document = io::parse(&format!(
             r##"{{"format":"moshionly","version":1,"name":"Test","nodes":[
             {{"id":"ab","parent":null,"index":"a0","type":"artboard","width":1000,"height":1000,"fill":"#FFFFFF"}},
@@ -1007,12 +1007,15 @@ mod tests {
         );
         assert!(near(handles.points[0].1, pos2(450.0, 50.0)));
         assert!(near(handles.points[1].1, pos2(500.0, 50.0)));
-        assert!(near(handles.points[2].1, pos2(450.0, 100.0)));
+        assert!(near(handles.points[2].1, pos2(450.0, 80.0)));
         assert_eq!(handles.lines.len(), 2);
-        // The ellipse touches the box: its top is the top of the box.
+        // The ellipse runs through the ends of the two radii: as wide as the
+        // box, and three tenths of it either side of the centre.
         assert!(handles.ellipse.len() >= 16);
         assert!(handles.ellipse.iter().all(|p| p.x >= 399.9 && p.x <= 500.1));
-        assert!(handles.ellipse.iter().any(|p| near(*p, pos2(450.0, 100.0))));
+        assert!(handles.ellipse.iter().all(|p| p.y >= 19.9 && p.y <= 80.1));
+        assert!(handles.ellipse.iter().any(|p| near(*p, pos2(450.0, 80.0))));
+        assert!(handles.ellipse.iter().any(|p| near(*p, pos2(500.0, 50.0))));
     }
 
     #[test]
