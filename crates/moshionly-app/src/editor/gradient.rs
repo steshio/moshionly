@@ -133,6 +133,19 @@ pub fn color_at(stops: &[GradientStop], offset: f64) -> Color {
     }
 }
 
+/// Where a new stop goes when nobody says: the middle of the widest gap
+/// between stops, the two ends of the bar counting as stops.
+pub fn widest_gap(stops: &[GradientStop]) -> f64 {
+    let edges: Vec<f64> = std::iter::once(0.0)
+        .chain(stops.iter().map(|stop| stop.offset.clamp(0.0, 1.0)))
+        .chain(std::iter::once(1.0))
+        .collect();
+    edges
+        .windows(2)
+        .max_by(|a, b| (a[1] - a[0]).total_cmp(&(b[1] - b[0])))
+        .map_or(0.5, |gap| (gap[0] + gap[1]) / 2.0)
+}
+
 /// `gradient` with a new stop at `offset`, in the colour the gradient has
 /// there, and the new stop's place in the list.
 pub fn with_stop_added(gradient: &Gradient, offset: f64) -> (Gradient, usize) {
@@ -445,6 +458,15 @@ mod tests {
         let (end, at) = with_stop_added(&gradient, 7.0);
         assert_eq!((at, end.stops()[at].offset), (3, 1.0));
         assert_eq!(color_at(&two_stops(), -1.0), BLACK);
+    }
+
+    #[test]
+    fn a_stop_added_without_a_place_goes_in_the_widest_gap() {
+        assert_eq!(widest_gap(&two_stops()), 0.5);
+        let at = |offset| GradientStop::new(offset, BLACK);
+        assert_eq!(widest_gap(&[at(0.0), at(0.5), at(1.0)]), 0.75);
+        assert_eq!(widest_gap(&[at(0.2), at(0.4)]), 0.7);
+        assert_eq!(widest_gap(&[]), 0.5);
     }
 
     #[test]

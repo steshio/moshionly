@@ -8,7 +8,7 @@ use egui_kittest::{
 };
 use moshionly_agent::SessionHandle;
 use moshionly_app::{dialogs::DialogAnswer, settings::Settings, shell::Shell, theme};
-use moshionly_core::NodeId;
+use moshionly_core::{Color, NodeId};
 use moshionly_render::{AssetLoader, FontLibrary, Renderer};
 
 /// The demo project that comes with the engine.
@@ -1340,6 +1340,350 @@ fn each_gradient_stop_shows_its_position_at_the_narrowest_inspector() {
         panic!("still a gradient");
     };
     assert_eq!(gradient.stops()[1].offset, 0.3);
+}
+
+/// The gradient fill of a layer, as the document has it.
+fn gradient_of(harness: &Harness<'_, Shell>, id: &str) -> moshionly_core::model::Gradient {
+    let moshionly_core::model::Paint::Gradient(gradient) = fill_of(harness, id) else {
+        panic!("{id} has a gradient");
+    };
+    gradient
+}
+
+/// The line of a linear gradient: where it starts and ends.
+fn gradient_line(gradient: &moshionly_core::model::Gradient) -> ([f64; 2], [f64; 2]) {
+    let moshionly_core::model::Gradient::LinearGradient(line) = gradient else {
+        panic!("a linear gradient");
+    };
+    (line.start, line.end)
+}
+
+/// The demo's accent bar selected, with its gradient showing.
+fn harness_on_the_accent_bar() -> Harness<'static, Shell> {
+    let mut harness = harness();
+    harness
+        .state_mut()
+        .editor_mut()
+        .selection
+        .select(NodeId::from("accent"));
+    harness.run();
+    harness.run();
+    harness
+}
+
+/// The point at `offset` (0 to 1) along the gradient bar, on screen.
+fn on_the_bar(harness: &Harness<'_, Shell>, offset: f32) -> Pos2 {
+    let bar = harness.get_by_label("Gradient bar").rect();
+    pos2(bar.left() + bar.width() * offset, bar.center().y)
+}
+
+#[test]
+fn clicking_the_gradient_bar_adds_a_stop_in_the_colour_there() {
+    let mut harness = harness_on_the_accent_bar();
+    let at = on_the_bar(&harness, 0.5);
+    click(&mut harness, at);
+    let gradient = gradient_of(&harness, "accent");
+    let stops = gradient.stops();
+    assert_eq!(stops.len(), 3);
+    assert!((stops[1].offset - 0.5).abs() < 0.02, "{stops:?}");
+    // Between the blue and the violet the demo starts from.
+    let (from, to) = (stops[0].color, stops[2].color);
+    for (middle, ends) in [
+        (stops[1].color.r, (from.r, to.r)),
+        (stops[1].color.g, (from.g, to.g)),
+        (stops[1].color.b, (from.b, to.b)),
+    ] {
+        assert!(middle >= ends.0.min(ends.1) && middle <= ends.0.max(ends.1));
+    }
+    assert!(harness.query_by_label("Gradient stop 3 colour").is_some());
+    // One undo step, which takes the stop away again.
+    assert_eq!(
+        harness.state().editor().undo_label().as_deref(),
+        Some("Undo Add gradient stop")
+    );
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    harness.run();
+    assert_eq!(gradient_of(&harness, "accent").stops().len(), 2);
+}
+
+#[test]
+fn the_plus_and_minus_add_and_remove_a_stop_and_two_stay() {
+    let mut harness = harness_on_the_accent_bar();
+    harness.get_by_label("Add stop").click();
+    harness.run();
+    let stops = gradient_of(&harness, "accent").stops().to_vec();
+    assert_eq!(stops.len(), 3);
+    // In the middle of the widest gap, and selected.
+    assert_eq!(stops[1].offset, 0.5);
+    harness.get_by_label("Remove stop").click();
+    harness.run();
+    assert_eq!(gradient_of(&harness, "accent").stops().len(), 2);
+    assert_eq!(
+        harness.state().editor().undo_label().as_deref(),
+        Some("Undo Remove gradient stop")
+    );
+    // With two left the button is out, and nothing is removed.
+    harness.get_by_label("Remove stop").click();
+    harness.run();
+    assert_eq!(gradient_of(&harness, "accent").stops().len(), 2);
+    assert_eq!(
+        harness.state().editor().undo_label().as_deref(),
+        Some("Undo Remove gradient stop"),
+        "no step was made"
+    );
+}
+
+#[test]
+fn delete_takes_the_selected_stop_away_and_not_the_layer() {
+    let mut harness = harness_on_the_accent_bar();
+    harness.get_by_label("Add stop").click();
+    harness.run();
+    harness.get_by_label("Gradient bar stop 2").click();
+    harness.run();
+    harness.key_press(Key::Delete);
+    harness.run();
+    assert_eq!(gradient_of(&harness, "accent").stops().len(), 2);
+    assert_eq!(selection(&harness), ["accent"], "the layer stays");
+    assert!(
+        harness
+            .state()
+            .editor()
+            .document()
+            .get(&NodeId::from("accent"))
+            .is_some()
+    );
+    // The last two stops stay, and still the layer does.
+    harness.get_by_label("Gradient bar stop 1").click();
+    harness.run();
+    harness.key_press(Key::Delete);
+    harness.run();
+    assert_eq!(gradient_of(&harness, "accent").stops().len(), 2);
+    assert!(
+        harness
+            .state()
+            .editor()
+            .document()
+            .get(&NodeId::from("accent"))
+            .is_some()
+    );
+}
+
+#[test]
+fn dragging_a_marker_moves_its_stop_as_one_step_and_not_past_its_neighbour() {
+    let mut harness = harness_on_the_accent_bar();
+    harness.get_by_label("Add stop").click();
+    harness.run();
+    let marker = harness.get_by_label("Gradient bar stop 2").rect().center();
+    let target = pos2(on_the_bar(&harness, 0.25).x, marker.y);
+    drag(&mut harness, marker, target);
+    let stops = gradient_of(&harness, "accent").stops().to_vec();
+    assert!((stops[1].offset - 0.25).abs() < 0.02, "{stops:?}");
+    assert_eq!(
+        harness.state().editor().undo_label().as_deref(),
+        Some("Undo Change fill")
+    );
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    harness.run();
+    // The whole drag was one step: back to the stop's place before it.
+    let stops = gradient_of(&harness, "accent").stops().to_vec();
+    assert_eq!(stops.len(), 3);
+    assert_eq!(stops[1].offset, 0.5);
+    // Pulled past the end stop it stops there.
+    let marker = harness.get_by_label("Gradient bar stop 2").rect().center();
+    let beyond = pos2(on_the_bar(&harness, 1.0).x + 40.0, marker.y);
+    drag(&mut harness, marker, beyond);
+    let stops = gradient_of(&harness, "accent").stops().to_vec();
+    assert_eq!(stops[1].offset, 1.0);
+}
+
+#[test]
+fn rotating_and_flipping_turn_the_gradient_and_its_colours() {
+    let mut harness = harness_on_the_accent_bar();
+    let first = gradient_of(&harness, "accent").stops()[0].color;
+    harness.get_by_label("Rotate 90°").click();
+    harness.run();
+    // The bar was drawn from left to right: a quarter turn clockwise runs
+    // it from top to bottom, edge to edge though the bar is so wide.
+    let gradient = gradient_of(&harness, "accent");
+    assert_eq!(gradient_line(&gradient), ([0.5, 0.0], [0.5, 1.0]));
+    assert_eq!(
+        harness.state().editor().undo_label().as_deref(),
+        Some("Undo Rotate gradient")
+    );
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    harness.run();
+    assert_eq!(
+        gradient_line(&gradient_of(&harness, "accent")),
+        ([0.0, 0.5], [1.0, 0.5])
+    );
+    // Flipping puts the colours the other way round and leaves the line.
+    harness.get_by_label("Flip colours").click();
+    harness.run();
+    let gradient = gradient_of(&harness, "accent");
+    assert_eq!(gradient.stops()[1].color, first);
+    assert_eq!(gradient_line(&gradient), ([0.0, 0.5], [1.0, 0.5]));
+    // The stops' own rows follow.
+    assert_eq!(
+        field(&harness, "Gradient stop 2 position")
+            .accesskit_node()
+            .numeric_value(),
+        Some(100.0)
+    );
+}
+
+#[test]
+fn an_angle_typed_gives_the_gradient_that_direction() {
+    let mut harness = harness_on_the_accent_bar();
+    assert_eq!(
+        field(&harness, "Gradient angle")
+            .accesskit_node()
+            .numeric_value(),
+        Some(0.0)
+    );
+    type_into(&mut harness, "Gradient angle", "90");
+    // Top to bottom, edge to edge, on a bar that is much wider than tall.
+    let gradient = gradient_of(&harness, "accent");
+    assert_eq!(gradient_line(&gradient), ([0.5, 0.0], [0.5, 1.0]));
+    assert_eq!(
+        harness.state().editor().undo_label().as_deref(),
+        Some("Undo Change gradient angle")
+    );
+    assert_eq!(
+        field(&harness, "Gradient angle")
+            .accesskit_node()
+            .numeric_value(),
+        Some(90.0)
+    );
+}
+
+#[test]
+fn changing_the_kind_keeps_the_colours_and_the_direction() {
+    let mut harness = harness_on_the_accent_bar();
+    type_into(&mut harness, "Gradient angle", "90");
+    let colors: Vec<_> = gradient_of(&harness, "accent")
+        .stops()
+        .iter()
+        .map(|stop| stop.color)
+        .collect();
+    harness
+        .get_by_label("Fill paint: Linear gradient")
+        .click_accesskit();
+    harness.run();
+    harness.get_by_label("Radial gradient").click();
+    harness.run();
+    let gradient = gradient_of(&harness, "accent");
+    let moshionly_core::model::Gradient::RadialGradient(radial) = &gradient else {
+        panic!("a radial gradient");
+    };
+    // Turned the way the line ran, round the middle of it.
+    assert_eq!(radial.rotation, 90.0);
+    assert_eq!(radial.center, [0.5, 0.5]);
+    let kept: Vec<_> = gradient.stops().iter().map(|stop| stop.color).collect();
+    assert_eq!(kept, colors);
+    assert_eq!(
+        field(&harness, "Gradient rotation")
+            .accesskit_node()
+            .numeric_value(),
+        Some(90.0)
+    );
+    // Going back gives the line again, not the default top-to-bottom one.
+    harness
+        .get_by_label("Fill paint: Radial gradient")
+        .click_accesskit();
+    harness.run();
+    harness.get_by_label("Linear gradient").click();
+    harness.run();
+    let (start, end) = gradient_line(&gradient_of(&harness, "accent"));
+    assert!((start[0] - 0.5).abs() < 1e-3 && (end[0] - 0.5).abs() < 1e-3);
+    assert!(start[1] < end[1]);
+}
+
+#[test]
+fn layers_that_share_a_gradient_are_edited_together_and_others_show_mixed() {
+    let mut harness = harness();
+    let accent = serde_json::to_value(fill_of(&harness, "accent")).unwrap();
+    harness
+        .state_mut()
+        .editor_mut()
+        .apply(
+            "Test",
+            &[moshionly_core::Edit::set("dot", "fill", accent.clone())],
+        )
+        .unwrap();
+    harness
+        .state_mut()
+        .editor_mut()
+        .selection
+        .set([NodeId::from("accent"), NodeId::from("dot")]);
+    harness.run();
+    harness.run();
+    harness.get_by_label("Flip colours").click();
+    harness.run();
+    for id in ["accent", "dot"] {
+        assert_eq!(
+            gradient_of(&harness, id).stops()[1].color,
+            Color::rgb(0x0D, 0x99, 0xFF)
+        );
+    }
+    // Different gradients: the kind says so, and the rows for one are not
+    // offered for both.
+    harness
+        .state_mut()
+        .editor_mut()
+        .apply(
+            "Test",
+            &[moshionly_core::Edit::set("dot", "fill", "#FF0000")],
+        )
+        .unwrap();
+    harness.run();
+    harness.run();
+    assert!(harness.query_by_label("Fill paint: Mixed").is_some());
+    assert!(harness.query_by_label("Flip colours").is_none());
+}
+
+#[test]
+fn the_gradient_rows_fit_the_narrowest_inspector() {
+    let mut harness = harness();
+    let narrowest = theme::Theme::of_ctx(&harness.ctx).size.panel_min;
+    harness.state_mut().panels_mut().right = narrowest;
+    harness
+        .state_mut()
+        .editor_mut()
+        .selection
+        .select(NodeId::from("accent"));
+    harness.run();
+    harness.run();
+    let theme = theme::Theme::of_ctx(&harness.ctx);
+    let shell = harness.state();
+    let inspector = moshionly_app::shell::ShellLayout::arrange(
+        harness.ctx.content_rect(),
+        &shell.settings().panels,
+        &theme.size,
+        shell.settings().layout,
+    )
+    .right;
+    let bar = harness.get_by_label("Gradient bar").rect();
+    let buttons: Vec<egui::Rect> = ["Add stop", "Remove stop", "Rotate 90°", "Flip colours"]
+        .map(|name| harness.get_by_label(name).rect())
+        .to_vec();
+    let angle = field(&harness, "Gradient angle").rect();
+    for rect in buttons.iter().chain([&bar, &angle]) {
+        assert!(inspector.contains_rect(*rect), "{rect:?} in {inspector:?}");
+    }
+    // The bar has room for a marker to be grabbed at each end and the
+    // plus and minus follow it.
+    assert!(bar.width() >= 80.0, "{bar:?}");
+    assert!(bar.right() <= buttons[0].left() && buttons[0].right() <= buttons[1].left());
+    // The turn and the flip do not overlap the angle's field.
+    assert!(angle.right() <= buttons[2].left().min(buttons[3].left()));
+    // The widest angle there is, as the field writes it, fits in it.
+    let widest = harness.ctx.fonts_mut(|fonts| {
+        fonts
+            .layout_no_wrap("-180.0°".to_owned(), theme.body(), egui::Color32::WHITE)
+            .size()
+            .x
+    });
+    assert!(angle.width() >= widest + 2.0 * theme.space.sm + theme.size.icon);
 }
 
 /// The opacity of a layer, as the document has it.

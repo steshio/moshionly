@@ -6,17 +6,20 @@
 use egui::Ui;
 use moshionly_core::build::instances_follow_mains;
 use moshionly_core::model::{
-    BlendMode, DirectionalBlur, Glow, Gradient, LayerProps, NodeData, Noise, Paint, Shadow, Stroke,
+    BlendMode, DirectionalBlur, Glow, LayerProps, NodeData, Noise, Paint, Shadow, Stroke,
     StrokePosition,
 };
 use moshionly_core::{Color, Edit, Node, NodeId, NodeType, schema};
 use serde_json::{Value, json};
 
-use super::{Bind, component, media, numeric, text};
+use super::{
+    Bind, component,
+    gradient::{Step, kind_row, outcome, paint_editor},
+    media, numeric, text,
+};
 use crate::{
     editor::{
         effects::{self, Effect},
-        gradient::{PaintKind, converted, stop_room, tenths, with_stop_color, with_stop_offset},
         inspect::{
             Inspected, Shared, artboard_of, resize_all, set_all, shared, stretch_contents, text_of,
             tidy,
@@ -25,9 +28,9 @@ use crate::{
     },
     theme::icons,
     widgets::{
-        ColorField, ColorResponse, Dropdown, IconButton, LABEL_WIDTH, MenuItem, NumericField,
-        NumericResponse, Rgba, control_row, pair, popup_frame, property_row, section,
-        segmented_mixed, slider_with_value_mixed,
+        ColorField, ColorResponse, Dropdown, IconButton, MenuItem, NumericResponse, Rgba,
+        control_row, pair, popup_frame, property_row, section, segmented_mixed,
+        slider_with_value_mixed,
     },
 };
 
@@ -59,12 +62,6 @@ const BLENDS: [(BlendMode, &str); 16] = [
     (BlendMode::Saturation, "Saturation"),
     (BlendMode::Color, "Color"),
     (BlendMode::Luminosity, "Luminosity"),
-];
-
-const PAINT_KINDS: [(PaintKind, &str); 3] = [
-    (PaintKind::Solid, "Solid"),
-    (PaintKind::Linear, "Linear gradient"),
-    (PaintKind::Radial, "Radial gradient"),
 ];
 
 /// Where a stroke sits, with its name.
@@ -568,15 +565,10 @@ fn star_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspected<'_>) {
     }
 }
 
-/// A change to a fill.
-enum FillChange {
+/// Adding a fill to the layers that have none, or taking it from all.
+enum FillToggle {
     Add,
     Remove,
-    Kind(PaintKind),
-    Solid(ColorResponse, Rgba),
-    Stop(ColorResponse, usize, Rgba),
-    /// A stop moved to a new position, 0 to 1.
-    StopPosition(NumericResponse, usize, f64),
 }
 
 /// The paint inside shapes, text and groups.
@@ -625,7 +617,7 @@ fn fill_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspected<'_>) {
         .first()
         .and_then(|node| bind.editor.frame_at_rest(&node.id))
         .map_or((1.0, 1.0), |frame| (frame.width, frame.height));
-    let mut changes: Vec<FillChange> = Vec::new();
+    let mut steps: Vec<Step> = Vec::new();
     let mut toggled = None;
     let mut open = bind.state.open.fill;
     section(
@@ -634,9 +626,9 @@ fn fill_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspected<'_>) {
         &mut open,
         |ui| {
             let (icon, tip, change) = if unfilled.is_empty() {
-                (icons::MINUS, "Remove fill", FillChange::Remove)
+                (icons::MINUS, "Remove fill", FillToggle::Remove)
             } else {
-                (icons::PLUS, "Add fill", FillChange::Add)
+                (icons::PLUS, "Add fill", FillToggle::Add)
             };
             if ui
                 .add(IconButton::new(icon).dimmed(true).tooltip(tip))
@@ -647,90 +639,33 @@ fn fill_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspected<'_>) {
         },
         |ui| match &current {
             Some(paint) if !mixed || all_solid => {
-                paint_rows(ui, "Fill", paint, mixed, &mut changes);
+                paint_editor(ui, "Fill", paint, size, mixed, &mut steps);
             }
             Some(_) => {
-                kind_row(ui, None, &mut changes);
+                kind_row(ui, "Fill", None, &mut steps);
                 quiet_note(ui, "The selected layers have different fills.");
             }
             None => {}
         },
     );
     bind.state.open.fill = open;
-    changes.extend(toggled);
-    for change in changes {
-        match change {
-            FillChange::Add => {
-                bind.apply("Add fill", &set_all(&unfilled, "fill", hex(rgba(NEW_FILL))))
-            }
-            FillChange::Remove => bind.apply("Remove fill", &set_all(&ids, "fill", Value::Null)),
-            FillChange::Kind(kind) => {
-                let from = current.clone().unwrap_or(Paint::Solid(NEW_FILL));
-                bind.apply(
-                    "Change fill",
-                    &set_all(&ids, "fill", value_of(&converted(&from, kind, size))),
-                );
-            }
-            FillChange::Solid(response, color) => {
-                bind.color(&response, "Change fill", || {
-                    set_all(&ids, "fill", hex(color))
-                });
-            }
-            FillChange::Stop(response, at, color) => {
-                if let Some(Paint::Gradient(gradient)) = &current {
-                    let changed = with_stop_color(
-                        gradient,
-                        at,
-                        Color::rgba(color.r, color.g, color.b, color.a),
-                    );
-                    bind.color(&response, "Change fill", || {
-                        set_all(&ids, "fill", value_of(&Paint::Gradient(changed)))
-                    });
-                }
-            }
-            FillChange::StopPosition(response, at, offset) => {
-                if let Some(Paint::Gradient(gradient)) = &current {
-                    // The field shows a tenth of a percent: opening it and
-                    // leaving it again moves nothing.
-                    let moved = gradient
-                        .stops()
-                        .get(at)
-                        .is_none_or(|stop| tenths(stop.offset) != tenths(offset));
-                    let changed = with_stop_offset(gradient, at, offset);
-                    bind.continuous(
-                        response.response.changed() && moved,
-                        response.finished,
-                        "Change fill",
-                        || set_all(&ids, "fill", value_of(&Paint::Gradient(changed))),
-                    );
-                }
-            }
-        }
+    // What was typed into a field goes first: it ends on the very click that
+    // may add or remove the fill.
+    let from = current.unwrap_or(Paint::Solid(NEW_FILL));
+    if let Some(outcome) = outcome(&from, size, &steps) {
+        bind.continuous(outcome.changed, outcome.finished, outcome.label, || {
+            set_all(&ids, "fill", value_of(&outcome.paint))
+        });
     }
-}
-
-/// The kind of a paint.
-fn kind_of(paint: &Paint) -> PaintKind {
-    match paint {
-        Paint::Solid(_) => PaintKind::Solid,
-        Paint::Gradient(Gradient::LinearGradient(_)) => PaintKind::Linear,
-        Paint::Gradient(Gradient::RadialGradient(_)) => PaintKind::Radial,
-    }
-}
-
-/// The row choosing a paint's kind; `None` when the layers differ.
-fn kind_row(ui: &mut Ui, kind: Option<PaintKind>, changes: &mut Vec<FillChange>) {
-    let mut chosen = kind.unwrap_or(PaintKind::Solid);
-    control_row(ui, |ui| {
-        if Dropdown::new(&mut chosen, "Paint", &PAINT_KINDS)
-            .icon(icons::PAINT_BUCKET)
-            .mixed(kind.is_none())
-            .show(ui)
-            .changed()
-        {
-            changes.push(FillChange::Kind(chosen));
+    match toggled {
+        Some(FillToggle::Add) => {
+            bind.apply("Add fill", &set_all(&unfilled, "fill", hex(rgba(NEW_FILL))))
         }
-    });
+        Some(FillToggle::Remove) => {
+            bind.apply("Remove fill", &set_all(&ids, "fill", Value::Null));
+        }
+        None => {}
+    }
 }
 
 /// A line of quiet text in a section.
@@ -743,52 +678,6 @@ fn quiet_note(ui: &mut Ui, text: &str) {
             .color(theme.color.text_secondary),
     );
     ui.add_space(theme.space.xs);
-}
-
-/// The rows that edit a paint: its kind, and its colour or the colours of
-/// its gradient stops. `mixed` says the layers have solid paints of
-/// different colours.
-fn paint_rows(ui: &mut Ui, name: &str, paint: &Paint, mixed: bool, changes: &mut Vec<FillChange>) {
-    kind_row(ui, Some(kind_of(paint)), changes);
-    match paint {
-        Paint::Solid(color) => {
-            let mut picked = rgba(*color);
-            let response = control_row(ui, |ui| {
-                ColorField::new(&mut picked, name).mixed(mixed).show(ui)
-            });
-            changes.push(FillChange::Solid(response, picked));
-        }
-        Paint::Gradient(gradient) => {
-            let stops = gradient.stops();
-            let gap = crate::theme::Theme::of(ui).space.md;
-            for (at, stop) in stops.iter().enumerate() {
-                let mut picked = rgba(stop.color);
-                let mut percent = stop.offset * 100.0;
-                let (low, high) = stop_room(stops, at);
-                // Each stop has widgets of its own: one name for all of them
-                // would make them share a picker and a hex field.
-                let stop_name = format!("Gradient stop {}", at + 1);
-                let position_name = format!("Gradient stop {} position", at + 1);
-                // The position sits where other rows have their label, so
-                // the colours line up with the other fields at any width.
-                let (position, color) = control_row(ui, |ui| {
-                    let position = NumericField::new(&mut percent, &position_name)
-                        .unit("%")
-                        .range(low * 100.0..=high * 100.0)
-                        .decimals(1)
-                        .width(LABEL_WIDTH - gap)
-                        .id_salt((name, "gradient-stop-position", at))
-                        .show(ui);
-                    let color = ColorField::new(&mut picked, &stop_name)
-                        .id_salt((name, "gradient-stop", at))
-                        .show(ui);
-                    (position, color)
-                });
-                changes.push(FillChange::StopPosition(position, at, percent / 100.0));
-                changes.push(FillChange::Stop(color, at, picked));
-            }
-        }
-    }
 }
 
 /// A change to a stroke.

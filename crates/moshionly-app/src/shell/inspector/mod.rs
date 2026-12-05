@@ -12,6 +12,7 @@ mod animate;
 mod component;
 mod design;
 mod easing;
+mod gradient;
 mod media;
 mod text;
 mod values;

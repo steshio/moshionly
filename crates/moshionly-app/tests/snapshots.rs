@@ -633,6 +633,80 @@ fn narrow_inspector_with_a_gradient() {
     }
 }
 
+/// A gradient being edited: the card filled with a three-colour gradient at
+/// a slant, selected, with its bar, direction and stops in the Fill section
+/// and its handles on the canvas.
+#[test]
+fn editing_a_gradient() {
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1440.0, 900.0);
+    for variant in Variant::ALL {
+        let mut shell = demo_shell();
+        let fill = serde_json::json!({
+            "type": "linear_gradient",
+            "start": [0.1, 0.0],
+            "end": [0.9, 1.0],
+            "stops": [
+                {"offset": 0, "color": "#FFB547"},
+                {"offset": 0.45, "color": "#F0447C"},
+                {"offset": 1, "color": "#7B61FF"},
+            ],
+        });
+        shell
+            .editor_mut()
+            .apply("Test", &[moshionly_core::Edit::set("card", "fill", fill)])
+            .unwrap();
+        shell
+            .editor_mut()
+            .selection
+            .select(moshionly_core::NodeId::from("card"));
+        let (path, image) = snapshot("gradient-editing", size, variant, move |ui| {
+            shell.show(ui);
+        });
+        assert_rendered(&image, size, variant);
+        println!("wrote {}", path.display());
+    }
+}
+
+/// A radial gradient being edited, with its centre and two radii on the
+/// canvas.
+#[test]
+fn editing_a_radial_gradient() {
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1440.0, 900.0);
+    for variant in Variant::ALL {
+        let mut shell = demo_shell();
+        let fill = serde_json::json!({
+            "type": "radial_gradient",
+            "center": [0.35, 0.4],
+            "radius": [0.45, 0.3],
+            "rotation": 20,
+            "stops": [
+                {"offset": 0, "color": "#FFFFFF"},
+                {"offset": 0.5, "color": "#0D99FF"},
+                {"offset": 1, "color": "#7B61FF"},
+            ],
+        });
+        shell
+            .editor_mut()
+            .apply("Test", &[moshionly_core::Edit::set("card", "fill", fill)])
+            .unwrap();
+        shell
+            .editor_mut()
+            .selection
+            .select(moshionly_core::NodeId::from("card"));
+        let (path, image) = snapshot("gradient-editing-radial", size, variant, move |ui| {
+            shell.show(ui);
+        });
+        assert_rendered(&image, size, variant);
+        println!("wrote {}", path.display());
+    }
+}
+
 /// The window with the right panel on its Vibe tab, the chat, and the
 /// canvas in the Animate mode that was last chosen, showing the card in the
 /// middle of its animation.
