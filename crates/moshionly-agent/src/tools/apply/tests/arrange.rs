@@ -194,8 +194,14 @@ fn a_place_or_a_direction_that_is_not_one_says_what_the_choices_are() {
     );
     assert_eq!(error["field"], "to");
     let message = error["message"].as_str().unwrap();
-    assert!(message.contains("horizontal_center"), "{message}");
-    assert!(message.contains("vertical_center"), "{message}");
+    assert!(
+        message.contains("\"horizontal_center\" lines the centers up on one vertical line"),
+        "{message}"
+    );
+    assert!(
+        message.contains("\"vertical_center\" on one horizontal line"),
+        "{message}"
+    );
     // A slip gets a suggestion.
     let error = refused(&tools, json!([{ "op": "align", "id": "a", "to": "lft" }]));
     assert!(

@@ -243,7 +243,7 @@ mod tests {
             "make_component",
             "time_offset",
             "detach",
-            "distribute",
+            "use align and distribute",
             "horizontal_center",
             "import_media",
             "trim_start",
