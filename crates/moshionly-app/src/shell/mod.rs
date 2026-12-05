@@ -2033,6 +2033,19 @@ mod tests {
     }
 
     #[test]
+    fn the_arrange_commands_end_a_drag_in_progress() {
+        let arrange: Vec<CommandId> = CommandId::ALL
+            .iter()
+            .copied()
+            .filter(|id| id.category() == crate::commands::Category::Arrange)
+            .collect();
+        assert_eq!(arrange.len(), 9);
+        for id in arrange {
+            assert!(ends_a_canvas_drag(id), "{id:?} changes the document");
+        }
+    }
+
+    #[test]
     fn a_rename_started_from_a_menu_shows_its_row() {
         let layer_rows_of = |shell: &Shell| {
             crate::editor::tree::layer_rows(

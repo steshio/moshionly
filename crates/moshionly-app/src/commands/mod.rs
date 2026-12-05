@@ -947,6 +947,12 @@ mod tests {
         assert!(!Keyboard::Typing.is_editor());
     }
 
+    const ARRANGE_COMMANDS_FOR_TESTS: [CommandId; 3] = [
+        CommandId::AlignLeft,
+        CommandId::DistributeHorizontal,
+        CommandId::TidyUp,
+    ];
+
     /// The modifiers a command's shortcut is pressed with.
     fn modifiers_of(id: CommandId) -> Modifiers {
         id.shortcut().expect("it has a shortcut").modifiers
@@ -1028,6 +1034,19 @@ mod tests {
             output.textures_delta.clear();
             assert!(triggered.is_empty(), "{id:?} ran while typing");
         }
+    }
+
+    #[test]
+    fn a_typed_in_field_keeps_every_arrange_shortcut_even_those_with_the_command_key() {
+        // Off a Mac the last three are Ctrl+Alt, which carries the command
+        // modifier: the rule must stop them as it stops the Edit commands.
+        let with_command = KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::ALT), Key::T);
+        for id in ARRANGE_COMMANDS_FOR_TESTS {
+            assert!(!Keyboard::Typing.allows(id, &with_command), "{id:?}");
+            assert!(Keyboard::Editor.allows(id, &with_command), "{id:?}");
+        }
+        // The app's own commands still work while typing.
+        assert!(Keyboard::Typing.allows(CommandId::Save, &cmd(Key::S).unwrap()));
     }
 
     #[test]
