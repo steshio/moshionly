@@ -9,7 +9,7 @@ The reference tables in the middle of this document are generated from the code 
 ```json
 {
   "format": "moshionly",
-  "version": 4,
+  "version": 5,
   "name": "Launch teaser",
   "nodes": [
     { "id": "ab12", "parent": null, "index": "a0", "type": "artboard", "name": "Scene 1",
@@ -1344,7 +1344,7 @@ A plugin that sends a design to Moshionly sends a list of layer nodes in the for
 - Only layers are accepted, no animations, and no `video`: video and sound always refer to files on the computer, which a design sent from elsewhere may not do.
 - A top-level `artboard` becomes an artboard, or, when the design is placed inside an existing artboard, a group that clips and keeps the artboard's size and fill.
 
-Set `source_id` on every layer to something that identifies it in the tool it comes from, for example `figma:<file key>:<node id>`. When the same design is sent again, Moshionly pairs the old layers with the new ones by `source_id` and moves each layer's animations over to its new version. Layers that share a `source_id` (copies of one component, say) are paired in order: the first old one with the first new one, and so on. Animations of layers that no longer exist are removed, and so are animations of a type that does not work on what a layer has become.
+Set `source_id` on every layer to something that identifies it in the tool it comes from, for example `figma:<file key>:<node id>`. When the same design is sent again, Moshionly pairs the old layers with the new ones by `source_id` and moves each layer's animations over to its new version. Layers that share a `source_id` (copies of one component, say) are paired in order: the first old one with the first new one, and so on. Animations of layers that no longer exist are removed, and so are animations of a type that does not work on what a layer has become. A scene that is replaced keeps its place on the canvas, the length of its timeline and its [guides](#guides).
 
 A design may hold `component` and `instance` nodes; an instance's `component` then names a component of the design, which gets its new id. A component that was made in Moshionly from an imported group stays a component when the design is sent again and that group is still there, and its instances elsewhere follow it; if the group is gone, those instances are detached first.
 
