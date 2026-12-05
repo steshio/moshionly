@@ -491,6 +491,39 @@ fn the_canvas_menu_greys_out_what_one_layer_cannot_do_and_says_why() {
 }
 
 #[test]
+fn the_canvas_menu_greys_out_arrange_when_no_command_can_run_and_says_why() {
+    // Only a locked layer is selected: none of the Arrange commands can run.
+    let mut harness = row(&["r4"]);
+    // A click passes through a locked layer, but the box around the
+    // selection takes the right click, and the menu is the layers'.
+    let on_r4 = screen(&harness, pos2(875.0, 325.0));
+    right_click(&mut harness, on_r4);
+    assert_eq!(harness.state().editor().selection.len(), 1);
+    assert!(
+        harness.query_by_label("Cut").is_some(),
+        "the menu of layers is open"
+    );
+    assert!(greyed(&harness, "Arrange"));
+    let line = harness.get_by_label("Arrange").rect().center();
+    harness.hover_at(line);
+    harness.run_steps(40);
+    assert!(
+        harness
+            .query_by_label("Unlock the layers to move them.")
+            .is_some(),
+        "the reason"
+    );
+    // A greyed-out line opens no list.
+    assert!(
+        harness
+            .query_by_label("Distribute horizontal spacing")
+            .is_none(),
+        "no list beside it"
+    );
+    assert_eq!(undo_label(&harness), None);
+}
+
+#[test]
 fn in_the_animate_tab_aligning_changes_the_layers_at_rest_and_adds_no_action() {
     let mut harness = row(&["r1", "r2", "r3"]);
     // The Animate tab, with the playhead partway.
