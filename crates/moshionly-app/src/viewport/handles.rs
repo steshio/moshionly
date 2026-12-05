@@ -175,6 +175,21 @@ impl Anchor {
     }
 }
 
+/// A point of a gradient that can be dragged on the canvas.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum GradientHandle {
+    /// Where a linear gradient starts.
+    Start,
+    /// Where a linear gradient ends.
+    End,
+    /// The centre of a radial gradient.
+    Center,
+    /// The end of a radial gradient's first radius, which also turns it.
+    RadiusX,
+    /// The end of a radial gradient's second radius.
+    RadiusY,
+}
+
 /// A way to grab the selection box.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Handle {

@@ -24,6 +24,8 @@ mod overlay;
 mod widget;
 
 pub use camera::{Camera, MAX_ZOOM, MIN_ZOOM, ZOOM_STOPS, next_zoom_stop, previous_zoom_stop};
-pub use handles::{Anchor, Handle, HandleMetrics, OrientedBox, handle_cursor, hit_handle};
+pub use handles::{
+    Anchor, GradientHandle, Handle, HandleMetrics, OrientedBox, handle_cursor, hit_handle,
+};
 pub use overlay::{Measurement, Overlays, PenOverlay};
 pub use widget::{Artboard, Viewport, ViewportEvent, ViewportOutput};
