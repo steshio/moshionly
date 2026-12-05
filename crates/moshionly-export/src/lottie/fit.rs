@@ -159,6 +159,33 @@ impl Hints {
     pub fn cut(&mut self, at: f64) {
         self.cuts.push(at);
     }
+
+    /// Adds one play of an animation, from `start` to `end` frames paced by
+    /// `easing`. A play that runs backwards is paced by the same curve
+    /// turned around, which is a curve like any other unless the easing is
+    /// a spring or a bounce: those have no cubic form, and only their ends
+    /// are noted.
+    pub fn add_play(&mut self, start: f64, end: f64, easing: Easing, backwards: bool) {
+        if !backwards {
+            return self.add(start, end, easing);
+        }
+        match easing.control_points() {
+            Some([x1, y1, x2, y2]) => self.add(
+                start,
+                end,
+                Easing::Bezier {
+                    x1: 1.0 - x2,
+                    y1: 1.0 - y2,
+                    x2: 1.0 - x1,
+                    y2: 1.0 - y1,
+                },
+            ),
+            None => {
+                self.cut(start);
+                self.cut(end);
+            }
+        }
+    }
 }
 
 /// A value to fit: a function of time in frames, and how close keyframes
@@ -712,6 +739,26 @@ mod tests {
     use super::*;
 
     const FPS: f64 = 30.0;
+
+    #[test]
+    fn a_play_that_runs_backwards_is_paced_by_the_curve_turned_around() {
+        let mut hints = Hints::default();
+        hints.add_play(0.0, 30.0, Easing::slow_down(), false);
+        hints.add_play(30.0, 60.0, Easing::slow_down(), true);
+        assert_eq!(hints.cuts, [0.0, 30.0, 30.0, 60.0]);
+        let [forward, back] = [hints.spans[0].easing, hints.spans[1].easing];
+        // What goes out along the curve comes back along the same one run
+        // in reverse: the value `x` into the way back is the value `x` from
+        // the end of the way there.
+        for x in [0.1, 0.3, 0.5, 0.9] {
+            let there = 1.0 - ease(&forward, 1.0 - x);
+            assert!((ease(&back, x) - there).abs() < 1e-6, "{x}");
+        }
+        // Springs and bounces have no cubic form: only their ends are noted.
+        let mut springs = Hints::default();
+        springs.add_play(0.0, 30.0, Easing::Elastic { intensity: 50.0 }, true);
+        assert_eq!((springs.cuts.len(), springs.spans.len()), (2, 0));
+    }
 
     /// One animation from `start` to `end` milliseconds taking a value
     /// from 0 to 100 with `easing`, as a function of frames.
