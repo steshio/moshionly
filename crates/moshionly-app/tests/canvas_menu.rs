@@ -770,3 +770,33 @@ fn paste_and_paste_here_say_so_when_nothing_was_copied() {
         assert!(!listed(&harness, "Cut"), "the menu closed");
     }
 }
+
+#[test]
+fn rename_layer_clears_a_layers_search_that_hides_the_row_and_escape_still_deselects() {
+    let mut harness = harness();
+    // The search hides every layer.
+    harness.get_by_label("Search").click();
+    harness.run();
+    harness.get_by_label("Search").type_text("zzz");
+    harness.run();
+    let searching =
+        |harness: &Harness<'_, Shell>| harness.get_by_label("Search").accesskit_node().value();
+    assert_eq!(searching(&harness).as_deref(), Some("zzz"));
+    let at = on_card(&harness);
+    right_click(&mut harness, at);
+    choose(&mut harness, "Rename layer");
+
+    // The field is in the card's row, which the search no longer hides.
+    harness.get_by_label("Layer name");
+    assert_eq!(searching(&harness).as_deref(), Some(""));
+
+    // Escape ends the rename, and the next one deselects, as with a row
+    // that was in sight.
+    harness.key_press(Key::Escape);
+    harness.run_steps(6);
+    assert!(harness.query_by_label("Layer name").is_none());
+    assert_eq!(selection(&harness), [NodeId::from("card")]);
+    harness.key_press(Key::Escape);
+    harness.run_steps(6);
+    assert!(selection(&harness).is_empty());
+}

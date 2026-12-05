@@ -182,7 +182,8 @@ impl Shell {
         let Some(id) = self.editor.selection.single().cloned() else {
             return;
         };
-        let Some(node) = self.editor.document().get(&id) else {
+        let document = std::sync::Arc::clone(self.editor.document());
+        let Some(node) = document.get(&id) else {
             return;
         };
         if node.node_type() == NodeType::Artboard {
@@ -190,6 +191,12 @@ impl Shell {
         } else {
             self.renaming = Some((id.clone(), display_name(node)));
             self.layers_tab = LayersTab::Layers;
+            // The field is drawn in the layer's row, so the row must show:
+            // not hidden by what is typed in the search, nor by a folded
+            // group around it. A rename nobody can see would also keep
+            // Escape from deselecting, which an open rename has first.
+            self.layer_query.clear();
+            self.tree.reveal(&document, &id);
             self.reveal_row = Some(id);
         }
     }

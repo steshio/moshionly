@@ -2012,6 +2012,37 @@ mod tests {
         Shell::headless(Settings::default(), session, renderer)
     }
 
+    #[test]
+    fn a_rename_started_from_a_menu_shows_its_row() {
+        let layer_rows_of = |shell: &Shell| {
+            crate::editor::tree::layer_rows(
+                shell.editor().document(),
+                &shell.tree,
+                &shell.layer_query,
+            )
+        };
+        let title = NodeId::from("title");
+        let mut shell = demo_shell();
+        shell.editor_mut().selection.select(title.clone());
+        shell.follow_selection();
+        // The layers search hides every row, and the group around the title
+        // is folded again after it was shown.
+        shell.layer_query = "zzz".to_owned();
+        let document = std::sync::Arc::clone(shell.editor().document());
+        shell
+            .tree
+            .set_expanded(&document, &NodeId::from("card"), false);
+        assert!(layer_rows_of(&shell).is_empty());
+
+        shell.edit_command(&egui::Context::default(), CommandId::RenameLayer);
+        assert_eq!(shell.renaming.as_ref().map(|(id, _)| id), Some(&title));
+        assert!(
+            layer_rows_of(&shell).iter().any(|row| row.id == title),
+            "the field would be drawn in a row, and there is none"
+        );
+        assert!(shell.layer_query.is_empty());
+    }
+
     fn span(shell: &Shell, id: &str) -> (f64, f64) {
         let document = shell.editor().document();
         document
