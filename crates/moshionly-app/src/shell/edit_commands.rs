@@ -1,6 +1,6 @@
 //! The Edit commands that work on the selected layers: copy, cut, paste,
 //! duplicate, group, ungroup and the stacking order. With actions selected
-//! (see [`Shell::on_actions`]) copy, cut and paste work on those instead,
+//! (see [`Shell::copies_actions`]) copy, cut and paste work on those instead,
 //! and the commands for actions and easing copy and paste them onto other
 //! layers and actions.
 
@@ -30,12 +30,19 @@ impl Shell {
     /// commands that are not about the selection.
     pub(super) fn edit_command(&mut self, ctx: &Context, id: CommandId) -> bool {
         match id {
-            // Selected actions are copied and cut instead of layers.
-            CommandId::Copy if self.on_actions() => {
+            // Selected actions are copied and cut instead of layers, when
+            // they were touched after the layers.
+            CommandId::Copy if self.copies_actions() => {
                 self.copy_actions(ctx);
             }
-            CommandId::Cut if self.on_actions() => {
+            CommandId::Cut if self.copies_actions() => {
                 if self.copy_actions(ctx) {
+                    // Only what went on the clipboard is cut: sound is
+                    // not copied, so it stays.
+                    let document = std::sync::Arc::clone(self.editor.document());
+                    let copied = clipboard::copied_actions(&document, self.editor.actions());
+                    self.editor
+                        .set_actions(copied.into_iter().map(|node| node.id));
                     self.action_command(BarCommand::Delete);
                 }
             }

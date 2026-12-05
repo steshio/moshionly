@@ -154,6 +154,13 @@ pub struct Shell {
     shown_selection: Vec<NodeId>,
     /// The selected actions as of the last frame, to notice changes.
     shown_actions: Vec<NodeId>,
+    /// Whether the actions were touched after the layers (a bar or a
+    /// folder clicked, an action chosen or pasted) and not the other way
+    /// round: Copy and Cut take what was touched last.
+    actions_touched_last: bool,
+    /// A click on the timeline chose actions since the last frame, so the
+    /// layers it selected with them are not a touch of the layers.
+    timeline_picked: bool,
     /// The actions and the videos last picked together on the timeline:
     /// while those actions stay selected, those videos' clips show as
     /// selected with them.
@@ -345,6 +352,8 @@ impl Shell {
             layer_query: String::new(),
             shown_selection: Vec::new(),
             shown_actions: Vec::new(),
+            actions_touched_last: false,
+            timeline_picked: false,
             picked_clips: (Vec::new(), Vec::new()),
             reveal_row: None,
             renaming: None,
@@ -1074,16 +1083,25 @@ impl Shell {
     /// list and its actions in the timeline, and its artboard becomes the
     /// current one.
     fn follow_selection(&mut self) {
+        let mut touched_actions = std::mem::take(&mut self.timeline_picked);
         // Newly selected actions come into view on the timeline.
         if self.editor.actions() != self.shown_actions.as_slice() {
+            touched_actions = true;
             self.shown_actions = self.editor.actions().to_vec();
             if let Some(first) = self.shown_actions.first() {
                 self.timeline.reveal(Key::new(first.as_str()));
             }
         }
         let selection = self.editor.selection.ids().to_vec();
+        if touched_actions {
+            self.actions_touched_last = true;
+        }
         if selection == self.shown_selection {
             return;
+        }
+        // Select all, a Shift-click or a marquee changes the layers alone.
+        if !touched_actions {
+            self.actions_touched_last = false;
         }
         let document = std::sync::Arc::clone(self.editor.document());
         for id in &selection {
@@ -1108,6 +1126,8 @@ impl Shell {
             .collect();
         if kept.len() != self.editor.actions().len() {
             self.editor.set_actions(kept);
+            // Letting go of actions that lost their layers is not a touch.
+            self.shown_actions = self.editor.actions().to_vec();
         }
         self.reveal_row = selection.first().cloned();
         if let Some(first) = selection.first() {
@@ -1246,12 +1266,14 @@ impl Shell {
                         .unwrap_or_default();
                     self.editor.selection.clear();
                     self.editor.set_actions(sound);
+                    self.picked_on_timeline();
                     self.show_actions();
                 } else if is_folder(&document, &key) {
                     // The folder itself, so that Delete, Duplicate and
                     // Ungroup work on it whole, with the actions in it.
                     self.editor.select_folder(&node(&key));
                     self.editor.select_targets();
+                    self.picked_on_timeline();
                     self.show_actions();
                 } else {
                     self.editor.selection.select(node(&key));
@@ -1318,6 +1340,7 @@ impl Shell {
     /// layers they animate; a video's clip selects the video. Sound alone
     /// selects no layer. Bars show their settings in the Animate tab.
     fn select_bars(&mut self, bars: &[Key]) {
+        self.picked_on_timeline();
         let document = std::sync::Arc::clone(self.editor.document());
         let mut videos = Vec::new();
         let mut actions = Vec::new();
@@ -1624,11 +1647,26 @@ impl Shell {
         }
     }
 
+    /// Notes that a click on the timeline chose actions, and so also the
+    /// layers they animate (see [`follow_selection`](Self::follow_selection)).
+    fn picked_on_timeline(&mut self) {
+        self.timeline_picked = true;
+        self.actions_touched_last = true;
+    }
+
     /// Whether Delete, Duplicate, Group and Ungroup work on the selected
     /// actions rather than the selected layers: when actions are selected
     /// and the Animate tab, which shows them, is showing.
     fn on_actions(&self) -> bool {
         self.inspector.tab == InspectorTab::Animate && !self.editor.actions().is_empty()
+    }
+
+    /// Whether Copy and Cut take the selected actions rather than the
+    /// selected layers: [`on_actions`](Self::on_actions), and the actions
+    /// were touched after the layers, as select all, a Shift-click or a
+    /// marquee touch the layers.
+    pub(super) fn copies_actions(&self) -> bool {
+        self.on_actions() && self.actions_touched_last
     }
 
     /// Carries out a command if it is one the shell owns. Returns false for
@@ -2553,6 +2591,94 @@ mod tests {
             "{:?}",
             actions_on(&shell, "dot")
         );
+    }
+
+    /// Adds a song to the demo's scene, which no layer owns.
+    fn add_song(shell: &mut Shell) {
+        let song = moshionly_core::Node::from_value(serde_json::json!({
+            "id": "song", "parent": "scene", "index": "a9", "type": "audio",
+            "source": "/no/song.mp3", "start": 0, "end": 3000
+        }))
+        .unwrap();
+        shell
+            .editor_mut()
+            .apply("Add sound", &[moshionly_core::Edit::add(song)])
+            .unwrap();
+    }
+
+    #[test]
+    fn cut_takes_away_only_the_actions_it_copied_and_not_the_sound() {
+        let mut shell = demo_shell();
+        let ctx = Context::default();
+        add_song(&mut shell);
+        let has = |shell: &Shell, id: &str| shell.editor().document().contains(&NodeId::from(id));
+        // A fade and the sound are selected: the fade is cut, the sound,
+        // which cannot be copied, stays.
+        click_bars(&mut shell, &["cardfade", "song"]);
+        assert!(shell.run(&ctx, CommandId::Cut));
+        assert!(!has(&shell, "cardfade"));
+        assert!(has(&shell, "song"), "sound is not on the clipboard");
+        assert!(has(&shell, "cardslide"));
+        let text = shell.clipboard.clone().unwrap();
+        let Ok(crate::editor::clipboard::Pasted::Actions(copied)) =
+            crate::editor::clipboard::read_any(&text)
+        else {
+            panic!("not actions");
+        };
+        assert_eq!(copied.len(), 1);
+        // One undo brings back the fade alone.
+        shell.editor_mut().undo().unwrap();
+        assert!(has(&shell, "cardfade") && has(&shell, "song"));
+        // With only the sound selected there is nothing to cut.
+        click_bars(&mut shell, &["song"]);
+        assert!(shell.run(&ctx, CommandId::Cut));
+        assert!(has(&shell, "song"));
+        assert!(
+            toast_texts(&shell)
+                .last()
+                .unwrap()
+                .starts_with("There is no action")
+        );
+    }
+
+    #[test]
+    fn copy_follows_what_was_touched_last_on_the_timeline_or_among_the_layers() {
+        use crate::editor::clipboard::Kind;
+        let mut shell = demo_shell();
+        let ctx = Context::default();
+        // Each step is a frame: the shell notices the selection in it.
+        let frame = |shell: &mut Shell| shell.follow_selection();
+        click_bars(&mut shell, &["titlein"]);
+        frame(&mut shell);
+        assert!(shell.run(&ctx, CommandId::Copy));
+        assert_eq!(shell.clipboard_kind, Some(Kind::Actions));
+        // Select all, then Shift-click and a marquee, are about the
+        // layers, though the action's layer is among them.
+        assert!(shell.run(&ctx, CommandId::SelectAll));
+        frame(&mut shell);
+        assert_eq!(shell.editor().actions(), [NodeId::from("titlein")]);
+        assert!(shell.run(&ctx, CommandId::Copy));
+        assert_eq!(shell.clipboard_kind, Some(Kind::Layers));
+        for how in 0..2 {
+            click_bars(&mut shell, &["titlein"]);
+            frame(&mut shell);
+            assert!(shell.run(&ctx, CommandId::Copy));
+            assert_eq!(shell.clipboard_kind, Some(Kind::Actions), "bar {how}");
+            if how == 0 {
+                shell.editor_mut().selection.toggle(NodeId::from("accent"));
+            } else {
+                let both = [NodeId::from("title"), NodeId::from("dot")];
+                shell.editor_mut().selection.set(both);
+            }
+            frame(&mut shell);
+            assert!(shell.run(&ctx, CommandId::Copy));
+            assert_eq!(shell.clipboard_kind, Some(Kind::Layers), "layers {how}");
+        }
+        // An action chosen in the Animate tab is the last touch too.
+        shell.editor_mut().set_actions([NodeId::from("cardfade")]);
+        frame(&mut shell);
+        assert!(shell.run(&ctx, CommandId::Copy));
+        assert_eq!(shell.clipboard_kind, Some(Kind::Actions));
     }
 
     #[test]

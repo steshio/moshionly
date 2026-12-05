@@ -913,6 +913,33 @@ fn copy_now(harness: &mut Harness<'_, Shell>) -> String {
 }
 
 #[test]
+fn select_all_after_a_bar_click_copies_the_layers_and_the_bar_clicked_again_the_actions() {
+    let mut harness = demo();
+    let bar = NodeId::from("titlein");
+    click_bar(&mut harness, &bar);
+    assert!(copy_now(&mut harness).contains("\"moshionly\":\"actions\""));
+    // ⌘A selects every layer; the action's layer is among them and the
+    // action is still shown, but the layers were touched last.
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    harness.run();
+    assert!(harness.state().editor().selection.ids().len() > 1);
+    assert_eq!(
+        harness.state().editor().actions(),
+        std::slice::from_ref(&bar)
+    );
+    let text = copy_now(&mut harness);
+    assert!(text.contains("\"moshionly\":\"clipboard\""), "{text}");
+    // The bar clicked again is about the action once more.
+    select_action(&mut harness, &bar);
+    assert!(copy_now(&mut harness).contains("\"moshionly\":\"actions\""));
+    // On the Design tab, which lets go of actions, Copy is for layers.
+    harness.key_press(Key::M);
+    harness.run();
+    assert_eq!(harness.state().inspector_tab(), InspectorTab::Design);
+    assert!(copy_now(&mut harness).contains("\"moshionly\":\"clipboard\""));
+}
+
+#[test]
 fn a_folder_of_actions_is_copied_and_pasted_as_a_folder_for_each_layer() {
     use moshionly_core::NodeType;
     let mut harness = demo();
