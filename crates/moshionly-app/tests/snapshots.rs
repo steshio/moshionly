@@ -1633,3 +1633,152 @@ fn scene_rename() {
         save_render(&mut harness, "scene-rename", variant);
     }
 }
+
+/// The demo's scene is at the origin; this is where a point of it is on
+/// screen.
+fn on_screen(harness: &egui_kittest::Harness<'_, Shell>, world: egui::Pos2) -> egui::Pos2 {
+    let shell = harness.state();
+    let canvas = shell.canvas_rect().expect("the canvas has been drawn");
+    shell.camera().world_to_screen(canvas, world)
+}
+
+/// A right click at `at`, which opens the canvas menu.
+fn right_click_at(harness: &mut egui_kittest::Harness<'_, Shell>, at: egui::Pos2) {
+    harness.hover_at(at);
+    harness.step();
+    for pressed in [true, false] {
+        harness.event(egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.step();
+    }
+    harness.run_steps(6);
+}
+
+/// Opens a canvas menu as `open` does and writes the menu, cut out of the
+/// window, as `<name>-<variant>.png`. `open` returns labels of lines the cut
+/// must include.
+fn canvas_menu_picture(
+    name: &str,
+    open: impl Fn(&mut egui_kittest::Harness<'static, Shell>) -> Vec<&'static str>,
+) {
+    use egui_kittest::kittest::Queryable as _;
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1440.0, 1100.0);
+    for variant in Variant::ALL {
+        let mut harness = interactive(size, variant);
+        let labels = open(&mut harness);
+        // The cut takes in the nearest of each label: the menu's line.
+        let mut area: Option<egui::Rect> = None;
+        for label in labels {
+            for node in harness.get_all_by_label(label) {
+                let rect = node.rect();
+                area = Some(area.map_or(rect, |sum| sum.union(rect)));
+            }
+        }
+        let area = area.expect("the menu has lines").expand(28.0);
+        let image = harness.render().expect("render snapshot");
+        assert_rendered(&image, size, variant);
+        let ppp = variant.pixels_per_point;
+        let crop = image::imageops::crop_imm(
+            &image,
+            (area.left().max(0.0) * ppp) as u32,
+            (area.top().max(0.0) * ppp) as u32,
+            (area.width().min(size.x - area.left().max(0.0)) * ppp) as u32,
+            (area.height().min(size.y - area.top().max(0.0)) * ppp) as u32,
+        )
+        .to_image();
+        let path = common::output_dir().join(format!("{name}-{}.png", variant.suffix()));
+        crop.save(&path).expect("write snapshot");
+        println!("wrote {}", path.display());
+    }
+}
+
+/// The menu of a right click on a layer, in the Design tab.
+#[test]
+fn canvas_menu_layer() {
+    canvas_menu_picture("canvas-menu-layer", |harness| {
+        let at = on_screen(harness, egui::pos2(400.0, 650.0));
+        right_click_at(harness, at);
+        // The pointer rests away from the menu, so the picture shows it at
+        // rest.
+        harness.hover_at(egui::pos2(4.0, 1090.0));
+        harness.run_steps(4);
+        vec!["Cut", "Rename layer"]
+    });
+}
+
+/// The same menu with the pointer resting on a line that cannot run, which
+/// says why.
+#[test]
+fn canvas_menu_greyed_line() {
+    use egui_kittest::kittest::Queryable as _;
+    canvas_menu_picture("canvas-menu-reason", |harness| {
+        let at = on_screen(harness, egui::pos2(400.0, 650.0));
+        right_click_at(harness, at);
+        let line = harness.get_by_label("Detach instance").rect().center();
+        harness.hover_at(line);
+        harness.run_steps(40);
+        vec!["Send to back", "Select an instance to detach."]
+    });
+}
+
+/// The menu of a right click on a layer in the Animate tab, with the list
+/// of actions to add open beside its Add action line.
+#[test]
+fn canvas_menu_animate() {
+    use egui_kittest::kittest::Queryable as _;
+    canvas_menu_picture("canvas-menu-animate", |harness| {
+        harness.key_press(egui::Key::M);
+        harness.run();
+        harness.state_mut().editor_mut().set_playhead(2000.0);
+        harness.run();
+        let at = on_screen(harness, egui::pos2(400.0, 650.0));
+        right_click_at(harness, at);
+        // The line in the menu, not the button of the same name in the tab.
+        let line = harness
+            .get_all_by_label("Add action")
+            .map(|node| node.rect())
+            .min_by(|a, b| (a.left() - at.x).abs().total_cmp(&(b.left() - at.x).abs()))
+            .expect("Add action is in the menu");
+        harness.hover_at(line.center());
+        harness.run_steps(20);
+        vec!["Cut", "Rename layer", "Fade in", "Hide"]
+    });
+}
+
+/// The menu of a right click on a scene's name.
+#[test]
+fn canvas_menu_scene() {
+    canvas_menu_picture("canvas-menu-scene", |harness| {
+        let corner = {
+            let rect = harness
+                .state()
+                .editor()
+                .artboard_rect(&moshionly_core::NodeId::from("scene"))
+                .unwrap();
+            on_screen(harness, rect.min)
+        };
+        right_click_at(harness, egui::pos2(corner.x + 12.0, corner.y - 11.0));
+        harness.hover_at(egui::pos2(4.0, 1090.0));
+        harness.run_steps(4);
+        vec!["Rename scene", "Delete scene"]
+    });
+}
+
+/// The menu of a right click on the empty canvas.
+#[test]
+fn canvas_menu_empty_canvas() {
+    canvas_menu_picture("canvas-menu-canvas", |harness| {
+        let at = on_screen(harness, egui::pos2(100.0, 100.0));
+        right_click_at(harness, at);
+        harness.hover_at(egui::pos2(4.0, 1090.0));
+        harness.run_steps(4);
+        vec!["Paste here", "Zoom to fit"]
+    });
+}
