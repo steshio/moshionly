@@ -32,6 +32,12 @@ little more to stagger them. Animate a layer inside the component to animate eve
 animate the instance itself (move, fade_in and so on) for that copy alone. detach turns an \
 instance into a plain group to change one copy on its own. Resizing a component resizes the \
 instances that were its size with it.
+- To line layers up, use align and distribute instead of working out x and y: align puts the \
+layers \"ids\" on their left, horizontal_center, right, top, vertical_center or bottom edge \
+(several layers line up on the box around all of them, one layer inside its parent), and \
+distribute makes the gaps between three or more layers equal along an axis. They go by what is \
+seen on the artboard, so turned layers and layers in different groups line up too, and locked \
+layers are not moved.
 - Video and sound are clips on the timeline. A video layer is drawn like an image and plays \
 its file from start to end (milliseconds on the artboard's timeline), beginning trim_start \
 milliseconds into the file, with its sound at volume (0 to 1; 0 silences it); it is not drawn \
@@ -237,6 +243,8 @@ mod tests {
             "make_component",
             "time_offset",
             "detach",
+            "distribute",
+            "horizontal_center",
             "import_media",
             "trim_start",
             "ffmpeg",
