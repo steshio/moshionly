@@ -1,7 +1,10 @@
 //! Buttons: icon buttons and toggles, tool buttons and text buttons.
 
+use std::sync::Arc;
+
 use egui::{
-    Align2, Color32, CursorIcon, Response, Role, Sense, Stroke, Ui, Vec2, Widget, WidgetInfo,
+    Align2, Color32, CursorIcon, Galley, Response, Role, Sense, Stroke, Ui, Vec2, Widget,
+    WidgetInfo,
 };
 
 use super::{paint, tooltip::tooltip};
@@ -284,6 +287,28 @@ impl<'a> TextButton<'a> {
         self.shortcut = Some(shortcut);
         self
     }
+
+    /// The label as one line, the room of the icon before it, and the width
+    /// the button takes when it does not fill the width.
+    fn measure(&self, ui: &Ui) -> (Arc<Galley>, f32, f32) {
+        let theme = Theme::of(ui);
+        let label = paint::line(ui, self.label, theme.body_medium(), Color32::PLACEHOLDER);
+        let icon_width = if self.icon.is_some() {
+            theme.size.icon + theme.space.xs
+        } else {
+            0.0
+        };
+        let padding = theme.space.lg - 2.0;
+        let natural = label.size().x + icon_width + padding * 2.0;
+        (label, icon_width, natural)
+    }
+
+    /// The size the button is drawn at when it does not fill the width, for
+    /// a caller that has to reserve exactly the room it takes.
+    pub fn natural_size(&self, ui: &Ui) -> Vec2 {
+        let theme = Theme::of(ui);
+        Vec2::new(self.measure(ui).2, theme.size.control)
+    }
 }
 
 impl Widget for TextButton<'_> {
@@ -292,15 +317,7 @@ impl Widget for TextButton<'_> {
         let c = &theme.color;
         let enabled = ui.is_enabled();
 
-        let font = theme.body_medium();
-        let label = paint::line(ui, self.label, font, Color32::PLACEHOLDER);
-        let icon_width = if self.icon.is_some() {
-            theme.size.icon + theme.space.xs
-        } else {
-            0.0
-        };
-        let padding = theme.space.lg - 2.0;
-        let natural = label.size().x + icon_width + padding * 2.0;
+        let (label, icon_width, natural) = self.measure(ui);
         let width = if self.fill_width {
             ui.available_width().max(natural)
         } else {
