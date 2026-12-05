@@ -16,6 +16,7 @@ mod files;
 mod inspector;
 mod layers_panel;
 pub mod layout;
+mod missing_fonts;
 mod parts;
 mod projects;
 mod tool_bar;
@@ -194,6 +195,11 @@ pub struct Shell {
     recent_imports: VecDeque<(Instant, usize)>,
     /// The Export dialog, while it is open.
     export: Option<export_dialog::ExportDialog>,
+    /// The Replace fonts dialog, while it is open.
+    replace_fonts: Option<missing_fonts::ReplaceFonts>,
+    /// The missing fonts the notice over the canvas was hidden for: it
+    /// shows again when the fonts that are missing are others.
+    fonts_notice_hidden: Vec<String>,
     /// Home, the page with the person's projects.
     home: projects::HomeState,
     /// The project's name being changed in the top bar.
@@ -353,6 +359,8 @@ impl Shell {
             connect_open: false,
             recent_imports: VecDeque::new(),
             export: None,
+            replace_fonts: None,
+            fonts_notice_hidden: Vec::new(),
             home,
             project_rename: None,
             scene_rename: None,
@@ -750,8 +758,10 @@ impl Shell {
         self.toasts.show(&ctx, toast_anchor);
 
         requested.extend(self.palette.show(&ctx, &self.commands));
+        self.fonts_notice(&ctx, layout.clear);
         self.connect_dialog(&ctx);
         self.export_dialog(&ctx);
+        self.replace_fonts_dialog(&ctx);
         self.unsaved_prompt(&ctx);
         self.path_prompt(&ctx);
         self.nudge(&ctx);
@@ -793,6 +803,7 @@ impl Shell {
             || self.component_drag.is_some()
             || self.connect_open
             || self.export.is_some()
+            || self.replace_fonts.is_some()
             || self.path_prompt.is_some()
             || self.project_rename.is_some()
             || self.scene_rename.is_some()
