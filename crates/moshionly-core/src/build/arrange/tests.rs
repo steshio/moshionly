@@ -293,11 +293,16 @@ fn layers_inside_a_locked_group_are_not_moved_either() {
         { "id": "g", "parent": "ab", "type": "group", "x": 300, "y": 100, "width": 200, "height": 200,
           "locked": true },
         { "id": "inside", "parent": "g", "type": "rect", "x": 0, "y": 0, "width": 50, "height": 50 },
-        { "id": "loose", "parent": "ab", "type": "rect", "x": 600, "y": 400, "width": 50, "height": 50 }
+        { "id": "loose", "parent": "ab", "type": "rect", "x": 100, "y": 400, "width": 50, "height": 50 }
     ]));
+    // The loose one is further left than the one in the group, which would
+    // have to move to line up with it; it is held by its group.
     let done = lined_up(&document, &["inside", "loose"], Align::Left);
     at_is(&done, "inside", 0.0, 0.0);
-    // The loose one went to the left edge of the one in the group.
+    at_is(&done, "loose", 100.0, 400.0);
+    // Lined up the other way, the held one is what the loose one lines up with.
+    let done = lined_up(&document, &["inside", "loose"], Align::Right);
+    at_is(&done, "inside", 0.0, 0.0);
     at_is(&done, "loose", 300.0, 400.0);
 }
 
