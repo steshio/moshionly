@@ -2076,11 +2076,14 @@ fn mask_in_the_layers_panel() {
 
         let group = row(&harness, "Mask group").center();
         right_click_at(&mut harness, group);
+        // From the group's row to the menu's last line, Delete, with room
+        // below it for the menu's bottom edge.
         let menu = harness
             .get_by_label("Remove mask")
             .rect()
             .union(harness.get_by_label("Duplicate").rect())
             .union(harness.get_by_label("Send to back").rect())
+            .union(harness.get_by_label("Delete").rect())
             .union(row(&harness, "Mask group"))
             .expand(28.0);
         save_crop(&mut harness, menu, size, variant, "mask-layers-menu");
