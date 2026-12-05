@@ -266,6 +266,22 @@ pub(super) fn with_part(value: &Value, key: Option<&str>, part: Value) -> Value 
 /// what the layer has at the action's start (for `from`) or at rest with
 /// the action done (for `to`), in the action's own terms.
 pub(super) fn resolved(document: &Document, node: &Node, slot: Slot) -> Option<Value> {
+    // An action that plays again starts over where it ends: read it from
+    // its first play alone, so that its end is where it ends.
+    let once;
+    let document = if node
+        .data
+        .timing()
+        .is_some_and(|timing| timing.cycles().is_some())
+    {
+        let mut copy = document.clone();
+        copy.apply(&[Edit::set(node.id.clone(), "repeat", json!(1))])
+            .ok()?;
+        once = copy;
+        &once
+    } else {
+        document
+    };
     let ty = node.node_type();
     let target = node.target()?;
     let (start, end) = node.data.span()?;
@@ -680,6 +696,32 @@ mod tests {
         );
         assert_eq!(resolve("r", Slot::From), json!(12.0));
         assert_eq!(resolve("count", Slot::To), json!(1250.0));
+    }
+
+    #[test]
+    fn a_repeating_action_is_read_from_its_first_play() {
+        let document = io::parse(
+            r##"{"format":"moshionly","version":5,"name":"T","nodes":[
+            {"id":"ab","parent":null,"index":"a0","type":"artboard","duration":4000},
+            {"id":"box","parent":"ab","index":"a0","type":"rect","opacity":60},
+            {"id":"loop","parent":"ab","index":"a0","type":"opacity","target":"box","start":0,
+             "end":500,"from":0,"repeat":3},
+            {"id":"back","parent":"ab","index":"a1","type":"opacity","target":"box","start":2000,
+             "end":2500,"repeat":"forever","alternate":true,"repeat_gap":100}
+            ]}"##,
+        )
+        .unwrap();
+        let resolve = |id: &str, slot: Slot| {
+            let node = document.get(&NodeId::from(id)).unwrap();
+            resolved(&document, node, slot).unwrap()
+        };
+        // Where the first play ends is the design's value, not the start of
+        // the next play (0) and not where the whole loop ends up.
+        assert_eq!(resolve("loop", Slot::To), json!(60.0));
+        // A later action that picks up where the loop left off starts from
+        // where the loop is when it starts: back at the end of its last play.
+        assert_eq!(resolve("back", Slot::From), json!(60.0));
+        assert_eq!(resolve("back", Slot::To), json!(60.0));
     }
 
     #[test]

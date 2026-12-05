@@ -876,6 +876,87 @@ fn animate_move() {
     }
 }
 
+/// An action that plays again: the Animate tab's Repeat rows (four plays,
+/// back and forth, with a pause) and the faint copies of its bar on the
+/// timeline, with an arrow on the plays that run backwards. At the default
+/// width of the right panel and at the narrowest.
+///
+/// Pictures: `animate-repeat-{default,min}-<variant>.png`.
+#[test]
+fn animate_repeat() {
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1440.0, 900.0);
+    let sizes = &Theme::light().size;
+    for variant in Variant::ALL {
+        for (width_name, right) in [
+            ("default", moshionly_app::shell::PanelSizes::default().right),
+            ("min", sizes.panel_min),
+        ] {
+            let mut shell = demo_shell_in(Settings {
+                panels: moshionly_app::shell::PanelSizes {
+                    right,
+                    ..moshionly_app::shell::PanelSizes::default()
+                },
+                ..Settings::default()
+            });
+            shell.inspector_mut().tab = InspectorTab::Animate;
+            let editor = shell.editor_mut();
+            editor.selection.select(moshionly_core::NodeId::from("dot"));
+            let pop = moshionly_core::NodeId::from("dotin");
+            editor
+                .apply(
+                    "Repeat",
+                    &[
+                        moshionly_core::Edit::set(pop.clone(), "repeat", serde_json::json!(4)),
+                        moshionly_core::Edit::set(
+                            pop.clone(),
+                            "alternate",
+                            serde_json::json!(true),
+                        ),
+                        moshionly_core::Edit::set(
+                            pop.clone(),
+                            "repeat_gap",
+                            serde_json::json!(250),
+                        ),
+                    ],
+                )
+                .expect("the repeat is set");
+            // A spinner that never stops, to see a loop to the end.
+            let spin = editor
+                .add_actions(moshionly_core::NodeType::Rotate, 0.0)
+                .expect("a turn is added");
+            editor
+                .apply(
+                    "Spin",
+                    &[
+                        moshionly_core::Edit::set(spin[0].clone(), "to", serde_json::json!(360)),
+                        moshionly_core::Edit::set(
+                            spin[0].clone(),
+                            "repeat",
+                            serde_json::json!("forever"),
+                        ),
+                        moshionly_core::Edit::set(
+                            spin[0].clone(),
+                            "easing",
+                            serde_json::json!({"type": "linear"}),
+                        ),
+                    ],
+                )
+                .expect("the turn is set");
+            editor.set_actions([pop]);
+            editor.set_playhead(2300.0);
+            let name = format!("animate-repeat-{width_name}");
+            let (path, image) = snapshot(&name, size, variant, move |ui| {
+                shell.show(ui);
+            });
+            assert_rendered(&image, size, variant);
+            println!("wrote {}", path.display());
+        }
+    }
+}
+
 /// Components: the demo's card made a main component, two instances of it
 /// on a second artboard (one smaller and playing later), the Components
 /// list in the layers panel, and the selected instance's Component section

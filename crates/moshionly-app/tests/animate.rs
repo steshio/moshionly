@@ -974,3 +974,171 @@ fn delays_and_the_scene_length_take_seconds_and_milliseconds() {
     type_into(&mut harness, "Duration", "2.5s");
     assert_eq!(number(&harness, "scene", "duration"), Some(2500.0));
 }
+
+/// The timing of `action` in the document.
+fn timing_of(harness: &Harness<'_, Shell>, action: &NodeId) -> moshionly_core::model::Timing {
+    let document = harness.state().editor().document();
+    document
+        .get(action)
+        .and_then(|node| node.data.timing())
+        .cloned()
+        .expect("an action with a length")
+}
+
+#[test]
+fn an_action_is_set_to_repeat_in_the_animate_tab() {
+    use moshionly_core::model::Repeat;
+    let mut harness = demo();
+    // A counter has no settings of its own, so every On and Off is the
+    // back and forth switch's.
+    let counter = NodeId::from("count");
+    select_action(&mut harness, &counter);
+    let undo = |harness: &Harness<'_, Shell>| harness.state().editor().undo_label();
+    // The Repeat dropdown names what it shows; choosing opens its menu.
+    let choose = |harness: &mut Harness<'_, Shell>, now: &str, option: &str| {
+        harness.get_by_label(&format!("Repeat: {now}")).click();
+        harness.run();
+        // The menu is on top of the panel, so its item is the last one.
+        harness
+            .get_all_by_label(option)
+            .last()
+            .unwrap_or_else(|| panic!("no {option}"))
+            .click();
+        harness.run();
+    };
+    let click_first = |harness: &mut Harness<'_, Shell>, label: &str| {
+        harness
+            .get_all_by_label(label)
+            .next()
+            .unwrap_or_else(|| panic!("no {label}"))
+            .click();
+        harness.run();
+    };
+
+    // It plays once, so there is nothing more to set.
+    assert_eq!(timing_of(&harness, &counter).repeat, Repeat::Times(1));
+    assert!(harness.query_by_label("Repeat: Off").is_some());
+    assert!(harness.query_by_label("Plays").is_none());
+    assert!(
+        harness.query_by_label("On").is_none(),
+        "no back and forth yet"
+    );
+    assert!(harness.query_by_label("Pause between plays").is_none());
+
+    // "Times" starts at two plays and shows how many.
+    choose(&mut harness, "Off", "Times");
+    assert_eq!(timing_of(&harness, &counter).repeat, Repeat::Times(2));
+    assert_eq!(undo(&harness).as_deref(), Some("Undo Change repeat"));
+    assert!(harness.query_by_label("On").is_some());
+    type_into(&mut harness, "Plays", "5");
+    assert_eq!(timing_of(&harness, &counter).repeat, Repeat::Times(5));
+
+    // Back and forth, and a pause of a quarter of a second.
+    click_first(&mut harness, "On");
+    assert!(timing_of(&harness, &counter).alternate);
+    assert_eq!(
+        undo(&harness).as_deref(),
+        Some("Undo Change back and forth")
+    );
+    type_into(&mut harness, "Pause between plays", "0.25");
+    assert_eq!(timing_of(&harness, &counter).repeat_gap, 250.0);
+
+    // Forever drops the count, and Off plays once again; the rest is kept.
+    choose(&mut harness, "Times", "Forever");
+    assert_eq!(timing_of(&harness, &counter).repeat, Repeat::Forever);
+    assert!(harness.query_by_label("Plays").is_none());
+    assert!(harness.query_by_label("Pause between plays").is_some());
+    choose(&mut harness, "Forever", "Off");
+    let timing = timing_of(&harness, &counter);
+    assert_eq!(timing.repeat, Repeat::Times(1));
+    assert!(timing.alternate && timing.repeat_gap == 250.0);
+    assert!(harness.query_by_label("Pause between plays").is_none());
+
+    // Undo goes back through the changes one by one.
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    harness.run();
+    assert_eq!(timing_of(&harness, &counter).repeat, Repeat::Forever);
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    harness.run();
+    assert_eq!(timing_of(&harness, &counter).repeat, Repeat::Times(5));
+    assert_eq!(timing_of(&harness, &counter).repeat_gap, 250.0);
+}
+
+#[test]
+fn a_repeating_action_shows_its_plays_on_the_timeline() {
+    let mut harness = demo();
+    let (dot, fade) = (NodeId::from("dotin"), NodeId::from("cardfade"));
+    // Three plays of the half-second grow with a pause of a quarter of a
+    // second between them, back and forth.
+    harness
+        .state_mut()
+        .editor_mut()
+        .apply(
+            "Repeat",
+            &[
+                moshionly_core::Edit::set(dot.clone(), "repeat", serde_json::json!(3)),
+                moshionly_core::Edit::set(dot.clone(), "alternate", serde_json::json!(true)),
+                moshionly_core::Edit::set(dot.clone(), "repeat_gap", serde_json::json!(250)),
+            ],
+        )
+        .expect("the edits apply");
+    harness.run();
+    let artboard = harness.state().editor().artboard().unwrap().clone();
+    let groups = timeline_groups(
+        harness.state().editor().document(),
+        &artboard,
+        &Default::default(),
+    );
+    let bar = groups
+        .iter()
+        .flat_map(|group| &group.bars)
+        .find(|bar| bar.key == dot.as_str())
+        .expect("the action has a bar");
+    // The bar is the first play; the others follow it.
+    assert_eq!((bar.start, bar.end), (1400.0, 2000.0));
+    let replays = bar.replays(10_000.0);
+    assert_eq!(
+        replays
+            .iter()
+            .map(|replay| (replay.start, replay.end, replay.backwards))
+            .collect::<Vec<_>>(),
+        [(2250.0, 2850.0, true), (3100.0, 3700.0, false)]
+    );
+    // An action that plays once has none.
+    let bar = groups
+        .iter()
+        .flat_map(|group| &group.bars)
+        .find(|bar| bar.key == fade.as_str())
+        .unwrap();
+    assert!(bar.repeats.is_none());
+
+    // Clicking a later play selects the action, as clicking its bar does.
+    harness.state_mut().editor_mut().set_actions([fade.clone()]);
+    harness.run();
+    assert_eq!(harness.state().editor().actions(), [fade]);
+    let shown = rows(&groups);
+    let row = shown
+        .iter()
+        .position(|row| {
+            matches!(*row, moshionly_app::timeline::Row::Bar(g, b) if groups[g].bars[b].key == dot.as_str())
+        })
+        .expect("a row for the action");
+    let layout = harness.state().timeline_layout().unwrap();
+    let at = layout.bar_rect(row, 3100.0, 3700.0).center();
+    click(&mut harness, at);
+    assert_eq!(harness.state().editor().actions(), [dot.clone()]);
+
+    // Dragging the end of the first play changes how long each play lasts.
+    let layout = harness.state().timeline_layout().unwrap();
+    let end = layout.bar_rect(row, 1400.0, 2000.0).right() - 2.0;
+    let from = pos2(end, layout.bar_rect(row, 1400.0, 2000.0).center().y);
+    drag(
+        &mut harness,
+        from,
+        from + vec2(layout.scale.points_per_ms * 200.0, 0.0),
+    );
+    let timing = timing_of(&harness, &dot);
+    let (start, end) = (timing.start, timing.end);
+    assert_eq!(start, 1400.0);
+    assert!(end > 2100.0, "every play got longer: {end}");
+}
