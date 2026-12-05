@@ -366,6 +366,42 @@ impl<'a> Timeline<'a> {
                     };
                     bars::paint_bar(ui, &tracks_painter, bar_rect, &bar.label, bar.icon, look);
 
+                    // The later plays of a repeating action, as faint
+                    // copies. A click on one selects the action.
+                    if let Some(repeats) = bar.repeats {
+                        let right = s.time(layout.tracks.right());
+                        let until = match repeats.plays {
+                            Some(_) => right,
+                            None => right.min(duration),
+                        };
+                        let mut area: Option<Rect> = None;
+                        for replay in bar.replays(until) {
+                            let copy = layout.bar_rect(index, replay.start, replay.end);
+                            if copy.right() < layout.tracks.left() {
+                                continue;
+                            }
+                            bars::paint_replay(ui, &tracks_painter, copy, look, replay.backwards);
+                            area = Some(area.map_or(copy, |area| area.union(copy)));
+                        }
+                        let clicked = area
+                            .filter(|_| !bar.fixed && !group.locked)
+                            .and_then(|area| {
+                                interact_in(
+                                    ui,
+                                    area,
+                                    layout.tracks,
+                                    id.with(("replays", bar.key.as_str())),
+                                    Sense::click(),
+                                )
+                            })
+                            .is_some_and(|response| response.clicked());
+                        if clicked {
+                            events.push(TimelineEvent::SelectionChanged {
+                                bars: selection_after_click(selection, &bar.key, toggle),
+                            });
+                        }
+                    }
+
                     // The ends: grabbing one resizes the bar. A marker of
                     // an instant has no length to change: all of it moves.
                     for edge in [Edge::Start, Edge::End] {

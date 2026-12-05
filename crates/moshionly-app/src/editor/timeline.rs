@@ -17,7 +17,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use moshionly_core::model::NodeData;
+use moshionly_core::model::{NodeData, Repeat, Timing};
 use moshionly_core::{Document, Family, Node, NodeId, NodeType};
 
 use super::clips::clip_key;
@@ -25,7 +25,7 @@ use super::describe::{ActionFamily, action_family, display_name, type_label};
 use crate::{
     key::Key,
     theme::{Tone, icons},
-    timeline::{Bar, Group},
+    timeline::{Bar, Group, Repeats},
 };
 
 /// The icon of a layer type.
@@ -115,6 +115,18 @@ fn bar_of(document: &Document, node: &Node, with_layer: bool) -> Option<(NodeId,
     if with_layer && let Some(layer) = document.get(target) {
         label = format!("{} · {label}", display_name(layer));
     }
+    let repeats = node
+        .data
+        .timing()
+        .and_then(Timing::cycles)
+        .map(|cycles| Repeats {
+            plays: match cycles.plays {
+                Repeat::Times(plays) => Some(plays),
+                Repeat::Forever => None,
+            },
+            gap: cycles.gap,
+            alternate: cycles.alternate,
+        });
     let bar = Bar {
         key: Key::new(node.id.as_str()),
         label,
@@ -124,6 +136,7 @@ fn bar_of(document: &Document, node: &Node, with_layer: bool) -> Option<(NodeId,
         end: end.max(start),
         instant: action_family(ty) == Some(ActionFamily::Instant),
         fixed: false,
+        repeats,
     };
     Some((target.clone(), bar))
 }
@@ -169,6 +182,7 @@ pub fn clip_bar(node: &Node) -> Option<Bar> {
         end: clip.end.max(clip.start),
         instant: false,
         fixed: false,
+        repeats: None,
     })
 }
 
@@ -190,6 +204,10 @@ fn span_within(document: &Document, main: &NodeId, depth: usize) -> Option<(f64,
         return None;
     }
     let artboard = document.artboard_of(main)?;
+    let scene_end = match &artboard.data {
+        NodeData::Artboard(artboard) => artboard.duration,
+        _ => 0.0,
+    };
     let inside: HashSet<&NodeId> = document
         .walk(main, Family::Layer)
         .map(|(_, node)| &node.id)
@@ -197,7 +215,15 @@ fn span_within(document: &Document, main: &NodeId, depth: usize) -> Option<(f64,
     let own = document
         .walk(&artboard.id, Family::Animation)
         .filter(|(_, node)| node.target().is_some_and(|target| inside.contains(target)))
-        .filter_map(|(_, node)| node.data.span());
+        .filter_map(|(_, node)| {
+            let (start, end) = node.data.span()?;
+            // An action that plays several times runs to its last play; one
+            // that never stops, to the end of the component's scene.
+            let last = node.data.timing().map_or(end, |timing| {
+                timing.last_end().unwrap_or(scene_end.max(end))
+            });
+            Some((start, last.max(end)))
+        });
     let nested = document
         .walk(main, Family::Layer)
         .filter_map(|(_, node)| match &node.data {
@@ -253,6 +279,7 @@ fn plays_bar(
         end: end.max(start),
         instant: false,
         fixed: true,
+        repeats: None,
     })
 }
 

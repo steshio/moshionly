@@ -52,6 +52,7 @@ fn bar(key: &str, start: f64, end: f64) -> Bar {
         end,
         instant: false,
         fixed: false,
+        repeats: None,
     }
 }
 
