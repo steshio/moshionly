@@ -528,3 +528,37 @@ fn add_action_is_in_the_menu_of_the_animate_tab_only() {
     assert!(after.contains(&NodeType::ShrinkIn));
     assert!(!listed(&harness, "Cut"), "the menu closed");
 }
+
+#[test]
+fn the_menu_works_on_the_layer_not_on_actions_selected_in_the_animate_tab() {
+    let mut harness = harness();
+    harness.key_press(Key::M);
+    harness.run();
+    harness.state_mut().editor_mut().set_playhead(2000.0);
+    {
+        // The card is selected, and so is one of its actions, as after a
+        // click on its bar on the timeline.
+        let editor = harness.state_mut().editor_mut();
+        editor.selection.select(NodeId::from("card"));
+        editor.set_actions([NodeId::from("cardfade")]);
+    }
+    harness.run();
+    assert_eq!(
+        harness.state().editor().actions(),
+        [NodeId::from("cardfade")]
+    );
+    let at = on_card(&harness);
+    right_click(&mut harness, at);
+    assert!(
+        harness.state().editor().actions().is_empty(),
+        "the right click is about the layer"
+    );
+    choose(&mut harness, "Duplicate");
+    // The layer was copied, not the action: the scene holds two cards now.
+    let document = harness.state().editor().document().clone();
+    let cards = document
+        .children(&NodeId::from("scene"), moshionly_core::Family::Layer)
+        .len();
+    assert_eq!(cards, 2);
+    assert_eq!(undo_label(&harness).as_deref(), Some("Undo Duplicate"));
+}

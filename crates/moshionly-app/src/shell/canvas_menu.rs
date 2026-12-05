@@ -178,6 +178,12 @@ impl Shell {
         let Some(canvas) = self.canvas else {
             return;
         };
+        // The menu is about the layers or the scene, as a click on one is:
+        // it lets go of selected actions, which would otherwise be what
+        // Duplicate, Delete and Group work on in the Animate tab.
+        if target != MenuTarget::Canvas {
+            self.editor.set_actions([]);
+        }
         // The lines are enabled for the selection as it is now, not as it
         // was when the frame began.
         self.update_commands();

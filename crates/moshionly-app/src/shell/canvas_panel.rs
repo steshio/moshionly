@@ -343,7 +343,6 @@ impl Shell {
         let menu = if let Some(target) = target {
             if !self.editor.selection.contains(&target) {
                 self.editor.selection.select(target);
-                self.editor.set_actions([]);
             }
             MenuTarget::Layers
         } else if in_selection_box && !self.editor.selection.is_empty() {
