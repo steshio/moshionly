@@ -487,6 +487,176 @@ fn distribute_spaces_layers_of_a_turned_group_as_seen_on_the_scene() {
     close(middle.y - first.bottom(), last.y - middle.bottom());
 }
 
+/// A grid of 3 by 2 cells of 100 by 80, put where a hand would.
+fn rough_grid() -> Document {
+    document(json!([
+        { "id": "ab", "type": "artboard", "width": 1000, "height": 800 },
+        { "id": "a", "parent": "ab", "type": "rect", "x": 10, "y": 12, "width": 100, "height": 80 },
+        { "id": "b", "parent": "ab", "type": "rect", "x": 140, "y": 5, "width": 100, "height": 80 },
+        { "id": "c", "parent": "ab", "type": "rect", "x": 265, "y": 20, "width": 100, "height": 80 },
+        { "id": "d", "parent": "ab", "type": "rect", "x": 8, "y": 200, "width": 100, "height": 80 },
+        { "id": "e", "parent": "ab", "type": "rect", "x": 150, "y": 190, "width": 100, "height": 80 },
+        { "id": "f", "parent": "ab", "type": "rect", "x": 270, "y": 210, "width": 100, "height": 80 }
+    ]))
+}
+
+const GRID: [&str; 6] = ["a", "b", "c", "d", "e", "f"];
+
+#[test]
+fn tidy_up_makes_a_rough_grid_an_even_one() {
+    let document = rough_grid();
+    let edits = tidy_up(&document, &ids(&GRID)).unwrap();
+    let done = applied(&document, &edits);
+    // The gaps across were 30, 25, 42 and 20: 29 on average. Down, the
+    // rows were 90 apart. The grid starts at the top left of the box
+    // around them, 8 across and 5 down.
+    at_is(&done, "a", 8.0, 5.0);
+    at_is(&done, "b", 137.0, 5.0);
+    at_is(&done, "c", 266.0, 5.0);
+    at_is(&done, "d", 8.0, 175.0);
+    at_is(&done, "e", 137.0, 175.0);
+    at_is(&done, "f", 266.0, 175.0);
+    // Tidied once, tidy: doing it again changes nothing.
+    assert!(tidy_up(&done, &ids(&GRID)).unwrap().is_empty());
+}
+
+#[test]
+fn tidy_up_takes_the_layers_in_any_order() {
+    let document = rough_grid();
+    let one = tidy_up(&document, &ids(&GRID)).unwrap();
+    let other = tidy_up(&document, &ids(&["f", "c", "a", "e", "d", "b"])).unwrap();
+    assert_eq!(applied(&document, &one), applied(&document, &other));
+}
+
+#[test]
+fn tidy_up_gives_a_row_equal_gaps_and_a_common_top() {
+    let document = document(json!([
+        { "id": "ab", "type": "artboard", "width": 1000, "height": 600 },
+        { "id": "a", "parent": "ab", "type": "rect", "x": 0, "y": 0, "width": 50, "height": 50 },
+        { "id": "b", "parent": "ab", "type": "rect", "x": 80, "y": 10, "width": 50, "height": 50 },
+        { "id": "c", "parent": "ab", "type": "rect", "x": 200, "y": 5, "width": 50, "height": 50 }
+    ]));
+    let edits = tidy_up(&document, &ids(&["a", "b", "c"])).unwrap();
+    let done = applied(&document, &edits);
+    // Gaps of 30 and 70: 50 each.
+    at_is(&done, "a", 0.0, 0.0);
+    at_is(&done, "b", 100.0, 0.0);
+    at_is(&done, "c", 200.0, 0.0);
+}
+
+#[test]
+fn tidy_up_gives_a_column_equal_gaps_and_a_common_left() {
+    let document = document(json!([
+        { "id": "ab", "type": "artboard", "width": 600, "height": 1000 },
+        { "id": "a", "parent": "ab", "type": "rect", "x": 0, "y": 0, "width": 80, "height": 40 },
+        { "id": "b", "parent": "ab", "type": "rect", "x": 5, "y": 60, "width": 80, "height": 40 },
+        { "id": "c", "parent": "ab", "type": "rect", "x": 10, "y": 150, "width": 80, "height": 40 }
+    ]));
+    let edits = tidy_up(&document, &ids(&["a", "b", "c"])).unwrap();
+    let done = applied(&document, &edits);
+    // Gaps of 20 and 50: 35 each.
+    at_is(&done, "a", 0.0, 0.0);
+    at_is(&done, "b", 0.0, 75.0);
+    at_is(&done, "c", 0.0, 150.0);
+}
+
+#[test]
+fn tidy_up_makes_each_column_as_wide_as_its_widest_layer() {
+    let document = document(json!([
+        { "id": "ab", "type": "artboard", "width": 1000, "height": 600 },
+        { "id": "a", "parent": "ab", "type": "rect", "x": 0, "y": 0, "width": 50, "height": 40 },
+        { "id": "b", "parent": "ab", "type": "rect", "x": 80, "y": 0, "width": 50, "height": 40 },
+        { "id": "c", "parent": "ab", "type": "rect", "x": 0, "y": 100, "width": 90, "height": 40 },
+        { "id": "d", "parent": "ab", "type": "rect", "x": 130, "y": 100, "width": 50, "height": 40 }
+    ]));
+    let edits = tidy_up(&document, &ids(&["a", "b", "c", "d"])).unwrap();
+    let done = applied(&document, &edits);
+    // Across: gaps of 30 and 40, 35 on average. The first column is 90
+    // wide because of "c": the second starts at 90 + 35 = 125 (rounded
+    // from 35).
+    at_is(&done, "a", 0.0, 0.0);
+    at_is(&done, "c", 0.0, 100.0);
+    at_is(&done, "b", 125.0, 0.0);
+    at_is(&done, "d", 125.0, 100.0);
+}
+
+#[test]
+fn tidy_up_leaves_locked_layers_where_they_are_and_out_of_the_grid() {
+    let mut document = rough_grid();
+    document.apply(&[Edit::set("b", "locked", true)]).unwrap();
+    let edits = tidy_up(&document, &ids(&GRID)).unwrap();
+    let done = applied(&document, &edits);
+    at_is(&done, "b", 140.0, 5.0);
+    // The others are a grid of their own.
+    let without_b: Vec<&str> = GRID.into_iter().filter(|name| *name != "b").collect();
+    let again = tidy_up(&done, &ids(&without_b)).unwrap();
+    assert!(again.is_empty(), "{again:?}");
+}
+
+#[test]
+fn tidy_up_needs_two_layers() {
+    let document = rough_grid();
+    let error = tidy_up(&document, &ids(&["a"])).unwrap_err();
+    assert_eq!(
+        error,
+        BuildError::TooFew {
+            action: "tidying up",
+            needed: 2,
+            found: 1
+        }
+    );
+    assert_eq!(
+        check_arrange(&document, &ids(&["a", "b"]), Arrange::TidyUp),
+        Ok(())
+    );
+    let error = tidy_up(&document, &ids(&["ab"])).unwrap_err();
+    assert!(matches!(error, BuildError::Artboard(_, "tidied up")));
+}
+
+#[test]
+fn rows_are_found_by_the_middles_of_the_layers() {
+    let rect = |x, y, width, height| Rect::new(x, y, width, height);
+    // A grid put by eye: three and three.
+    let grid = [
+        rect(10.0, 12.0, 100.0, 80.0),
+        rect(140.0, 5.0, 100.0, 80.0),
+        rect(265.0, 20.0, 100.0, 80.0),
+        rect(8.0, 200.0, 100.0, 80.0),
+        rect(150.0, 190.0, 100.0, 80.0),
+        rect(270.0, 210.0, 100.0, 80.0),
+    ];
+    assert_eq!(rows_of(&grid), [vec![0, 1, 2], vec![3, 4, 5]]);
+    // A staircase has no two steps on a line: a column.
+    let stairs = [
+        rect(0.0, 0.0, 50.0, 50.0),
+        rect(60.0, 60.0, 50.0, 50.0),
+        rect(120.0, 120.0, 50.0, 50.0),
+    ];
+    assert_eq!(rows_of(&stairs), [vec![0], vec![1], vec![2]]);
+    // Taken from the left in each row, whatever the order they come in.
+    let jumbled = [grid[2], grid[0], grid[1]];
+    assert_eq!(rows_of(&jumbled), [vec![1, 2, 0]]);
+}
+
+#[test]
+fn tidy_up_works_on_the_box_that_is_seen_for_turned_layers() {
+    // Two squares, one turned an eighth: seen as a larger box. The row is
+    // spaced by the boxes that are seen.
+    let document = document(json!([
+        { "id": "ab", "type": "artboard", "width": 1000, "height": 600 },
+        { "id": "a", "parent": "ab", "type": "rect", "x": 0, "y": 0, "width": 100, "height": 100 },
+        { "id": "b", "parent": "ab", "type": "rect", "x": 300, "y": 0, "width": 100, "height": 100,
+          "rotation": 45 },
+        { "id": "c", "parent": "ab", "type": "rect", "x": 400, "y": 0, "width": 100, "height": 100 }
+    ]));
+    let edits = tidy_up(&document, &ids(&["a", "b", "c"])).unwrap();
+    let done = applied(&document, &edits);
+    let (a, b, c) = (seen(&done, "a"), seen(&done, "b"), seen(&done, "c"));
+    close(a.y, b.y);
+    close(b.y, c.y);
+    close(b.x - a.right(), c.x - b.right());
+}
+
 #[test]
 fn a_layer_moves_in_whole_hundredths() {
     // 100 across at a third of a pixel: the turn leaves noise that is

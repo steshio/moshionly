@@ -205,6 +205,139 @@ pub fn distribute(
     Ok(move_edits(&moves))
 }
 
+/// Edits that arrange layers into a grid with the same space between rows
+/// and between columns.
+///
+/// Layers that sit on about the same line across make a row: one whose
+/// middle is above the bottom of the row's first layer is in that row.
+/// Each row is taken from left to right, and the layers in the same place
+/// of their rows make a column. The grid starts at the top left of the box
+/// around the layers; a column is as wide as its widest layer and a row as
+/// tall as its tallest, layers sit at the top left of their cell, and the
+/// space between cells is what the layers had between them on average,
+/// rounded to whole pixels. A single row or a single column is spaced the
+/// same way.
+///
+/// Needs two or more layers that are not locked. Returns no edits when the
+/// layers are in the grid already.
+pub fn tidy_up(document: &Document, ids: &[NodeId]) -> Result<Vec<Edit>, BuildError> {
+    let parts = participants(document, ids, Arrange::TidyUp)?;
+    let layers: Vec<(&Node, Rect)> = parts
+        .iter()
+        .filter(|part| !part.held)
+        .map(|part| (part.node, world_box(document, part)))
+        .collect();
+    let boxes: Vec<Rect> = layers.iter().map(|(_, rect)| *rect).collect();
+    let rows = rows_of(&boxes);
+
+    // The space between layers: across within a row, down between rows.
+    let across = average(
+        rows.iter()
+            .flat_map(|row| row.windows(2))
+            .map(|pair| boxes[pair[1]].x - boxes[pair[0]].right()),
+    );
+    let top_of = |row: &Vec<usize>| {
+        row.iter()
+            .map(|&i| boxes[i].y)
+            .fold(f64::INFINITY, f64::min)
+    };
+    let bottom_of = |row: &Vec<usize>| {
+        row.iter()
+            .map(|&i| boxes[i].bottom())
+            .fold(f64::NEG_INFINITY, f64::max)
+    };
+    let down = average(
+        rows.windows(2)
+            .map(|pair| top_of(&pair[1]) - bottom_of(&pair[0])),
+    );
+    let (across, down) = match (across, down) {
+        (Some(across), Some(down)) => (across, down),
+        (Some(only), None) | (None, Some(only)) => (only, only),
+        (None, None) => (0.0, 0.0),
+    };
+    let (across, down) = (whole(across.max(0.0)), whole(down.max(0.0)));
+
+    // The cells: a column is as wide as its widest layer, a row as tall as
+    // its tallest.
+    let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
+    let mut widths = vec![0.0_f64; columns];
+    for row in &rows {
+        for (column, &i) in row.iter().enumerate() {
+            widths[column] = widths[column].max(boxes[i].width);
+        }
+    }
+    let all = boxes
+        .iter()
+        .skip(1)
+        .fold(boxes[0], |sum, rect| sum.union(rect));
+    let mut lefts = Vec::with_capacity(columns);
+    let mut at = all.x;
+    for width in &widths {
+        lefts.push(at);
+        at += width + across;
+    }
+
+    let mut moves: Vec<(&Node, Point)> = Vec::new();
+    let mut top = all.y;
+    for row in &rows {
+        for (column, &i) in row.iter().enumerate() {
+            let on_scene = Point::new(lefts[column] - boxes[i].x, top - boxes[i].y);
+            moves.push((layers[i].0, in_parent(document, layers[i].0, on_scene)));
+        }
+        let height = row.iter().map(|&i| boxes[i].height).fold(0.0, f64::max);
+        top += height + down;
+    }
+    Ok(move_edits(&moves))
+}
+
+/// The rows of a rough grid: the indices of `boxes`, each row from left to
+/// right, the rows from top to bottom.
+///
+/// Boxes are taken from the one whose middle is highest. A box joins the
+/// row being made when its middle is not below the bottom of the row's
+/// first box, and starts the next row otherwise. Boxes that sit a little
+/// off a line, as in a grid placed by eye, still land in the row of the
+/// line; a staircase, which none of its steps shares a line with, comes
+/// out as a column.
+fn rows_of(boxes: &[Rect]) -> Vec<Vec<usize>> {
+    let middle = |i: usize| boxes[i].center();
+    let mut order: Vec<usize> = (0..boxes.len()).collect();
+    order.sort_by(|&a, &b| {
+        middle(a)
+            .y
+            .total_cmp(&middle(b).y)
+            .then(middle(a).x.total_cmp(&middle(b).x))
+    });
+    let mut rows: Vec<Vec<usize>> = Vec::new();
+    for i in order {
+        match rows.last_mut() {
+            Some(row) if middle(i).y <= boxes[row[0]].bottom() => row.push(i),
+            _ => rows.push(vec![i]),
+        }
+    }
+    for row in &mut rows {
+        row.sort_by(|&a, &b| {
+            middle(a)
+                .x
+                .total_cmp(&middle(b).x)
+                .then(middle(a).y.total_cmp(&middle(b).y))
+        });
+    }
+    rows
+}
+
+/// The mean of some numbers, or `None` for none.
+fn average(values: impl Iterator<Item = f64>) -> Option<f64> {
+    let (sum, count) = values.fold((0.0, 0_u32), |(sum, count), value| (sum + value, count + 1));
+    (count > 0).then(|| sum / f64::from(count))
+}
+
+/// A number rounded to a whole one.
+fn whole(value: f64) -> f64 {
+    let rounded = value.round();
+    if rounded == 0.0 { 0.0 } else { rounded }
+}
+
 /// A layer that takes part, and whether it stays where it is.
 struct Part<'a> {
     node: &'a Node,

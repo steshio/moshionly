@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::{Map, Value, json};
 
-pub use arrange::{Align, Arrange, Axis, align, check_arrange, distribute};
+pub use arrange::{Align, Arrange, Axis, align, check_arrange, distribute, tidy_up};
 pub(crate) use component::detach_instances_of;
 pub use component::{
     DetachLoss, add_instance, detach, detach_losses, instances_follow_mains, make_component,
