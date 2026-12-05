@@ -149,8 +149,11 @@ fn clicking_a_font_picks_it() {
 
 #[test]
 fn a_thousand_fonts_draw_only_the_rows_on_screen_and_only_those_get_pictures() {
+    // Inter is the one family here that the renderer can draw; the rest
+    // are names it has never heard of, which a row says in plain text.
     let names: Vec<String> = (0..1500).map(|n| format!("Font {n:04}")).collect();
-    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    let mut refs: Vec<&str> = vec!["Inter"];
+    refs.extend(names.iter().map(String::as_str));
     let mut harness = harness(&[("a", "Inter", 400)]);
     select(&mut harness, &["a"], &refs);
     open_font_field(&mut harness, "Inter");
@@ -161,8 +164,13 @@ fn a_thousand_fonts_draw_only_the_rows_on_screen_and_only_those_get_pictures() {
         "{drawn} rows are drawn of 1500 fonts"
     );
     // Pictures were only made for what was drawn, a few at a time.
-    let pictures = harness.state_mut().inspector_mut().samples_mut().len();
+    let samples = harness.state_mut().inspector_mut().samples_mut();
+    let (pictures, pictured) = (samples.len(), samples.pictured());
     assert!(pictures <= 60, "{pictures} pictures for {drawn} rows");
+    assert!(
+        pictured >= 1,
+        "the rows have pictures to draw, not just text"
+    );
 
     // Moving down far enough scrolls: the row under the keys is drawn.
     for _ in 0..30 {
@@ -182,8 +190,10 @@ fn the_names_are_drawn_in_their_own_typeface() {
     select(&mut harness, &["a"], &[]);
     open_font_field(&mut harness, "Inter");
     harness.run_steps(6);
-    let pictures = harness.state_mut().inspector_mut().samples_mut().len();
-    assert!(pictures >= 1, "the name of Inter was drawn from a picture");
+    // Counted by the pictures that exist: a family that cannot be pictured
+    // is kept too, and its row says its name in plain text.
+    let pictured = harness.state_mut().inspector_mut().samples_mut().pictured();
+    assert!(pictured >= 1, "the name of Inter was drawn from a picture");
 }
 
 #[test]
@@ -424,4 +434,53 @@ fn pressing_in_the_panel_keeps_the_preview_and_a_click_on_a_font_keeps_one_step(
     harness.run();
     assert_eq!(family_of(&harness, "a"), "Inter");
     assert_eq!(undo_label(&harness), None);
+}
+
+#[test]
+fn a_search_that_finds_nothing_says_so_and_enter_puts_the_font_back() {
+    let mut harness = harness(&[("a", "Inter", 400)]);
+    select(&mut harness, &["a"], &["Inter", "Lora", "Space Mono"]);
+    open_font_field(&mut harness, "Inter");
+    press(&mut harness, Key::ArrowDown);
+    assert_eq!(family_of(&harness, "a"), "Lora");
+
+    harness.get_by_label("Search fonts").type_text("zzzz");
+    harness.run();
+    assert_eq!(rows(&harness), 0, "no font has that in its name");
+    harness.get_by_label("Search fonts");
+
+    // A click on the empty panel does nothing: the panel is still open and
+    // the font is still the one being shown.
+    let search = harness.get_by_label("Search fonts").rect();
+    let on_the_message = search.center() + egui::vec2(0.0, 50.0);
+    harness.hover_at(on_the_message);
+    harness.drag_at(on_the_message);
+    harness.drop_at(on_the_message);
+    harness.run();
+    harness.get_by_label("Search fonts");
+    assert_eq!(family_of(&harness, "a"), "Lora");
+    assert_eq!(steps(&harness), 0);
+
+    // Enter has nothing to choose: it closes the panel as Escape does.
+    press(&mut harness, Key::Enter);
+    assert!(harness.query_by_label("Search fonts").is_none());
+    assert_eq!(family_of(&harness, "a"), "Inter");
+    assert_eq!(undo_label(&harness), None);
+    assert!(!harness.state().editor().in_gesture());
+    assert!(harness.state().settings().recent_fonts.is_empty());
+    assert!(!harness.state_mut().take_settings_changed());
+}
+
+#[test]
+fn enter_on_a_search_that_finds_nothing_changes_nothing_when_nothing_was_shown() {
+    let mut harness = harness(&[("a", "Inter", 400)]);
+    select(&mut harness, &["a"], &["Inter", "Lora"]);
+    open_font_field(&mut harness, "Inter");
+    harness.get_by_label("Search fonts").type_text("zzzz");
+    harness.run();
+    press(&mut harness, Key::Enter);
+    assert!(harness.query_by_label("Search fonts").is_none());
+    assert_eq!(family_of(&harness, "a"), "Inter");
+    assert_eq!(undo_label(&harness), None);
+    assert!(harness.state().settings().recent_fonts.is_empty());
 }

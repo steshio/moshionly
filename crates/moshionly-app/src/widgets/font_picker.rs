@@ -215,6 +215,16 @@ impl FontSamples {
         self.pictures.is_empty()
     }
 
+    /// How many names have a picture to draw. [`len`](Self::len) also counts
+    /// the families that could not be pictured, whose rows say their name in
+    /// plain text.
+    pub fn pictured(&self) -> usize {
+        self.pictures
+            .values()
+            .filter(|picture| picture.is_some())
+            .count()
+    }
+
     /// The picture of `family`'s name set in `family`, with its size in
     /// points. Made now when there is time left in this frame, else `None`
     /// and a repaint is asked for; also `None` for a family that cannot be
