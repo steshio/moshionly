@@ -164,10 +164,14 @@ impl<'a> Timeline<'a> {
         let duration = duration.max(0.0);
         let end = duration.max(model::last_end(groups));
 
-        // Zoom so the scene fits: on first show and when asked.
+        // Zoom so the scene fits: on first show and when asked. Later plays
+        // of a repeating action are left out, so that a high count of plays
+        // does not make the scene a sliver; they can be scrolled to.
         if state.fit_requested && rect.width() > 0.0 {
+            let first_plays = groups.iter().flat_map(|group| &group.bars);
+            let fit = first_plays.fold(duration, |end, bar| end.max(bar.end));
             let room = TimelineLayout::compute(rect, state, theme).fit_width();
-            state.points_per_second = scale::zoom_to_fit(end.max(1.0), room);
+            state.points_per_second = scale::zoom_to_fit(fit.max(1.0), room);
             state.scroll_x = 0.0;
             state.fit_requested = false;
         }
