@@ -207,7 +207,7 @@ impl LayoutCache {
 
     /// Number of texts kept.
     #[cfg(test)]
-    fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.entries.len()
     }
 }
@@ -287,7 +287,7 @@ pub(crate) fn collection(state: &FontState) -> FontCollection {
 }
 
 /// Lays text out with the library's fonts.
-fn lay_out(
+pub(crate) fn lay_out(
     state: &mut FontState,
     text: &str,
     style: &TextStyle,
