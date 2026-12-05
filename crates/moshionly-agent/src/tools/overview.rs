@@ -8,14 +8,17 @@ use serde_json::{Value, json};
 use super::args::Args;
 use super::common::number;
 use super::{Context, ToolDef, input_schema};
+use crate::host::FontFamily;
 use crate::tool::{ToolError, ToolOutput};
 
 pub(crate) static GET_OVERVIEW: ToolDef = ToolDef {
     name: "get_overview",
     title: "File overview",
     description: "Start here. Returns the file name, every artboard with its id, size, \
-        duration in milliseconds and number of layers and animations, the fonts in use, and \
-        whether this host can take screenshots and export. Ids from this result are what the \
+        duration in milliseconds and number of layers and animations, the fonts in use (each \
+        marked \"available\": false when this machine does not have it, so its text is drawn \
+        with a fallback), and whether this host can take screenshots and export. Ids from \
+        this result are what the \
         other tools take. The person may be editing at the same time, so call this again when \
         you come back to a file instead of trusting ids you read earlier.",
     read_only: true,
@@ -52,12 +55,16 @@ fn run(context: &Context<'_>, _args: &Args) -> Result<ToolOutput, ToolError> {
         })
         .collect();
 
+    let mut fonts = fonts_in_use(&document);
+    let missing = context.host.fonts.as_ref().map_or(0, |source| {
+        mark_availability(&mut fonts, &source.families())
+    });
     let mut overview = json!({
         "file": file,
         "name": document.name,
         "revision": revision,
         "artboards": artboards,
-        "fonts": fonts_in_use(&document),
+        "fonts": fonts,
         "host": {
             "screenshot": context.host.frames.is_some(),
             "export": context.host.exporter.as_ref().map_or(Vec::new(), |exporter| {
@@ -65,6 +72,12 @@ fn run(context: &Context<'_>, _args: &Args) -> Result<ToolOutput, ToolError> {
             }),
         },
     });
+    if missing > 0 {
+        overview["fonts_note"] = json!(
+            "Some fonts in use are not available on this machine, so their text is drawn with a \
+             fallback. Call list_fonts to pick replacements, then set \"font\" on those layers."
+        );
+    }
     if document.artboards().is_empty() {
         overview["hint"] = json!(
             "The file is empty. Everything lives in an artboard, so add one first with \
@@ -94,9 +107,27 @@ pub(crate) fn fonts_in_use(document: &Document) -> Value {
         .collect()
 }
 
+/// Says for each family in `fonts` (as [`fonts_in_use`] made it) whether
+/// the host has it, in an `"available"` field, and returns how many it
+/// does not have. Names match ignoring case, as fonts are found.
+pub(crate) fn mark_availability(fonts: &mut Value, families: &[FontFamily]) -> usize {
+    let mut missing = 0;
+    for font in fonts.as_array_mut().into_iter().flatten() {
+        let available = font["family"].as_str().is_some_and(|name| {
+            families
+                .iter()
+                .any(|family| family.family.eq_ignore_ascii_case(name))
+        });
+        font["available"] = json!(available);
+        missing += usize::from(!available);
+    }
+    missing
+}
+
 #[cfg(test)]
 mod tests {
-    use crate::tools::testing::{call, demo_tools};
+    use crate::host::FontSource as _;
+    use crate::tools::testing::{call, demo_session, demo_tools};
     use crate::{Host, SessionHandle, Tools};
     use moshionly_core::Document;
     use serde_json::json;
@@ -124,6 +155,63 @@ mod tests {
             json!({ "screenshot": false, "export": [] })
         );
         assert!(overview.get("hint").is_none());
+    }
+
+    /// A host whose only font is Lora.
+    struct OnlyLora;
+
+    impl crate::host::FontSource for OnlyLora {
+        fn families(&self) -> Vec<crate::host::FontFamily> {
+            vec![crate::host::FontFamily {
+                family: "Lora".into(),
+                weights: vec![400, 700],
+                italic: false,
+            }]
+        }
+    }
+
+    #[test]
+    fn fonts_the_host_lacks_are_marked_unavailable() {
+        let with = |families: Option<std::sync::Arc<dyn crate::host::FontSource>>| {
+            let host = match families {
+                Some(source) => Host::new().with_fonts(source),
+                None => Host::new(),
+            };
+            call(&Tools::new(demo_session(), host), "get_overview", json!({}))
+        };
+        // The demo file sets its text in Inter, which this host lacks.
+        let overview = with(Some(std::sync::Arc::new(OnlyLora)));
+        assert_eq!(
+            overview["fonts"],
+            json!([{ "family": "Inter", "weights": [700], "italic": false, "available": false }])
+        );
+        assert!(
+            overview["fonts_note"]
+                .as_str()
+                .unwrap()
+                .contains("list_fonts")
+        );
+        // A host that cannot list fonts does not know: no flag, no note.
+        let overview = with(None);
+        assert!(overview["fonts"][0].get("available").is_none());
+        assert!(overview.get("fonts_note").is_none());
+    }
+
+    #[test]
+    fn available_fonts_are_marked_and_need_no_note() {
+        let mut fonts =
+            json!([{ "family": "Inter" }, { "family": "lora" }, { "family": "Zapfino" }]);
+        let families = OnlyLora.families();
+        let mut with_inter = families.clone();
+        with_inter.push(crate::host::FontFamily {
+            family: "Inter".into(),
+            weights: vec![],
+            italic: false,
+        });
+        assert_eq!(super::mark_availability(&mut fonts, &with_inter), 1);
+        assert_eq!(fonts[0]["available"], true);
+        assert_eq!(fonts[1]["available"], true, "names ignore case");
+        assert_eq!(fonts[2]["available"], false);
     }
 
     #[test]

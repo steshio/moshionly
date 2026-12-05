@@ -162,7 +162,7 @@ Lottie export converts the scene model, not pixels. It works on a copy of the do
 
 | Tool | Purpose |
 |---|---|
-| `get_overview` | Artboards, sizes, durations, layer and animation counts, fonts in use |
+| `get_overview` | Artboards, sizes, durations, layer and animation counts, fonts in use (marked `available: false` when not installed) |
 | `query_nodes` | Find nodes by type, name, parent or target and return chosen fields |
 | `get_node` | One node in full, with its box on the artboard and the animations that target it |
 | `get_schema` | The JSON Schema for a node type, with defaults |
