@@ -409,6 +409,7 @@ pub fn insert(
                     layer: LayerProps::new(name, free_x + next_x, free_y, width, height),
                     duration: 4000.0,
                     fill: None,
+                    guides: Vec::new(),
                 })
                 .with_index(index);
                 next_x += width + crate::build::ARTBOARD_GAP;

@@ -25,7 +25,7 @@ The reference tables in the middle of this document are generated from the code 
 | Field | Value | Meaning |
 |---|---|---|
 | `format` | `"moshionly"` | Says what the file is. Anything else is refused as "not a Moshionly project". |
-| `version` | whole number | The version of the format. This document describes version 4, which added the `glow`, `noise` and `directional_blur` effects and their animations; version 3 added video and sound (`video` and `audio`), and version 2 components (`component` and `instance`). Older files are read as they are. |
+| `version` | whole number | The version of the format. This document describes version 5, which added `guides` to artboards; version 4 added the `glow`, `noise` and `directional_blur` effects and their animations, version 3 video and sound (`video` and `audio`), and version 2 components (`component` and `instance`). Older files are read as they are. |
 | `name` | string | The name of the project. May be left out. |
 | `nodes` | list of nodes | Everything in the project, as a flat list. |
 
@@ -121,6 +121,7 @@ A root frame with a size, a background and its own timeline. Everything else liv
 |---|---|---|---|
 | `duration` | number | `4000` | Length of the artboard's timeline in milliseconds, at least 1. |
 | `fill` | [paint](#paint) | none | Background. Default: none, a transparent artboard. |
+| `guides` | list of [guide](#guide) | `[]` | Guide lines to line things up with in the editor: layers snap to them while they are moved, resized or drawn. They are measured from the artboard's top-left corner, so they move with it, and they are never drawn into pictures, videos or exports. At most 200. |
 
 #### `group`
 
@@ -737,6 +738,24 @@ One colour at one position of a gradient.
 | `offset` | number | required | Position along the gradient, 0 to 1. |
 | `color` | colour | required | Colour at that position. |
 
+#### `guide`
+
+A guide line on an artboard: it helps line things up in the editor and is not part of the design.
+
+| Field | Value | Default | Meaning |
+|---|---|---|---|
+| `axis` | `"vertical"` or `"horizontal"` | required | Which way the guide runs. |
+| `position` | number | required | Where the guide is, in pixels from the artboard's left edge (for a vertical guide) or top edge (for a horizontal one). May be negative or beyond the artboard's size, to mark a margin outside it. |
+
+#### `guide_axis`
+
+Which way a guide runs.
+
+| Value | Meaning |
+|---|---|
+| `"vertical"` | A line running up and down, at `position` pixels from the left edge of the artboard. Things snap to it sideways. |
+| `"horizontal"` | A line running across, at `position` pixels from the top edge of the artboard. Things snap to it up and down. |
+
 #### `stroke`
 
 The outline of a layer.
@@ -1236,7 +1255,7 @@ What an instance shows at a moment is what the component's own type draws (its f
 
 The rules: an instance's `component` must name a `component` layer; a component cannot be inside another component; and no component may show itself, by holding an instance of itself or of a component that shows it. Instances of other components inside a component are fine. Removing a component that instances still show is refused; the editor and the agents' `remove` first *detach* those instances, replacing each with a `group` that looks the same, with copies of the component's layers and of their animations (except that a group from an instance resized out of proportion keeps stroke widths and font sizes, and one from an instance with a negative `time_offset` squeezes the animations under way at 0 ms into what is left of them; the agents' tools warn when that happens). A `group` and a `component` have the same fields, so an update can turn one into the other by setting `type`.
 
-Version 2 of the format added `component` and `instance`, version 3 added `video` and `audio`, and version 4 the effects `glow`, `noise` and `directional_blur`. An older file is read as it is and saved as the current version.
+Version 2 of the format added `component` and `instance`, version 3 added `video` and `audio`, version 4 the effects `glow`, `noise` and `directional_blur`, and version 5 the `guides` of an artboard. An older file is read as it is and saved as the current version.
 
 ## Effects
 
@@ -1251,6 +1270,28 @@ Every layer but an artboard can have these, each at most once:
 They are drawn in this order, from the inside out: the layer's content; its grain; its shadow and then its glow behind it; the blur; the directional blur; then its clip or mask, blend mode and opacity. On a group they apply to everything in it, drawn together; on a text layer, to the whole text. Lengths are in the layer's own pixels, so effects turn and scale with it.
 
 Lottie exports keep the shadow, the glow (without its spread), the blur and the directional blur (across or down only); grain is left out. Each is named in the export's warnings. Grain changes every pixel, which GIF compression can't pack small, so a GIF with grain is much larger than an MP4 or WebM of the same scene.
+
+## Guides
+
+An `artboard` can list `guides`: lines that help to line things up in the editor, like the lines you pull out of the rulers. They are marks for the person editing, not part of the design.
+
+```json
+{ "id": "ab12", "parent": null, "index": "a0", "type": "artboard", "name": "Scene 1",
+  "width": 1920, "height": 1080,
+  "guides": [
+    { "axis": "vertical", "position": 96 },
+    { "axis": "vertical", "position": 1824 },
+    { "axis": "horizontal", "position": 54 },
+    { "axis": "horizontal", "position": 1026 }
+  ] }
+```
+
+- A `vertical` guide runs up and down and is `position` pixels from the artboard's left edge; a `horizontal` guide runs across and is `position` pixels from its top edge. The four above mark a margin of 96 by 54 pixels, the 5% title-safe area of a 1920 by 1080 video.
+- Guides are measured from the artboard's top-left corner, so they move with the artboard when its `x` and `y` change. A position may be negative or larger than the artboard, to mark something outside it.
+- An artboard has at most 200 guides. Their order does not matter, and two guides may share a position.
+- The editor snaps the layers of the artboard to its guides while they are moved, resized or drawn, and a guide can be dragged, deleted, hidden and locked there. None of that is saved: hiding and locking are settings of the editor, not of the project.
+- Guides are never drawn: not in pictures from the editor or from an agent's `screenshot`, not in PNG, GIF, MP4, WebM or ProRes exports, and not in Lottie files, which leave them out without a warning.
+- An agent reads and sets them like any other field: `{"op": "update", "id": "ab12", "patch": {"guides": [{"axis": "vertical", "position": 96}]}}` replaces the list (a list is replaced as a whole), and `"guides": null` removes them all.
 
 ## Images
 
@@ -1316,7 +1357,7 @@ This is `crates/moshionly-core/examples/demo.moshi`: a card that fades and slide
 ```json
 {
   "format": "moshionly",
-  "version": 4,
+  "version": 5,
   "name": "Launch day",
   "nodes": [
     {"id":"scene","parent":null,"index":"a0","type":"artboard","name":"Launch day","width":1080,"height":1080,"fill":"#F2F3F5"},

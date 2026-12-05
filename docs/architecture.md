@@ -31,7 +31,7 @@ A document is a flat list of nodes. The tree is assembled from `parent`.
 ```json
 {
   "format": "moshionly",
-  "version": 4,
+  "version": 5,
   "name": "Launch teaser",
   "nodes": [
     { "id": "ab12", "parent": null,   "index": "a0", "type": "artboard", "name": "Scene 1",
@@ -64,6 +64,8 @@ A `mask_group` uses its first child (lowest index) as an alpha mask for the rest
 A `component` is a main component: it has the fields of a `group` and is drawn like one where it is. An `instance` shows it again: what the component draws itself (fill, stroke, corner radius, clip) and its layers, with the animations that target those layers, as the component looks `time_offset` milliseconds earlier, scaled to the instance's box. The component's own placement, effects and animations belong to where it is placed; the instance has its own. Instances hold no layers and have no per-instance changes yet. A `group` and a `component` can turn into each other by an update of `type`, which is how a group becomes a component in place.
 
 A `video` is drawn like an `image` while its clip plays (see [Video and sound](#video-and-sound)).
+
+An `artboard` can hold `guides`: a list of lines, each a direction and a position measured from the artboard's top-left corner, that the editor draws over the canvas and snaps layers to. They are marks for the person editing, not part of the design: evaluation, the renderer and every exporter ignore them, so a picture, a screenshot for an agent and a Lottie file are the same with or without them. They belong to the artboard, so they move with it, and an agent reads and sets them like any other field (see [Guides](file-format.md#guides)).
 
 Shared layer properties: `name`, `x`, `y`, `width`, `height`, `rotation`, `scale`, `opacity`, `hidden`, `locked`, `blend_mode`, `blur`, `shadow`, `glow`, `noise`, `directional_blur`, `source_id`. Shapes add `fill`, `stroke` and, where it applies, `corner_radius`. A paint is a colour string or a linear or radial gradient object. The effects (`blur`, `shadow`, `glow`, `noise`, `directional_blur`) are set on any layer but an artboard; each optional one is a single value rather than an item in a list, so a merge patch or an animation can change one without touching the others. `source_id` records where an imported layer came from (for example `figma:<file key>:<node id>`) so a design can be re-imported without losing its animations.
 

@@ -846,6 +846,7 @@ mod tests {
             layer: LayerProps::new("Scene 1", 0.0, 0.0, 1080.0, 1080.0),
             duration: 4000.0,
             fill: Some(Paint::Solid(Color::WHITE)),
+            guides: Vec::new(),
         })
         .with_id("ab12");
         assert_eq!(

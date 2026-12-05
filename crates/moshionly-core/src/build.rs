@@ -201,6 +201,7 @@ pub fn default_layer(ty: NodeType) -> Option<NodeData> {
             layer: LayerProps::new("Artboard", 0.0, 0.0, 1080.0, 1080.0),
             duration: 4000.0,
             fill: Some(Paint::Solid(Color::WHITE)),
+            guides: Vec::new(),
         }
         .into(),
         NodeType::Group => Group::default().into(),
@@ -629,6 +630,7 @@ pub fn add_artboard(
         layer: LayerProps::new(name, 0.0, 0.0, width, height),
         duration: 4000.0,
         fill: Some(Paint::Solid(Color::WHITE)),
+        guides: Vec::new(),
     };
     (artboard.layer.x, artboard.layer.y) = free_canvas_spot(document);
     let node = Node::new(artboard).with_index(last_index(document, None, Family::Layer)?);
