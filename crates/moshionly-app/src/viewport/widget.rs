@@ -7,7 +7,7 @@ use egui::{
 
 use super::{
     camera::Camera,
-    handles::{Handle, HandleMetrics, handle_cursor, hit_gradient, hit_handle},
+    handles::{Handle, HandleMetrics, handle_cursor, hit_gradient},
     overlay::{self, Overlays},
 };
 use crate::{
@@ -287,19 +287,16 @@ impl<'a> Viewport<'a> {
         let gradient = self
             .overlays
             .and_then(|overlays| overlays.gradient.as_ref());
-        // The points of a gradient being edited come first: they sit on the
-        // box, often on its handles.
+        // The points of a gradient being edited sit on the box, often on its
+        // handles, and win them there.
         let handle_at = |camera: &Camera, screen: Pos2| {
             let points: Vec<_> = gradient
                 .iter()
                 .flat_map(|gradient| &gradient.points)
                 .map(|(handle, at, _)| (*handle, camera.world_to_screen(rect, *at)))
                 .collect();
-            if let Some(handle) = hit_gradient(&points, screen, metrics.size / 2.0 + 5.0) {
-                return Some(Handle::Gradient(handle));
-            }
-            let on_screen = selection?.to_screen(camera, rect);
-            hit_handle(&on_screen, screen, metrics)
+            let on_screen = selection.map(|selection| selection.to_screen(camera, rect));
+            hit_gradient(&points, on_screen.as_ref(), screen, metrics)
         };
 
         // Drags: decide once, at the start, what the drag is.

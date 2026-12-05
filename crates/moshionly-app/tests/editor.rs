@@ -1822,6 +1822,31 @@ fn the_gradients_handles_go_while_the_chat_tab_is_shown() {
 }
 
 #[test]
+fn a_thin_gradient_layer_can_still_be_resized_from_its_corner_and_its_side() {
+    // The bar is 12 high, so only a few points on screen: its gradient's ends,
+    // on the middle of its two short sides, are within reach of all of it.
+    for (name, at, pull) in [
+        ("corner", pos2(240.0, 340.0), vec2(-40.0, -30.0)),
+        ("long side", pos2(540.0, 340.0), vec2(0.0, -30.0)),
+    ] {
+        let mut harness = harness_on_the_accent_bar();
+        let (width, height) = size_of(&harness, "accent");
+        let from = screen(&harness, at);
+        drag(&mut harness, from, from + pull);
+        let (wider, taller) = size_of(&harness, "accent");
+        assert!(
+            wider >= width && taller > height,
+            "{name}: {wider} x {taller}"
+        );
+        assert_eq!(
+            gradient_line(&gradient_of(&harness, "accent")),
+            ([0.0, 0.5], [1.0, 0.5]),
+            "{name}: the gradient stayed"
+        );
+    }
+}
+
+#[test]
 fn layers_that_share_a_gradient_are_edited_together_and_others_show_mixed() {
     let mut harness = harness();
     let accent = serde_json::to_value(fill_of(&harness, "accent")).unwrap();
