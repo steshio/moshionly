@@ -274,6 +274,56 @@ fn the_set_up_button_sits_below_the_list_and_covers_no_row_at_any_width() {
 }
 
 #[test]
+fn at_the_narrowest_width_each_sign_in_button_below_its_words_opens_the_settings() {
+    let mut harness = harness_raw(installed_but_not_signed_in(), vec2(200.0, 900.0), None);
+    settle(&mut harness, |state| {
+        state.chat.controller().statuses().is_some()
+    });
+    harness.run_steps(4);
+    assert!(!harness.state().chat.is_settings_open());
+
+    // Both AIs that only need a sign-in have their button below their words:
+    // under the row's label, inside the row, at the row's left.
+    let rows: Vec<Rect> = harness
+        .query_all_by_label_contains(", Installed. Sign-in needed")
+        .map(|row| row.rect())
+        .collect();
+    let buttons: Vec<Rect> = harness
+        .query_all_by_label("Sign in")
+        .map(|button| button.rect())
+        .collect();
+    assert_eq!((rows.len(), buttons.len()), (2, 2));
+    for (row, button) in rows.iter().zip(&buttons) {
+        assert!(row.contains_rect(*button), "{button:?} is inside {row:?}");
+        assert!(
+            button.width() < row.width() / 2.0 && button.left() < row.center().x,
+            "{button:?} is at the left of {row:?}, under the words"
+        );
+        assert!(
+            button.bottom() < row.bottom(),
+            "{button:?} ends above the foot of {row:?}"
+        );
+    }
+
+    // A click on each one opens the settings; nothing else did before.
+    for index in 0..buttons.len() {
+        harness
+            .query_all_by_label("Sign in")
+            .nth(index)
+            .expect("the button is still there")
+            .click();
+        harness.run_steps(6);
+        assert!(
+            harness.state().chat.is_settings_open(),
+            "the button {index} opens the settings"
+        );
+        harness.state_mut().chat.close_settings();
+        harness.run_steps(3);
+        assert!(!harness.state().chat.is_settings_open());
+    }
+}
+
+#[test]
 fn while_the_ais_are_looked_for_there_are_bars_and_after_ten_seconds_a_way_to_try_again() {
     let source = ScriptedSource::new(statuses(&["anthropic"]))
         .with_provider(ScriptedProvider::new("anthropic", Vec::new()));

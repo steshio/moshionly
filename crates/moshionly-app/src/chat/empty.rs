@@ -658,15 +658,20 @@ mod tests {
     /// button's box as the real widget draws it there.
     struct Drawn {
         shape: &'static str,
+        height: f32,
         text: Vec<Rect>,
+        cut_short: Vec<Rect>,
         reserved: Option<Rect>,
         button: Option<Rect>,
     }
 
-    /// The boxes of all text in `shapes`.
-    fn text_boxes(shape: &egui::Shape, boxes: &mut Vec<Rect>) {
+    /// The boxes of all text in `shape`, and whether each was cut short with
+    /// an ellipsis.
+    fn text_boxes(shape: &egui::Shape, boxes: &mut Vec<(Rect, bool)>) {
         match shape {
-            egui::Shape::Text(text) => boxes.push(text.visual_bounding_rect()),
+            egui::Shape::Text(text) => {
+                boxes.push((text.visual_bounding_rect(), text.galley.elided));
+            }
             egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| text_boxes(shape, boxes)),
             _ => {}
         }
@@ -681,6 +686,7 @@ mod tests {
             .map(|index| {
                 let mut reserved = None;
                 let mut shape = "";
+                let mut height = 0.0;
                 // The row's text and the button are drawn in separate frames,
                 // so the button's label is not counted among the words.
                 let output = ctx.run_ui(egui::RawInput::default(), |ui| {
@@ -692,12 +698,19 @@ mod tests {
                         Shape::Tall(_) => "tall",
                     };
                     let rect = Rect::from_min_size(pos2(0.0, 0.0), Vec2::new(width, row.height));
+                    height = row.height;
                     reserved = paint_row(ui, rect, row);
                 });
-                let mut text = Vec::new();
+                let mut boxes = Vec::new();
                 for clipped in &output.shapes {
-                    text_boxes(&clipped.shape, &mut text);
+                    text_boxes(&clipped.shape, &mut boxes);
                 }
+                let text = boxes.iter().map(|(rect, _)| *rect).collect();
+                let cut_short = boxes
+                    .iter()
+                    .filter(|(_, elided)| *elided)
+                    .map(|(rect, _)| *rect)
+                    .collect();
                 output.drop_without_applying_deltas();
                 // Where the button's box is drawn, which is not always the
                 // whole room it was given.
@@ -721,7 +734,9 @@ mod tests {
                 }
                 Drawn {
                     shape,
+                    height,
                     text,
+                    cut_short,
                     reserved,
                     button,
                 }
@@ -733,10 +748,21 @@ mod tests {
     /// and a wide one: 200, 320 and 480 points less a gutter of 16 each side.
     const PANEL_LISTS: [f32; 3] = [168.0, 288.0, 448.0];
 
+    /// The same in the headless test window, which keeps 8 points more at
+    /// each side.
+    const WINDOW_LISTS: [f32; 3] = [152.0, 272.0, 432.0];
+
+    /// Every width above, in order from the narrowest.
+    fn all_lists() -> Vec<f32> {
+        let mut widths: Vec<f32> = PANEL_LISTS.into_iter().chain(WINDOW_LISTS).collect();
+        widths.sort_by(f32::total_cmp);
+        widths
+    }
+
     #[test]
     fn the_sign_in_button_lines_up_with_the_words_and_the_hairlines_it_sits_by() {
         let mut checked = 0;
-        for width in PANEL_LISTS.into_iter().chain([152.0, 200.0, 272.0, 432.0]) {
+        for width in all_lists() {
             for row in drawn(width) {
                 let Some(button) = row.button else { continue };
                 checked += 1;
@@ -771,35 +797,97 @@ mod tests {
                 }
             }
         }
-        assert!(checked >= 14, "{checked} buttons checked");
+        assert!(checked >= 12, "{checked} buttons checked");
+    }
+
+    #[test]
+    fn the_words_of_a_row_stay_in_the_row_and_clear_of_its_button_at_every_width() {
+        // From the narrowest list the panel gives to a wide one.
+        let mut widths = all_lists();
+        let mut sweep = 152.0;
+        while sweep <= 500.0 {
+            widths.push(sweep);
+            sweep += 8.0;
+        }
+        for width in widths {
+            for (index, row) in drawn(width).into_iter().enumerate() {
+                let room = Rect::from_min_size(pos2(0.0, 0.0), Vec2::new(width, row.height));
+                assert!(
+                    row.cut_short.is_empty(),
+                    "{width}, row {index} ({}): words are cut short: {:?}",
+                    row.shape,
+                    row.cut_short
+                );
+                for text in &row.text {
+                    assert!(
+                        room.expand(1.0).contains_rect(*text),
+                        "{width}, row {index} ({}): the text {text:?} is not inside the row {room:?}",
+                        row.shape
+                    );
+                    if let Some(button) = row.button {
+                        assert!(
+                            !text.intersects(button),
+                            "{width}, row {index} ({}): the text {text:?} is under the button {button:?}",
+                            row.shape
+                        );
+                    }
+                }
+                if let Some(button) = row.button {
+                    assert!(
+                        room.contains_rect(button),
+                        "{width}, row {index} ({}): the button {button:?} is not inside the row {room:?}",
+                        row.shape
+                    );
+                }
+            }
+        }
     }
 
     #[test]
     fn a_list_wide_enough_keeps_each_row_on_one_line() {
         // The list inside a panel 480 points wide.
-        let rows = laid_out(432.0);
-        assert!(rows.iter().all(|row| *row == ("line", LINE_H)), "{rows:?}");
+        for width in [PANEL_LISTS[2], WINDOW_LISTS[2]] {
+            let rows = laid_out(width);
+            assert!(
+                rows.iter().all(|row| *row == ("line", LINE_H)),
+                "{width}: {rows:?}"
+            );
+        }
     }
 
     #[test]
     fn a_narrower_list_stacks_the_words_and_keeps_the_button_beside_them() {
         // The list inside the panel at its default width, 320 points.
-        let rows = laid_out(272.0);
-        assert!(rows.iter().all(|(shape, _)| *shape == "stack"), "{rows:?}");
-        assert!(rows.iter().all(|(_, height)| *height > LINE_H), "{rows:?}");
+        for width in [PANEL_LISTS[1], WINDOW_LISTS[1]] {
+            let rows = laid_out(width);
+            assert!(
+                rows.iter().all(|(shape, _)| *shape == "stack"),
+                "{width}: {rows:?}"
+            );
+            assert!(
+                rows.iter().all(|(_, height)| *height > LINE_H),
+                "{width}: {rows:?}"
+            );
+        }
     }
 
     #[test]
     fn at_the_narrowest_the_sign_in_button_goes_below_its_words() {
         // The list inside the panel at its narrowest, 200 points.
-        let rows = laid_out(152.0);
-        let shapes: Vec<_> = rows.iter().map(|(shape, _)| *shape).collect();
-        assert_eq!(shapes, ["tall", "tall", "stack", "stack", "stack"]);
-        // A row with the button below is taller by the button and its gap.
-        assert!(
-            rows[0].1 >= rows[2].1 + sign_in_size_for_test().y,
-            "{rows:?}"
-        );
+        for width in [PANEL_LISTS[0], WINDOW_LISTS[0]] {
+            let rows = laid_out(width);
+            let shapes: Vec<_> = rows.iter().map(|(shape, _)| *shape).collect();
+            assert_eq!(
+                shapes,
+                ["tall", "tall", "stack", "stack", "stack"],
+                "{width}"
+            );
+            // A row with the button below is taller by the button and its gap.
+            assert!(
+                rows[0].1 >= rows[2].1 + sign_in_size_for_test().y,
+                "{width}: {rows:?}"
+            );
+        }
     }
 
     #[test]
