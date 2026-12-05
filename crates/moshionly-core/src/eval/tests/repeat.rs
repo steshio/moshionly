@@ -323,3 +323,29 @@ fn the_values_of_every_play_stay_in_range() {
     assert!(values.iter().any(|value| *value < 5.0));
     assert!(values.iter().any(|value| *value > 95.0));
 }
+
+#[test]
+fn drawn_frames_in_a_later_play_are_those_of_the_first() {
+    // Everything that draws, the renderers and the exports, reads scenes:
+    // the scene half way through the third play is the one half way
+    // through the first, and the way back mirrors the way there.
+    let document = animated(
+        json!({}),
+        json!([
+            { "type": "opacity", "start": 0, "end": 1000, "from": 20, "to": 80, "repeat": 3 },
+            { "type": "scale", "start": 0, "end": 1000, "from": 1, "to": 2, "repeat": 3 }
+        ]),
+    );
+    let first = at(&document, 250.0);
+    assert_eq!(at(&document, 2250.0).nodes, first.nodes);
+    assert_ne!(at(&document, 750.0).nodes, first.nodes);
+
+    let back = animated(
+        json!({}),
+        json!([{
+            "type": "scale", "start": 0, "end": 1000, "from": 1, "to": 2,
+            "repeat": 2, "alternate": true
+        }]),
+    );
+    assert_eq!(at(&back, 1250.0).nodes, at(&back, 750.0).nodes);
+}
