@@ -562,3 +562,31 @@ fn the_menu_works_on_the_layer_not_on_actions_selected_in_the_animate_tab() {
     assert_eq!(cards, 2);
     assert_eq!(undo_label(&harness).as_deref(), Some("Undo Duplicate"));
 }
+
+#[test]
+fn the_arrow_keys_move_between_the_lines_and_do_not_nudge_the_layers() {
+    let mut harness = harness();
+    let card = NodeId::from("card");
+    let at = on_card(&harness);
+    right_click(&mut harness, at);
+    assert!(listed(&harness, "Cut"));
+    let placed = frame(&harness, &card);
+    let before = undo_label(&harness);
+
+    harness.key_press(Key::ArrowDown);
+    harness.run_steps(6);
+    harness.key_press_modifiers(Modifiers::SHIFT, Key::ArrowRight);
+    harness.run_steps(6);
+    assert_eq!(frame(&harness, &card), placed, "the card did not move");
+    assert_eq!(undo_label(&harness), before, "nothing was changed");
+
+    // With the menu closed again the keys nudge, as they always did.
+    harness.key_press(Key::Escape);
+    harness.run_steps(6);
+    assert!(!listed(&harness, "Cut"), "the menu closed");
+    harness.key_press(Key::ArrowDown);
+    harness.run_steps(6);
+    let moved = frame(&harness, &card);
+    assert_eq!((moved.0, moved.1), (placed.0, placed.1 + 1.0));
+    assert_eq!(undo_label(&harness).as_deref(), Some("Undo Nudge"));
+}

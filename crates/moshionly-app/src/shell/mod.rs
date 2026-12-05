@@ -1041,11 +1041,14 @@ impl Shell {
     }
 
     /// The arrow keys move the selection by a pixel, or ten with Shift,
-    /// unless a field or the palette has the keyboard.
+    /// unless a field, the palette or an open menu has the keyboard: a menu
+    /// uses them to move between its lines.
     fn nudge(&mut self, ctx: &Context) {
         if !self.keyboard(ctx).is_editor()
             || self.editor.selection.is_empty()
             || self.drag.is_some()
+            || self.canvas_menu.is_some()
+            || egui::Popup::is_any_open(ctx)
         {
             return;
         }
