@@ -361,14 +361,15 @@ impl Shell {
                 }
                 self.editor.tool = Tool::Select;
             }
-            ViewportEvent::DragStarted { world, .. } => match self.editor.begin_create(tool, world)
-            {
-                Ok(drag) => self.drag = Some(CanvasDrag::Create(drag)),
-                Err(error) => {
-                    self.toasts.push(Toast::warning(error.to_string()));
-                    self.editor.tool = Tool::Select;
+            ViewportEvent::DragStarted { world, modifiers } => {
+                match self.editor.begin_create(tool, world, modifiers, zoom) {
+                    Ok(drag) => self.drag = Some(CanvasDrag::Create(drag)),
+                    Err(error) => {
+                        self.toasts.push(Toast::warning(error.to_string()));
+                        self.editor.tool = Tool::Select;
+                    }
                 }
-            },
+            }
             ViewportEvent::Dragged { world, modifiers } => {
                 if let Some(CanvasDrag::Create(drag)) = &self.drag {
                     let drag = drag.clone();

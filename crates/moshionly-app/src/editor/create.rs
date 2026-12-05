@@ -200,8 +200,16 @@ impl Editor {
     }
 
     /// Starts drawing a node of the tool's type from `world`. Opens a
-    /// gesture that [`end_create`](Self::end_create) closes.
-    pub fn begin_create(&mut self, tool: Tool, world: Pos2) -> Result<CreateDrag, CreateError> {
+    /// gesture that [`end_create`](Self::end_create) closes. The first end
+    /// of a line or an arrow snaps like its second end does (Ctrl turns it
+    /// off); the corner of a shape does not.
+    pub fn begin_create(
+        &mut self,
+        tool: Tool,
+        world: Pos2,
+        modifiers: Modifiers,
+        zoom: f32,
+    ) -> Result<CreateDrag, CreateError> {
         let ty = tool_type(tool).ok_or(CreateError::NotADrawingTool)?;
         let artboard = self.artboard_at(world);
         if ty != NodeType::Artboard && artboard.is_none() {
@@ -257,11 +265,23 @@ impl Editor {
             }
             rects
         };
+        let targets = SnapTargets::from_rects(rects);
+        let mut start = world;
+        if tool.is_line() && snaps(modifiers) {
+            let threshold = SNAP_DISTANCE / zoom.max(1e-3);
+            start += snap_point(world, &targets, threshold, true, true).offset;
+            if start != world
+                && let Err(error) = self.set_line(&id, start, start, "Draw")
+            {
+                let _ = self.cancel_gesture();
+                return Err(error.into());
+            }
+        }
         Ok(CreateDrag {
             id,
-            start: world,
+            start,
             origin,
-            targets: SnapTargets::from_rects(rects),
+            targets,
             text: ty == NodeType::Text,
             line: tool.is_line(),
         })
@@ -515,7 +535,7 @@ mod tests {
     fn a_drag_draws_a_rectangle_inside_the_artboard() {
         let mut editor = editor();
         let drag = editor
-            .begin_create(Tool::Rectangle, pos2(203.0, 503.0))
+            .begin_create(Tool::Rectangle, pos2(203.0, 503.0), Modifiers::NONE, 1.0)
             .unwrap();
         editor
             .drag_create(&drag, pos2(353.0, 603.0), Modifiers::CTRL, 1.0)
@@ -546,7 +566,7 @@ mod tests {
         );
         let mut editor = editor();
         let drag = editor
-            .begin_create(Tool::Ellipse, pos2(200.0, 500.0))
+            .begin_create(Tool::Ellipse, pos2(200.0, 500.0), Modifiers::NONE, 1.0)
             .unwrap();
         editor
             .drag_create(
@@ -578,7 +598,7 @@ mod tests {
     fn drawing_snaps_the_corner() {
         let mut editor = editor();
         let drag = editor
-            .begin_create(Tool::Rectangle, pos2(203.0, 503.0))
+            .begin_create(Tool::Rectangle, pos2(203.0, 503.0), Modifiers::NONE, 1.0)
             .unwrap();
         // The artboard's right edge is at 1000.
         let guides = editor
@@ -599,7 +619,9 @@ mod tests {
     #[test]
     fn a_drag_draws_a_line_from_where_it_began_to_the_pointer() {
         let mut editor = editor();
-        let drag = editor.begin_create(Tool::Line, pos2(200.0, 500.0)).unwrap();
+        let drag = editor
+            .begin_create(Tool::Line, pos2(200.0, 500.0), Modifiers::NONE, 1.0)
+            .unwrap();
         editor
             .drag_create(&drag, pos2(333.0, 417.0), Modifiers::CTRL, 1.0)
             .unwrap();
@@ -622,7 +644,7 @@ mod tests {
     fn shift_holds_a_line_to_steps_of_45_degrees_and_an_arrow_has_a_head() {
         let mut editor = editor();
         let drag = editor
-            .begin_create(Tool::Arrow, pos2(200.0, 500.0))
+            .begin_create(Tool::Arrow, pos2(200.0, 500.0), Modifiers::NONE, 1.0)
             .unwrap();
         let shift = Modifiers::SHIFT | Modifiers::CTRL;
         editor
@@ -651,7 +673,9 @@ mod tests {
     #[test]
     fn a_line_snaps_its_end_to_the_edges_of_what_is_around_it() {
         let mut editor = editor();
-        let drag = editor.begin_create(Tool::Line, pos2(200.0, 800.0)).unwrap();
+        let drag = editor
+            .begin_create(Tool::Line, pos2(200.0, 800.0), Modifiers::NONE, 1.0)
+            .unwrap();
         // The artboard's right edge is at 1000, and the loose rect's left
         // edge at 700.
         let guides = editor
@@ -665,6 +689,54 @@ mod tests {
             .unwrap();
         assert_eq!(ends_of(&editor, &drag.id).1.x, 997.0);
         editor.end_create(&drag);
+    }
+
+    #[test]
+    fn a_line_snaps_its_start_too_and_a_shape_does_not() {
+        let mut editor = editor();
+        // The artboard's right edge is at 1000, and nothing else is near.
+        let drag = editor
+            .begin_create(Tool::Arrow, pos2(997.0, 880.0), Modifiers::NONE, 1.0)
+            .unwrap();
+        assert_eq!(drag.start, pos2(1000.0, 880.0));
+        assert_eq!(ends_of(&editor, &drag.id).0, pos2(1000.0, 880.0));
+        // The end is drawn from the snapped start, which stays put.
+        editor
+            .drag_create(&drag, pos2(800.0, 880.0), Modifiers::CTRL, 1.0)
+            .unwrap();
+        assert_eq!(
+            ends_of(&editor, &drag.id),
+            (pos2(1000.0, 880.0), pos2(800.0, 880.0))
+        );
+        editor.end_create(&drag);
+        // Still one undo step, which takes the whole arrow away.
+        assert_eq!(editor.undo_label().as_deref(), Some("Undo Add arrow"));
+        editor.undo().unwrap();
+        assert!(!editor.document().contains(&drag.id));
+        // Far from any edge it starts where the pointer went down, and the
+        // zoom sets how far an edge reaches: 6 screen points.
+        let drag = editor
+            .begin_create(Tool::Line, pos2(990.0, 880.0), Modifiers::NONE, 1.0)
+            .unwrap();
+        assert_eq!(drag.start, pos2(990.0, 880.0));
+        editor.cancel_gesture().unwrap();
+        let drag = editor
+            .begin_create(Tool::Line, pos2(990.0, 880.0), Modifiers::NONE, 0.5)
+            .unwrap();
+        assert_eq!(drag.start, pos2(1000.0, 880.0));
+        editor.cancel_gesture().unwrap();
+        // Ctrl turns snapping off, as it does for the end.
+        let drag = editor
+            .begin_create(Tool::Line, pos2(997.0, 880.0), Modifiers::CTRL, 1.0)
+            .unwrap();
+        assert_eq!(drag.start, pos2(997.0, 880.0));
+        editor.cancel_gesture().unwrap();
+        // The first corner of a shape is where the pointer went down.
+        let drag = editor
+            .begin_create(Tool::Rectangle, pos2(997.0, 880.0), Modifiers::NONE, 1.0)
+            .unwrap();
+        assert_eq!(drag.start, pos2(997.0, 880.0));
+        editor.cancel_gesture().unwrap();
     }
 
     #[test]
@@ -691,7 +763,7 @@ mod tests {
         );
         assert!(
             editor
-                .begin_create(Tool::Ellipse, pos2(1050.0, 50.0))
+                .begin_create(Tool::Ellipse, pos2(1050.0, 50.0), Modifiers::NONE, 1.0)
                 .is_err()
         );
         assert!(
@@ -699,7 +771,7 @@ mod tests {
             "a refused drawing leaves no gesture open"
         );
         let drag = editor
-            .begin_create(Tool::Artboard, pos2(2000.0, 0.0))
+            .begin_create(Tool::Artboard, pos2(2000.0, 0.0), Modifiers::NONE, 1.0)
             .unwrap();
         editor
             .drag_create(&drag, pos2(2400.0, 300.0), Modifiers::CTRL, 1.0)
@@ -718,7 +790,9 @@ mod tests {
     #[test]
     fn text_drawn_by_a_drag_wraps_at_its_width() {
         let mut editor = editor();
-        let drag = editor.begin_create(Tool::Text, pos2(100.0, 600.0)).unwrap();
+        let drag = editor
+            .begin_create(Tool::Text, pos2(100.0, 600.0), Modifiers::NONE, 1.0)
+            .unwrap();
         editor
             .drag_create(&drag, pos2(400.0, 700.0), Modifiers::CTRL, 1.0)
             .unwrap();
