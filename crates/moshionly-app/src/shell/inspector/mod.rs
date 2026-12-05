@@ -16,6 +16,8 @@ mod media;
 mod text;
 mod values;
 
+pub(super) use self::animate::add_menu_items;
+
 use std::sync::Arc;
 
 use egui::{RichText, ScrollArea, Ui};

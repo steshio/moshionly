@@ -1,14 +1,16 @@
 //! The Edit commands that work on the selected layers: copy, cut, paste,
 //! duplicate, group, ungroup and the stacking order.
 
-use egui::Context;
+use egui::{Context, Pos2};
 use moshionly_core::build::{self, GroupKind, Place, Reorder};
+use moshionly_core::model::LayerProps;
 use moshionly_core::{Document, Edit, Family, Node, NodeId, NodeType};
 
-use super::{Shell, files::sentence};
+use super::{LayersTab, Shell, files::sentence};
 use crate::{
     commands::{CommandId, CommandRegistry},
-    editor::{Editor, assets, clipboard},
+    editor::{Editor, assets, clipboard, describe::display_name},
+    key::Key,
     widgets::Toast,
 };
 
@@ -30,8 +32,19 @@ impl Shell {
                     .commands
                     .take_pasted()
                     .or_else(|| self.clipboard.clone());
-                self.paste(text.as_deref());
+                self.paste(text.as_deref(), None);
             }
+            CommandId::PasteHere => {
+                let text = self
+                    .commands
+                    .take_pasted()
+                    .or_else(|| self.clipboard.clone());
+                let at = self.paste_point();
+                self.paste(text.as_deref(), Some(at));
+            }
+            CommandId::ToggleHidden => self.toggle_hidden(),
+            CommandId::ToggleLocked => self.toggle_locked(),
+            CommandId::RenameLayer => self.start_rename(),
             CommandId::Duplicate => self.duplicate(),
             CommandId::Group => self.group(),
             CommandId::Ungroup => self.ungroup(),
@@ -59,10 +72,17 @@ impl Shell {
         true
     }
 
-    /// Pastes Moshionly layers from `text`: into the selected artboard or
-    /// group, or next to the selected layer, or into the current artboard.
-    fn paste(&mut self, text: Option<&str>) {
+    /// Pastes Moshionly layers from `text`. Without `at` they go into the
+    /// selected artboard or group, or next to the selected layer, or into
+    /// the current artboard. With `at`, a point on the canvas, the layers
+    /// go on top of the scene there, their middle on that point. Off every
+    /// scene they go into the nearest one, their middle on the nearest
+    /// point of it: layers outside a scene are not drawn.
+    fn paste(&mut self, text: Option<&str>, at: Option<Pos2>) {
         let Some(text) = text else {
+            // Nothing was copied in the app, and the system's clipboard has
+            // nothing for it: a menu line that did nothing would look broken.
+            self.toasts.push(Toast::info(NOTHING_COPIED));
             return;
         };
         // A design copied with the Figma plugin's Copy button is added at
@@ -85,12 +105,26 @@ impl Shell {
         for problem in assets::adopt_files(&mut nodes, self.editor.project_file()) {
             self.toasts.push(Toast::warning(problem));
         }
-        let (parent, place) = paste_target(&document, &self.editor, &nodes);
-        let beside_own_main = shows_its_target_main(&document, &self.editor, &nodes);
+        let (parent, place, beside_own_main) = match at {
+            Some(world) => {
+                let scene = self.editor.artboard_near(world);
+                if let Some(board) = scene.as_ref().and_then(|id| self.editor.artboard_rect(id)) {
+                    let middle = world.clamp(board.min, board.max);
+                    centre_on(&mut nodes, middle - board.min.to_vec2());
+                }
+                (scene, Place::Last, false)
+            }
+            None => {
+                let (parent, place) = paste_target(&document, &self.editor, &nodes);
+                let beside = shows_its_target_main(&document, &self.editor, &nodes);
+                (parent, place, beside)
+            }
+        };
         let result = clipboard::paste(&document, &nodes, parent.as_ref(), &place);
         match result {
             Ok((edits, roots)) => {
-                if self.apply_or_toast("Paste", &edits) {
+                let summary = if at.is_some() { "Paste here" } else { "Paste" };
+                if self.apply_or_toast(summary, &edits) {
                     self.editor.selection.set(roots);
                     if beside_own_main {
                         self.toasts.push(Toast::info(BESIDE_OWN_MAIN));
@@ -98,6 +132,72 @@ impl Shell {
                 }
             }
             Err(error) => self.toasts.push(Toast::warning(error.to_string())),
+        }
+    }
+
+    /// Where "Paste here" pastes when it was not chosen from the canvas's
+    /// menu, which says where: the middle of what the canvas shows.
+    fn paste_point(&mut self) -> Pos2 {
+        if let Some(at) = self.paste_at.take() {
+            return at;
+        }
+        match (self.canvas, self.clear) {
+            (Some(canvas), clear) => self
+                .camera
+                .screen_to_world(canvas, clear.unwrap_or(canvas).center()),
+            (None, _) => self
+                .editor
+                .content_bounds()
+                .map_or(Pos2::ZERO, |bounds| bounds.center()),
+        }
+    }
+
+    /// Hides the selected layers, or shows them when they are all hidden
+    /// already, as one undo step. Scenes are always shown.
+    fn toggle_hidden(&mut self) {
+        let document = std::sync::Arc::clone(self.editor.document());
+        let layers = flag_targets(&document, self.editor.selection.ids(), |node| {
+            node.node_type() != NodeType::Artboard
+        });
+        let hide = !layers.iter().all(|id| flag_of(&document, id, |l| l.hidden));
+        let edits = flag_edits(&document, &layers, "hidden", hide, |l| l.hidden);
+        let summary = if hide { "Hide layer" } else { "Show layer" };
+        self.apply_or_toast(summary, &edits);
+    }
+
+    /// Locks the selected layers and scenes, or unlocks them when they are
+    /// all locked already, as one undo step.
+    fn toggle_locked(&mut self) {
+        let document = std::sync::Arc::clone(self.editor.document());
+        let layers = flag_targets(&document, self.editor.selection.ids(), |_| true);
+        let lock = !layers.iter().all(|id| flag_of(&document, id, |l| l.locked));
+        let edits = flag_edits(&document, &layers, "locked", lock, |l| l.locked);
+        let summary = if lock { "Lock layer" } else { "Unlock layer" };
+        self.apply_or_toast(summary, &edits);
+    }
+
+    /// Starts renaming the one selected layer in the layers panel, or the
+    /// one selected scene above it on the canvas.
+    fn start_rename(&mut self) {
+        let Some(id) = self.editor.selection.single().cloned() else {
+            return;
+        };
+        let document = std::sync::Arc::clone(self.editor.document());
+        let Some(node) = document.get(&id) else {
+            return;
+        };
+        if node.node_type() == NodeType::Artboard {
+            self.start_scene_rename(&Key::new(id.as_str()));
+        } else {
+            self.renaming = Some((id.clone(), display_name(node)));
+            self.layers_tab = LayersTab::Layers;
+            // The field is drawn in the layer's row, so the row must show:
+            // not hidden by what is typed in the search, nor by a folded
+            // group around it. A rename nobody can see would also keep
+            // Escape from deselecting, which an open rename has first.
+            self.layer_query.clear();
+            self.tree.reveal(&document, &id);
+            self.reveal_row = Some(id);
         }
     }
 
@@ -245,6 +345,9 @@ fn is_group(document: &Document, id: &NodeId) -> bool {
         .is_some_and(|node| matches!(node.node_type(), NodeType::Group | NodeType::MaskGroup))
 }
 
+/// What is said when Paste or Paste here finds nothing to paste.
+const NOTHING_COPIED: &str = "Copy something first.";
+
 /// What is said when a pasted instance of a main component, which cannot
 /// show inside that main, is put next to it instead.
 const BESIDE_OWN_MAIN: &str =
@@ -350,6 +453,86 @@ fn selected_paste_target(document: &Document, editor: &Editor) -> (Option<NodeId
     (editor.artboard().cloned(), Place::Last)
 }
 
+/// The selected layers that `wanted` accepts, for a command that sets a
+/// yes-or-no property of each.
+fn flag_targets(
+    document: &Document,
+    ids: &[NodeId],
+    wanted: impl Fn(&Node) -> bool,
+) -> Vec<NodeId> {
+    ids.iter()
+        .filter(|id| {
+            document
+                .get(id)
+                .is_some_and(|node| node.layer().is_some() && wanted(node))
+        })
+        .cloned()
+        .collect()
+}
+
+/// A yes-or-no property of a layer, or no when it is not one.
+fn flag_of(document: &Document, id: &NodeId, flag: impl Fn(&LayerProps) -> bool) -> bool {
+    document.get(id).and_then(Node::layer).is_some_and(flag)
+}
+
+/// The edits that set the property `field` of `layers` to `value`, leaving
+/// out those that have it already.
+fn flag_edits(
+    document: &Document,
+    layers: &[NodeId],
+    field: &str,
+    value: bool,
+    flag: impl Fn(&LayerProps) -> bool + Copy,
+) -> Vec<Edit> {
+    layers
+        .iter()
+        .filter(|id| flag_of(document, id, flag) != value)
+        .map(|id| Edit::set(id.clone(), field, value))
+        .collect()
+}
+
+/// Moves the layers among `nodes` that were not copied inside another so
+/// that the box around them is centred on `centre`, a point in the
+/// coordinates of the scene they are pasted into. Scenes are not moved:
+/// they are pasted in a row of their own.
+fn centre_on(nodes: &mut [Node], centre: Pos2) {
+    let ids: std::collections::HashSet<NodeId> = nodes.iter().map(|node| node.id.clone()).collect();
+    let loose = |node: &Node| {
+        node.is_layer()
+            && node.node_type() != NodeType::Artboard
+            && node
+                .parent
+                .as_ref()
+                .is_none_or(|parent| !ids.contains(parent))
+    };
+    let mut around: Option<egui::Rect> = None;
+    for node in nodes.iter().filter(|node| loose(node)) {
+        if let Some(layer) = node.layer() {
+            let frame = egui::Rect::from_min_size(
+                egui::pos2(layer.x as f32, layer.y as f32),
+                egui::vec2(layer.width as f32, layer.height as f32),
+            );
+            around = Some(around.map_or(frame, |sum| sum.union(frame)));
+        }
+    }
+    let Some(around) = around else {
+        return;
+    };
+    // Whole pixels, so that layers keep landing on them.
+    let shift = (centre - around.center()).round();
+    let roots: Vec<NodeId> = nodes
+        .iter()
+        .filter(|node| loose(node))
+        .map(|node| node.id.clone())
+        .collect();
+    for node in nodes.iter_mut().filter(|node| roots.contains(&node.id)) {
+        if let Some(layer) = node.data.layer_mut() {
+            layer.x += f64::from(shift.x);
+            layer.y += f64::from(shift.y);
+        }
+    }
+}
+
 /// Enables the Edit commands that make sense for the selection.
 pub(super) fn enable_edit_commands(registry: &mut CommandRegistry, editor: &Editor) {
     let document = editor.document();
@@ -361,6 +544,20 @@ pub(super) fn enable_edit_commands(registry: &mut CommandRegistry, editor: &Edit
     for id in [CommandId::Copy, CommandId::Cut, CommandId::Duplicate] {
         registry.set_enabled(id, selected);
     }
+    // Scenes are locked and renamed like layers; only layers are hidden.
+    registry.set_enabled(CommandId::ToggleLocked, selected);
+    registry.set_enabled(
+        CommandId::ToggleHidden,
+        !flag_targets(document, ids, |node| node.node_type() != NodeType::Artboard).is_empty(),
+    );
+    registry.set_enabled(
+        CommandId::RenameLayer,
+        editor
+            .selection
+            .single()
+            .is_some_and(|id| document.get(id).is_some()),
+    );
+    name_edit_commands(registry, editor);
     for id in [
         CommandId::Group,
         CommandId::BringToFront,
@@ -374,6 +571,74 @@ pub(super) fn enable_edit_commands(registry: &mut CommandRegistry, editor: &Edit
         CommandId::Ungroup,
         ids.iter().any(|id| is_group(document, id)),
     );
+}
+
+/// Names the commands that switch something after what they do to the
+/// selection now: "Hide layer" or "Show layer", "Lock scene", "Rename
+/// scene", and says why Rename cannot run in the same words. The command's
+/// own name says it in general.
+fn name_edit_commands(registry: &mut CommandRegistry, editor: &Editor) {
+    let document = editor.document();
+    let ids = editor.selection.ids();
+    let scenes = !ids.is_empty()
+        && ids.iter().all(|id| {
+            document
+                .get(id)
+                .is_some_and(|node| node.node_type() == NodeType::Artboard)
+        });
+    let noun = match (scenes, ids.len() > 1) {
+        (true, true) => "scenes",
+        (true, false) => "scene",
+        (false, true) => "layers",
+        (false, false) => "layer",
+    };
+    let hideable = flag_targets(document, ids, |node| node.node_type() != NodeType::Artboard);
+    let hidden = !hideable.is_empty()
+        && hideable
+            .iter()
+            .all(|id| flag_of(document, id, |l| l.hidden));
+    let held = flag_targets(document, ids, |_| true);
+    let locked = !held.is_empty() && held.iter().all(|id| flag_of(document, id, |l| l.locked));
+    registry.set_label(
+        CommandId::ToggleHidden,
+        Some(format!("{} {noun}", if hidden { "Show" } else { "Hide" })),
+    );
+    registry.set_label(
+        CommandId::ToggleLocked,
+        Some(format!("{} {noun}", if locked { "Unlock" } else { "Lock" })),
+    );
+    // Only one can be renamed, which is said for scenes as for layers.
+    let (name, reason) = if scenes {
+        ("Rename scene", "Select one scene to rename.")
+    } else {
+        ("Rename layer", "Select one layer to rename.")
+    };
+    registry.set_label(CommandId::RenameLayer, scenes.then(|| name.to_owned()));
+    registry.set_disabled_reason(CommandId::RenameLayer, Some(reason.to_owned()));
+}
+
+/// Why the Edit commands cannot run when they cannot, for the tooltip of
+/// their greyed-out lines in menus.
+pub(super) fn explain_edit_commands(registry: &mut CommandRegistry) {
+    for (id, reason) in [
+        (CommandId::Cut, "Select something to cut."),
+        (CommandId::Copy, "Select something to copy."),
+        (CommandId::Duplicate, "Select something to duplicate."),
+        (CommandId::Delete, "Select something to delete."),
+        (CommandId::Group, "Select layers to put in a group."),
+        (CommandId::Ungroup, "Select a group to take apart."),
+        (CommandId::BringToFront, "Select a layer to move."),
+        (CommandId::BringForward, "Select a layer to move."),
+        (CommandId::SendBackward, "Select a layer to move."),
+        (CommandId::SendToBack, "Select a layer to move."),
+        (CommandId::ToggleHidden, "Select a layer to hide or show."),
+        (CommandId::ToggleLocked, "Select a layer to lock or unlock."),
+        (CommandId::RenameLayer, "Select one layer to rename."),
+        (CommandId::SelectAll, "Add a scene first."),
+        (CommandId::ZoomToFit, "Add a scene first."),
+    ] {
+        registry.set_disabled_reason(id, Some(reason.to_owned()));
+    }
 }
 
 #[cfg(test)]
@@ -416,6 +681,211 @@ mod tests {
         // All the way keeps their order.
         assert_eq!(order(&["a", "c"], Reorder::ToFront), ["b", "d", "a", "c"]);
         assert_eq!(order(&["b", "d"], Reorder::ToBack), ["b", "d", "a", "c"]);
+    }
+
+    /// An editor on a scene with a few layers, one hidden and one locked.
+    fn small_editor() -> Editor {
+        let document = io::parse(
+            r##"{"format":"moshionly","version":1,"name":"Test","nodes":[
+            {"id":"ab","parent":null,"index":"a0","type":"artboard","width":1000,"height":1000},
+            {"id":"a","parent":"ab","index":"a0","type":"rect","x":10,"y":20,"width":100,"height":50},
+            {"id":"b","parent":"ab","index":"a1","type":"rect","x":210,"y":20,"width":100,"height":50,
+             "hidden":true},
+            {"id":"g","parent":"ab","index":"a2","type":"group","x":0,"y":200,"width":40,"height":40,
+             "locked":true},
+            {"id":"c","parent":"g","index":"a0","type":"rect","x":5,"y":5,"width":10,"height":10}
+            ]}"##,
+        )
+        .unwrap();
+        Editor::new(
+            moshionly_agent::SessionHandle::from_document(document),
+            moshionly_render::Renderer::new(
+                moshionly_render::FontLibrary::bundled(),
+                moshionly_render::AssetLoader::default(),
+            ),
+        )
+    }
+
+    #[test]
+    fn pasted_layers_are_centred_on_the_point_as_one_block() {
+        let editor = small_editor();
+        let ids: Vec<NodeId> = ["a", "b", "g", "c"].map(NodeId::from).to_vec();
+        let mut nodes = clipboard::copied_nodes(editor.document(), &ids);
+        // The box around a, b and g is 0 to 310 across and 20 to 240 down,
+        // centred on (155, 130): it moves by (345, 270) to centre on this.
+        centre_on(&mut nodes, Pos2::new(500.2, 399.8));
+        let at = |id: &str| {
+            let node = nodes.iter().find(|node| node.id.as_str() == id).unwrap();
+            let layer = node.layer().unwrap();
+            (layer.x, layer.y)
+        };
+        assert_eq!(at("a"), (355.0, 290.0));
+        assert_eq!(at("b"), (555.0, 290.0));
+        assert_eq!(at("g"), (345.0, 470.0));
+        // What is inside a copied group stays where it is inside it.
+        assert_eq!(at("c"), (5.0, 5.0));
+    }
+
+    #[test]
+    fn scenes_are_left_for_the_row_they_are_pasted_in() {
+        let editor = small_editor();
+        let mut nodes = clipboard::copied_nodes(editor.document(), &[NodeId::from("ab")]);
+        let before: Vec<(f64, f64)> = nodes
+            .iter()
+            .map(|node| (node.layer().unwrap().x, node.layer().unwrap().y))
+            .collect();
+        centre_on(&mut nodes, Pos2::new(900.0, 900.0));
+        let after: Vec<(f64, f64)> = nodes
+            .iter()
+            .map(|node| (node.layer().unwrap().x, node.layer().unwrap().y))
+            .collect();
+        // Only the scene's layers could move, and they are inside it.
+        assert_eq!(before, after);
+    }
+
+    #[test]
+    fn hide_lock_and_rename_follow_the_selection() {
+        let mut editor = small_editor();
+        let mut registry = CommandRegistry::new();
+        let mut check = |editor: &mut Editor, ids: &[&str]| {
+            editor.selection.set(ids.iter().map(|id| NodeId::from(*id)));
+            enable_edit_commands(&mut registry, editor);
+            let on = |id| registry.is_enabled(id);
+            (
+                on(CommandId::ToggleHidden),
+                on(CommandId::ToggleLocked),
+                on(CommandId::RenameLayer),
+                registry.label(CommandId::ToggleHidden).to_owned(),
+                registry.label(CommandId::ToggleLocked).to_owned(),
+                registry.label(CommandId::RenameLayer).to_owned(),
+            )
+        };
+        let line = |hide: &str, lock: &str, rename: &str, enabled: (bool, bool, bool)| {
+            (
+                enabled.0,
+                enabled.1,
+                enabled.2,
+                hide.to_owned(),
+                lock.to_owned(),
+                rename.to_owned(),
+            )
+        };
+        // Nothing selected: nothing to do, the names say it in general.
+        assert_eq!(
+            check(&mut editor, &[]),
+            line(
+                "Hide layer",
+                "Lock layer",
+                "Rename layer",
+                (false, false, false)
+            )
+        );
+        // One shown, unlocked layer.
+        assert_eq!(
+            check(&mut editor, &["a"]),
+            line(
+                "Hide layer",
+                "Lock layer",
+                "Rename layer",
+                (true, true, true)
+            )
+        );
+        // A hidden one is shown again; a locked one unlocked.
+        assert_eq!(
+            check(&mut editor, &["b"]),
+            line(
+                "Show layer",
+                "Lock layer",
+                "Rename layer",
+                (true, true, true)
+            )
+        );
+        assert_eq!(
+            check(&mut editor, &["g"]),
+            line(
+                "Hide layer",
+                "Unlock layer",
+                "Rename layer",
+                (true, true, true)
+            )
+        );
+        // Several are named in the plural, and switch off only when all are.
+        assert_eq!(
+            check(&mut editor, &["a", "b"]),
+            line(
+                "Hide layers",
+                "Lock layers",
+                "Rename layer",
+                (true, true, false)
+            )
+        );
+        // A scene is locked and renamed but never hidden.
+        assert_eq!(
+            check(&mut editor, &["ab"]),
+            line(
+                "Hide scene",
+                "Lock scene",
+                "Rename scene",
+                (false, true, true)
+            )
+        );
+    }
+
+    #[test]
+    fn rename_is_about_scenes_when_only_scenes_are_selected() {
+        let document = io::parse(
+            r##"{"format":"moshionly","version":1,"name":"Test","nodes":[
+            {"id":"one","parent":null,"index":"a0","type":"artboard","width":100,"height":100},
+            {"id":"two","parent":null,"index":"a1","type":"artboard","width":100,"height":100},
+            {"id":"a","parent":"one","index":"a0","type":"rect"},
+            {"id":"b","parent":"one","index":"a1","type":"rect"}
+            ]}"##,
+        )
+        .unwrap();
+        let mut editor = Editor::new(
+            moshionly_agent::SessionHandle::from_document(document),
+            moshionly_render::Renderer::new(
+                moshionly_render::FontLibrary::bundled(),
+                moshionly_render::AssetLoader::default(),
+            ),
+        );
+        let mut registry = CommandRegistry::new();
+        explain_edit_commands(&mut registry);
+        let mut says = |ids: &[&str]| {
+            editor.selection.set(ids.iter().map(|id| NodeId::from(*id)));
+            enable_edit_commands(&mut registry, &editor);
+            (
+                registry.is_enabled(CommandId::RenameLayer),
+                registry.label(CommandId::RenameLayer).to_owned(),
+                registry
+                    .disabled_reason(CommandId::RenameLayer)
+                    .map(str::to_owned),
+            )
+        };
+        let reason = |text: &str| Some(text.to_owned());
+        // One scene can be renamed.
+        assert_eq!(says(&["one"]), (true, "Rename scene".to_owned(), None));
+        // Several cannot, and it is the scenes that are too many.
+        assert_eq!(
+            says(&["one", "two"]),
+            (
+                false,
+                "Rename scene".to_owned(),
+                reason("Select one scene to rename.")
+            )
+        );
+        // Layers, alone or with a scene, are layers.
+        for ids in [&["a", "b"][..], &["one", "a"][..], &[][..]] {
+            assert_eq!(
+                says(ids),
+                (
+                    false,
+                    "Rename layer".to_owned(),
+                    reason("Select one layer to rename.")
+                ),
+                "{ids:?}"
+            );
+        }
     }
 
     #[test]

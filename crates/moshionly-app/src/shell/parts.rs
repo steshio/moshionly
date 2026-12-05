@@ -208,8 +208,47 @@ pub fn command_row(
     commands: &CommandRegistry,
     checked: Option<bool>,
 ) -> Response {
+    command_entry(ui, id, commands, checked, None, false)
+}
+
+/// [`command_row`] under another `label` than the command's own (when
+/// there is one), because the menu says more about what it works on than
+/// the command's name does, such as "Delete scene" for Delete. `danger`
+/// colours the line as destructive.
+pub fn command_entry(
+    ui: &mut Ui,
+    id: CommandId,
+    commands: &CommandRegistry,
+    checked: Option<bool>,
+    label: Option<&str>,
+    danger: bool,
+) -> Response {
+    let label = label.unwrap_or_else(|| commands.label(id));
+    let response = command_line(ui, id, label, checked, danger, commands.is_enabled(id));
+    match commands.disabled_reason(id) {
+        Some(reason) => response.on_disabled_hover_text(reason),
+        None => response,
+    }
+}
+
+/// A line of a menu for a command that cannot run where the menu is, for a
+/// reason of the menu's own: greyed out under `label`, saying `reason` when
+/// the pointer rests on it. The command itself may be enabled elsewhere.
+pub fn command_entry_blocked(ui: &mut Ui, id: CommandId, label: &str, reason: &str) -> Response {
+    command_line(ui, id, label, None, false, false).on_disabled_hover_text(reason)
+}
+
+/// The line of `id` in a menu, with its icon and shortcut.
+fn command_line(
+    ui: &mut Ui,
+    id: CommandId,
+    label: &str,
+    checked: Option<bool>,
+    danger: bool,
+    enabled: bool,
+) -> Response {
     let shortcut = id.shortcut_label().unwrap_or_default();
-    let mut item = MenuItem::new(commands.label(id));
+    let mut item = MenuItem::new(label).danger(danger);
     if let Some(icon) = id.icon() {
         item = item.icon(icon);
     }
@@ -219,11 +258,7 @@ pub fn command_row(
     if !shortcut.is_empty() {
         item = item.shortcut(&shortcut);
     }
-    let response = ui.add_enabled(commands.is_enabled(id), item);
-    match commands.disabled_reason(id) {
-        Some(reason) => response.on_disabled_hover_text(reason),
-        None => response,
-    }
+    ui.add_enabled(enabled, item)
 }
 
 #[cfg(test)]
