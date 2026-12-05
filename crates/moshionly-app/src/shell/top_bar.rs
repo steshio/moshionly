@@ -410,6 +410,9 @@ fn main_menu(ui: &mut Ui, bar: &TopBar<'_>) -> Option<Chosen> {
                 let row = command_row(ui, id, bar.commands, checked);
                 let row = match bar.system_theme_hint {
                     Some(hint) if id == CommandId::ThemeSystem => row.on_hover_text(hint),
+                    _ if id == CommandId::ShowRulers => row.on_hover_text(
+                        "Hides only the rulers. Guides stay until you hide them with Show guides.",
+                    ),
                     _ => row,
                 };
                 if row.clicked() {

@@ -471,3 +471,24 @@ fn hidden_guides_do_not_pull_layers() {
     let x = layer_x(&harness, "card");
     assert!((x - 153.0).abs() < 1.5 && x != 150.0, "{x}");
 }
+
+#[test]
+fn hiding_the_rulers_leaves_the_guides_drawn_grabbable_and_snapping() {
+    // Shift+R hides only the strips; Show guides hides the lines. The
+    // README says so, and this keeps the two apart.
+    let mut harness = harness();
+    pull_vertical(&mut harness, 150.0);
+    harness.key_press_modifiers(Modifiers::SHIFT, Key::R);
+    harness.run();
+    assert!(!harness.state().settings().view.rulers);
+    assert!(harness.state().guides_shown());
+
+    click_world(&mut harness, pos2(150.0, 700.0));
+    assert!(harness.state().selected_guide().is_some(), "still grabbed");
+
+    click_world(&mut harness, pos2(300.0, 400.0));
+    assert_eq!(harness.state().editor().selection.ids().len(), 1);
+    let from = screen(&harness, pos2(540.0, 540.0));
+    drag_to_world(&mut harness, from, pos2(540.0 - 87.0, 540.0));
+    assert_eq!(layer_x(&harness, "card"), 150.0, "still snapping");
+}

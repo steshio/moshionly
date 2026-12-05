@@ -220,3 +220,17 @@ fn the_view_menu_checks_show_what_is_on_and_follow_the_commands() {
     harness.run();
     assert_eq!(view_checks(&mut harness), [true, false, true]);
 }
+
+#[test]
+fn the_view_menu_says_show_rulers_leaves_the_guides_alone() {
+    let hint = "Hides only the rulers. Guides stay until you hide them with Show guides.";
+    let mut harness = harness(Settings::default());
+    view_checks(&mut harness);
+    let row = harness.get_by_label("Show rulers").rect().center();
+    harness.hover_at(row);
+    for _ in 0..60 {
+        harness.step();
+    }
+    harness.run();
+    assert!(harness.query_by_label(hint).is_some(), "the hint");
+}
