@@ -22,6 +22,7 @@ const ENUMS = {
   fit: ['cover', 'contain', 'stretch'],
   position: ['inside', 'center', 'outside'],
   cap: ['butt', 'round', 'square'],
+  end_style: ['none', 'line_arrow', 'triangle_arrow', 'reversed_triangle', 'circle', 'square', 'diamond'],
   join: ['miter', 'round', 'bevel'],
   fill_rule: ['non_zero', 'even_odd'],
 };
@@ -104,9 +105,11 @@ function checkValues(node, fail) {
     if (stroke.width !== undefined && !(finite(stroke.width) && stroke.width >= 0)) fail('the stroke width is bad');
     oneOf('stroke.position', stroke.position, ENUMS.position);
     oneOf('stroke.cap', stroke.cap, ENUMS.cap);
+    oneOf('stroke.start_style', stroke.start_style, ENUMS.end_style);
+    oneOf('stroke.end_style', stroke.end_style, ENUMS.end_style);
     oneOf('stroke.join', stroke.join, ENUMS.join);
     for (const key of Object.keys(stroke)) {
-      if (!['paint', 'width', 'position', 'cap', 'join'].includes(key)) fail(`"stroke.${key}" is not a stroke field`);
+      if (!['paint', 'width', 'position', 'cap', 'join', 'start_style', 'end_style'].includes(key)) fail(`"stroke.${key}" is not a stroke field`);
     }
   }
   if (node.corner_radius !== undefined) {

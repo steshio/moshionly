@@ -56,7 +56,8 @@ To get a second, separate copy instead, duplicate the artboard in Moshionly.
 | Rectangle filled with an image | Image, with its corner radius and stroke |
 | Image fill of a frame | An image at the back of the frame's group, plus a tint layer for any colour painted over it |
 | Solid fills, linear and radial gradients | The same paint, gradients exactly where Figma draws them |
-| Stroke | One stroke with its width, inside / centre / outside, line ends and corner joins |
+| Stroke | One stroke with its width, inside / centre / outside, line ends (flat, round, square) and corner joins |
+| Arrowheads and markers on a line or vector (line arrow, triangle arrow, reversed triangle, circle, diamond) | The start and end style of the stroke, one for each end |
 | Drop shadow, layer blur | Shadow and blur |
 | Opacity, blend mode, rotation, hidden, locked, names | The same |
 
@@ -68,7 +69,7 @@ Each of these is listed in the panel's notes when it happens.
 
 - **More than one fill or stroke.** Moshionly layers have one of each. Fills that are hidden or covered by an opaque fill are simply dropped; colours stacked on each other are mixed into the one colour you see. Otherwise the top fill is kept.
 - **Angular and diamond gradients** become radial gradients with the same colours.
-- **Dashed strokes** are drawn solid. **Sides of different widths** take the widest. **Arrow ends** become flat ends. **Strokes of varying width** become even.
+- **Dashed strokes** are drawn solid. **Sides of different widths** take the widest. **Strokes of varying width** become even. **Arrowheads** keep their style on each end of a line or a vector with one open run of points; on any other shape, where Figma cannot tell the ends apart, they become flat ends.
 - **Several drop shadows**: the strongest is kept. **Shadow spread**, **inner shadows**, **background blur**, and Figma's noise, texture and glass effects are left out. A progressive blur becomes an even one.
 - **Mixed text styles**: Moshionly text has one style, so the whole text takes the style of most of its characters. The note lists the other styles. **Justified** text is aligned left; **underline**, **strikethrough**, **small caps**, **list bullets**, **paragraph spacing** and **truncation** with "…" are left out.
 - **Auto line height** becomes 120% of the font size, which is close for most fonts.
@@ -83,6 +84,7 @@ Each of these is listed in the panel's notes when it happens.
 
 Figma's documentation does not settle these, so the plugin follows what Figma users report. If Figma turns out to behave differently, these are the places to fix.
 
+- **TRIANGLE_FILLED is Figma's "Reversed triangle"**, ARROW_EQUILATERAL its "Triangle arrow" and ARROW_LINES its "Line arrow". A line (as opposed to a vector) gives one cap for both of its ends in the plugin's view, so an arrowhead on only one end of a line arrives on both; a vector gives each point's cap in its vector network, which the plugin reads for a single open run of points.
 - **A drop shadow keeps its direction on the page** when its layer, or a group around it, is turned or mirrored. Moshionly turns a shadow with its layer, so the plugin turns the offset back to match.
 
 ## What is sent as a picture

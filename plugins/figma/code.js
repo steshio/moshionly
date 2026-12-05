@@ -548,12 +548,45 @@ function fillLayer(layer, node, run, placement, part) {
 
 const STROKE_POSITIONS = { INSIDE: 'inside', OUTSIDE: 'outside', CENTER: 'center' };
 const STROKE_CAPS = { NONE: 'butt', ROUND: 'round', SQUARE: 'square' };
+/**
+ * The line ends Figma draws as arrowheads and markers, as Moshionly's end
+ * styles. TRIANGLE_FILLED is the one Figma's menu calls "Reversed triangle"
+ * (an assumption, listed in the README).
+ */
+const END_STYLES = {
+  ARROW_LINES: 'line_arrow',
+  ARROW_EQUILATERAL: 'triangle_arrow',
+  TRIANGLE_FILLED: 'reversed_triangle',
+  CIRCLE_FILLED: 'circle',
+  DIAMOND_FILLED: 'diamond',
+};
 const STROKE_JOINS = { MITER: 'miter', ROUND: 'round', BEVEL: 'bevel' };
 
 /** The widths of the four sides of a frame or rectangle, when Figma has them. */
 function sideWidths(node) {
   const sides = [node.strokeTopWeight, node.strokeRightWeight, node.strokeBottomWeight, node.strokeLeftWeight];
   return sides.every((side) => typeof side === 'number') ? sides : null;
+}
+
+/**
+ * The caps at the start and at the end of an open vector with one run of
+ * points, from its vector network: `[start, end]`, each a Figma cap name
+ * (`'NONE'` for a point with none). `null` when the network is not one
+ * open run, or cannot be read.
+ */
+function endCaps(node) {
+  const network = node.vectorNetwork;
+  if (!network || !Array.isArray(network.vertices) || !Array.isArray(network.segments)) return null;
+  const starts = new Set(network.segments.map((segment) => segment.start));
+  const finishes = new Set(network.segments.map((segment) => segment.end));
+  const first = [...starts].filter((index) => !finishes.has(index));
+  const last = [...finishes].filter((index) => !starts.has(index));
+  if (first.length !== 1 || last.length !== 1) return null;
+  const capAt = (index) => {
+    const vertex = network.vertices[index];
+    return (vertex && typeof vertex.strokeCap === 'string' && vertex.strokeCap) || 'NONE';
+  };
+  return [capAt(first[0]), capAt(last[0])];
 }
 
 /**
@@ -586,17 +619,44 @@ function readStroke(node, run, placement, part) {
   const position = STROKE_POSITIONS[node.strokeAlign] || 'center';
   if (position !== 'center') stroke.position = position;
 
+  // Arrowheads and markers sit on the ends of open paths, one style for
+  // each end; the plain caps (flat, round, square) are one value for both.
   const cap = node.strokeCap;
+  const marked = node.type === 'VECTOR' || node.type === 'LINE';
+  let plain = cap;
   if (isMixed(cap)) {
-    run.note(node, 'Its line ends differ from point to point; Moshionly draws them all flat.', part);
-  } else if (cap && !STROKE_CAPS[cap]) {
+    // Each end has its own cap. Figma gives them per point in the vector
+    // network of a vector; a line has no network to read.
+    const ends = endCaps(node);
+    if (ends) {
+      const [start, end] = ends;
+      if (marked && END_STYLES[start]) stroke.start_style = END_STYLES[start];
+      if (marked && END_STYLES[end]) stroke.end_style = END_STYLES[end];
+      const flats = [start, end].filter((one) => !END_STYLES[one] && one !== 'NONE');
+      plain = flats.length > 0 && flats.every((one) => one === flats[0]) ? flats[0] : 'NONE';
+      if (flats.length > 1 && flats[0] !== flats[1]) {
+        run.note(node, 'Its two line ends are different shapes; Moshionly draws both flat.', part);
+      }
+    } else {
+      run.note(node, 'Its line ends differ from point to point; Moshionly draws them all flat.', part);
+      plain = 'NONE';
+    }
+  } else if (marked && END_STYLES[cap]) {
+    // The same style on both ends.
+    stroke.start_style = END_STYLES[cap];
+    stroke.end_style = END_STYLES[cap];
+    plain = 'NONE';
+  }
+  if (isMixed(plain)) {
+    // Already noted.
+  } else if (plain && !STROKE_CAPS[plain] && !END_STYLES[plain]) {
     run.note(
       node,
-      'Its ' + String(cap).toLowerCase().replace(/_/g, ' ') + ' line ends are not in Moshionly; they are drawn flat.',
+      'Its ' + String(plain).toLowerCase().replace(/_/g, ' ') + ' line ends are not in Moshionly; they are drawn flat.',
       part,
     );
-  } else if (cap && STROKE_CAPS[cap] !== 'butt') {
-    stroke.cap = STROKE_CAPS[cap];
+  } else if (plain && STROKE_CAPS[plain] && STROKE_CAPS[plain] !== 'butt') {
+    stroke.cap = STROKE_CAPS[plain];
   }
 
   const join = node.strokeJoin;
