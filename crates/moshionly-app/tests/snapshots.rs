@@ -26,7 +26,10 @@ use moshionly_app::{
     shell::{InspectorTab, LayersTab, LayoutStyle, Shell},
     theme::{Theme, icons},
     timeline::{Timeline, TimelineState},
-    viewport::{Artboard, Camera, Measurement, OrientedBox, Overlays, PenOverlay, Viewport},
+    viewport::{
+        Artboard, Camera, GradientHandle, GradientHandles, Measurement, OrientedBox, Overlays,
+        PenOverlay, Viewport,
+    },
     widgets::*,
 };
 
@@ -633,6 +636,160 @@ fn narrow_inspector_with_a_gradient() {
     }
 }
 
+/// A gradient being edited: the card filled with a three-colour gradient at
+/// a slant, selected, with its bar, direction and stops in the Fill section
+/// and its handles on the canvas.
+#[test]
+fn editing_a_gradient() {
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1440.0, 900.0);
+    for variant in Variant::ALL {
+        let mut shell = demo_shell();
+        let fill = serde_json::json!({
+            "type": "linear_gradient",
+            "start": [0.1, 0.0],
+            "end": [0.9, 1.0],
+            "stops": [
+                {"offset": 0, "color": "#FFB547"},
+                {"offset": 0.45, "color": "#F0447C"},
+                {"offset": 1, "color": "#7B61FF"},
+            ],
+        });
+        shell
+            .editor_mut()
+            .apply("Test", &[moshionly_core::Edit::set("card", "fill", fill)])
+            .unwrap();
+        shell
+            .editor_mut()
+            .selection
+            .select(moshionly_core::NodeId::from("card"));
+        let (path, image) = snapshot("gradient-editing", size, variant, move |ui| {
+            shell.show(ui);
+        });
+        assert_rendered(&image, size, variant);
+        println!("wrote {}", path.display());
+    }
+}
+
+/// Two layers of different shapes that share a gradient, both selected: the
+/// Fill section edits it for both, and says whose shape the angle fits.
+#[test]
+fn a_gradient_shared_by_layers_of_different_shapes() {
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1440.0, 900.0);
+    for variant in Variant::ALL {
+        let mut shell = demo_shell();
+        let accent = serde_json::to_value(
+            shell
+                .editor()
+                .document()
+                .get(&moshionly_core::NodeId::from("accent"))
+                .and_then(|node| node.data.fill().cloned())
+                .unwrap(),
+        )
+        .unwrap();
+        shell
+            .editor_mut()
+            .apply("Test", &[moshionly_core::Edit::set("card", "fill", accent)])
+            .unwrap();
+        shell.editor_mut().selection.set([
+            moshionly_core::NodeId::from("accent"),
+            moshionly_core::NodeId::from("card"),
+        ]);
+        let (path, image) = snapshot("gradient-shared-shapes", size, variant, move |ui| {
+            shell.show(ui);
+        });
+        assert_rendered(&image, size, variant);
+        println!("wrote {}", path.display());
+    }
+}
+
+/// A fill action whose From and To are gradients, selected in the Animate
+/// tab: each end has the bar, direction and stops of the Design tab's Fill.
+#[test]
+fn a_fill_action_with_gradients() {
+    if !can_render() {
+        return;
+    }
+    // Tall, so that the whole of the Values section shows.
+    let size = vec2(1440.0, 1100.0);
+    for variant in Variant::ALL {
+        let document = moshionly_core::io::parse(
+            r##"{"format":"moshionly","version":4,"name":"Tint","nodes":[
+            {"id":"ab","parent":null,"index":"a0","type":"artboard","width":600,"height":400,"duration":2000},
+            {"id":"box","parent":"ab","index":"a0","type":"rect","name":"Box","x":100,"y":100,"width":400,"height":200,"fill":"#FF0000"},
+            {"id":"tint","parent":"ab","index":"a0","type":"fill","name":"Tint","target":"box","start":0,"end":1000,
+             "from":{"type":"linear_gradient","stops":[{"offset":0,"color":"#FFB547"},{"offset":1,"color":"#F0447C"}]},
+             "to":{"type":"radial_gradient","center":[0.5,0.5],"radius":[0.5,0.5],"stops":[{"offset":0,"color":"#FFFFFF"},{"offset":0.6,"color":"#0D99FF"},{"offset":1,"color":"#7B61FF"}]}}
+            ]}"##,
+        )
+        .unwrap();
+        let renderer = moshionly_render::Renderer::new(
+            moshionly_render::FontLibrary::bundled(),
+            moshionly_render::AssetLoader::default(),
+        );
+        let mut shell = Shell::headless(
+            Settings::default(),
+            moshionly_agent::SessionHandle::from_document(document),
+            renderer,
+        );
+        shell
+            .editor_mut()
+            .selection
+            .select(moshionly_core::NodeId::from("box"));
+        shell
+            .editor_mut()
+            .set_actions([moshionly_core::NodeId::from("tint")]);
+        shell.inspector_mut().tab = InspectorTab::Animate;
+        let (path, image) = snapshot("fill-action-gradients", size, variant, move |ui| {
+            shell.show(ui);
+        });
+        assert_rendered(&image, size, variant);
+        println!("wrote {}", path.display());
+    }
+}
+
+/// A radial gradient being edited, with its centre and two radii on the
+/// canvas.
+#[test]
+fn editing_a_radial_gradient() {
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1440.0, 900.0);
+    for variant in Variant::ALL {
+        let mut shell = demo_shell();
+        let fill = serde_json::json!({
+            "type": "radial_gradient",
+            "center": [0.35, 0.4],
+            "radius": [0.45, 0.3],
+            "rotation": 20,
+            "stops": [
+                {"offset": 0, "color": "#FFFFFF"},
+                {"offset": 0.5, "color": "#0D99FF"},
+                {"offset": 1, "color": "#7B61FF"},
+            ],
+        });
+        shell
+            .editor_mut()
+            .apply("Test", &[moshionly_core::Edit::set("card", "fill", fill)])
+            .unwrap();
+        shell
+            .editor_mut()
+            .selection
+            .select(moshionly_core::NodeId::from("card"));
+        let (path, image) = snapshot("gradient-editing-radial", size, variant, move |ui| {
+            shell.show(ui);
+        });
+        assert_rendered(&image, size, variant);
+        println!("wrote {}", path.display());
+    }
+}
+
 /// The window with the right panel on its Vibe tab, the chat, and the
 /// canvas in the Animate mode that was last chosen, showing the card in the
 /// middle of its animation.
@@ -1124,6 +1281,22 @@ fn viewport() {
                     closing: false,
                 }),
                 editing: None,
+                gradient: Some(GradientHandles {
+                    points: vec![
+                        (
+                            GradientHandle::Start,
+                            egui::pos2(380.0, 230.0),
+                            egui::Color32::from_rgb(0xFF, 0xB5, 0x47),
+                        ),
+                        (
+                            GradientHandle::End,
+                            egui::pos2(800.0, 450.0),
+                            egui::Color32::from_rgb(0x7B, 0x61, 0xFF),
+                        ),
+                    ],
+                    lines: vec![[egui::pos2(380.0, 230.0), egui::pos2(800.0, 450.0)]],
+                    ellipse: Vec::new(),
+                }),
                 paths: vec![(
                     (0..=24)
                         .map(|n| {

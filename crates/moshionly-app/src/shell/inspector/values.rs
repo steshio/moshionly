@@ -15,12 +15,17 @@
 
 use egui::{Align, Layout, Ui};
 use moshionly_core::eval::{Property, PropertyValue, effects_at, value_at};
+use moshionly_core::model::Paint;
 use moshionly_core::text::find_number;
 use moshionly_core::{Color, Document, Edit, Node, NodeType};
 use serde_json::{Value, json};
 
-use super::Bind;
+use super::{
+    Bind,
+    gradient::{outcome, paint_editor},
+};
 use crate::{
+    editor::gradient::Size,
     theme::{Theme, icons},
     widgets::{
         ColorField, ColorResponse, IconButton, NumericField, NumericResponse, TextButton,
@@ -92,6 +97,12 @@ pub(super) enum Part {
         /// The label.
         label: &'static str,
     },
+    /// A colour or a gradient, the whole value: edited with the rows of the
+    /// Design tab's Fill.
+    Paint {
+        /// The label.
+        label: &'static str,
+    },
 }
 
 const fn number(
@@ -135,10 +146,7 @@ pub(super) fn parts(ty: NodeType) -> &'static [Part] {
         number(Some("width"), "W", "px", 0.0, BIG),
         number(Some("height"), "H", "px", 0.0, BIG),
     ];
-    const FILL: [Part; 1] = [Part::Color {
-        key: None,
-        label: "Fill",
-    }];
+    const FILL: [Part; 1] = [Part::Paint { label: "Fill" }];
     const STROKE: [Part; 2] = [
         Part::Color {
             key: Some("paint"),
@@ -352,6 +360,9 @@ enum Change {
     Field(NumericResponse, Value),
     /// A colour field moved, perhaps over many frames.
     Color(ColorResponse, Value),
+    /// A paint was edited, perhaps over many frames: whether it changed
+    /// this frame, whether the edit ended, the name of the step, the value.
+    Paint(bool, bool, &'static str, Value),
 }
 
 /// The From and To section of the selected action `node`, for the types
@@ -363,6 +374,11 @@ pub(super) fn values_section(ui: &mut Ui, bind: &mut Bind<'_>, node: &Node) {
         return;
     }
     let document = std::sync::Arc::clone(bind.editor.document());
+    // The box a paint is drawn on, which its directions are judged on.
+    let size = node
+        .target()
+        .and_then(|target| bind.editor.frame_at_rest(target))
+        .map_or((1.0, 1.0), |frame| (frame.width, frame.height));
     let current = node.to_value();
     let mut open = bind.state.open.values;
     let mut changes: Vec<(Slot, Change)> = Vec::new();
@@ -381,7 +397,7 @@ pub(super) fn values_section(ui: &mut Ui, bind: &mut Bind<'_>, node: &Node) {
                     }),
                     Some(value) => {
                         let implied = resolved(&document, node, slot);
-                        written_rows(ui, node, slot, parts, value, implied.as_ref())
+                        written_rows(ui, node, slot, parts, value, implied.as_ref(), size)
                     }
                 };
                 if let Some(change) = change {
@@ -399,6 +415,9 @@ pub(super) fn values_section(ui: &mut Ui, bind: &mut Bind<'_>, node: &Node) {
             Change::Set(value) => bind.apply(&summary, &edit(&value)),
             Change::Field(response, value) => bind.field(&response, &summary, || edit(&value)),
             Change::Color(response, value) => bind.color(&response, &summary, || edit(&value)),
+            Change::Paint(changed, finished, label, value) => {
+                bind.continuous(changed, finished, label, || edit(&value));
+            }
         }
     }
 }
@@ -418,7 +437,8 @@ fn implicit_row(ui: &mut Ui, slot: Slot) -> bool {
 
 /// The rows of a written-down value: a header with a button to leave it
 /// out again, then its parts. `implied` is what the value stands for when
-/// left out, which a part left out shows.
+/// left out, which a part left out shows. `size` is the box of the layer
+/// the action is on.
 fn written_rows(
     ui: &mut Ui,
     node: &Node,
@@ -426,6 +446,7 @@ fn written_rows(
     parts: &[Part],
     value: &Value,
     implied: Option<&Value>,
+    size: Size,
 ) -> Option<Change> {
     let mut change = None;
     let reset = property_row(ui, slot.label(), |ui| {
@@ -447,6 +468,7 @@ fn written_rows(
         implied,
         optional: parts_optional(node.node_type()),
         salt: (node.id.as_str(), slot.key()),
+        size,
     };
     let mut index = 0;
     while index < parts.len() {
@@ -475,6 +497,7 @@ fn written_rows(
             Part::Color { key, label } => {
                 property_row(ui, label, |ui| color_field(ui, key, label, &field))
             }
+            Part::Paint { label } => paint_field(ui, label, &field),
         };
         change = change.or(out);
         index += 1;
@@ -494,6 +517,8 @@ struct Field<'v> {
     optional: bool,
     /// Keeps the fields of this value apart from others.
     salt: (&'v str, &'v str),
+    /// The box of the layer the action is on.
+    size: Size,
 }
 
 impl Field<'_> {
@@ -633,6 +658,28 @@ fn color_field(
     })
 }
 
+/// A paint: the same rows as the Design tab's Fill, for what a fill action
+/// starts or ends with. Returns the whole new value when it moved.
+fn paint_field(ui: &mut Ui, label: &str, field: &Field<'_>) -> Option<Change> {
+    let Ok(paint) = serde_json::from_value::<Paint>(field.value.clone()) else {
+        ui.label(field.slot.implicit());
+        return None;
+    };
+    // The two ends of an action are two paints in one panel: their widgets
+    // are told apart by name.
+    let name = format!("{} {}", field.slot.label(), label.to_lowercase());
+    let mut steps = Vec::new();
+    paint_editor(ui, &name, &paint, field.size, false, &mut steps);
+    let edit = outcome(&paint, field.size, &steps)?;
+    let value = serde_json::to_value(&edit.paint).ok()?;
+    Some(Change::Paint(
+        edit.changed,
+        edit.finished,
+        edit.label,
+        value,
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use moshionly_core::{NodeId, io};
@@ -735,6 +782,7 @@ mod tests {
                 .iter()
                 .filter_map(|part| match part {
                     Part::Number { key, .. } | Part::Color { key, .. } => *key,
+                    Part::Paint { .. } => None,
                 })
                 .collect()
         };
