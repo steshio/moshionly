@@ -220,6 +220,11 @@ fn stroke_positions_caps_and_joins() {
 }
 
 #[test]
+fn arrowheads_and_markers_on_line_ends() {
+    check("arrows", &scene("arrows"), 0.0, 1.0, SHAPES);
+}
+
+#[test]
 fn arcs_and_rings() {
     check("arcs", &scene("arcs"), 0.0, 1.0, SHAPES);
 }
