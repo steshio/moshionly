@@ -673,6 +673,51 @@ fn editing_a_gradient() {
     }
 }
 
+/// A fill action whose From and To are gradients, selected in the Animate
+/// tab: each end has the bar, direction and stops of the Design tab's Fill.
+#[test]
+fn a_fill_action_with_gradients() {
+    if !can_render() {
+        return;
+    }
+    // Tall, so that the whole of the Values section shows.
+    let size = vec2(1440.0, 1100.0);
+    for variant in Variant::ALL {
+        let document = moshionly_core::io::parse(
+            r##"{"format":"moshionly","version":4,"name":"Tint","nodes":[
+            {"id":"ab","parent":null,"index":"a0","type":"artboard","width":600,"height":400,"duration":2000},
+            {"id":"box","parent":"ab","index":"a0","type":"rect","name":"Box","x":100,"y":100,"width":400,"height":200,"fill":"#FF0000"},
+            {"id":"tint","parent":"ab","index":"a0","type":"fill","name":"Tint","target":"box","start":0,"end":1000,
+             "from":{"type":"linear_gradient","stops":[{"offset":0,"color":"#FFB547"},{"offset":1,"color":"#F0447C"}]},
+             "to":{"type":"radial_gradient","center":[0.5,0.5],"radius":[0.5,0.5],"stops":[{"offset":0,"color":"#FFFFFF"},{"offset":0.6,"color":"#0D99FF"},{"offset":1,"color":"#7B61FF"}]}}
+            ]}"##,
+        )
+        .unwrap();
+        let renderer = moshionly_render::Renderer::new(
+            moshionly_render::FontLibrary::bundled(),
+            moshionly_render::AssetLoader::default(),
+        );
+        let mut shell = Shell::headless(
+            Settings::default(),
+            moshionly_agent::SessionHandle::from_document(document),
+            renderer,
+        );
+        shell
+            .editor_mut()
+            .selection
+            .select(moshionly_core::NodeId::from("box"));
+        shell
+            .editor_mut()
+            .set_actions([moshionly_core::NodeId::from("tint")]);
+        shell.inspector_mut().tab = InspectorTab::Animate;
+        let (path, image) = snapshot("fill-action-gradients", size, variant, move |ui| {
+            shell.show(ui);
+        });
+        assert_rendered(&image, size, variant);
+        println!("wrote {}", path.display());
+    }
+}
+
 /// A radial gradient being edited, with its centre and two radii on the
 /// canvas.
 #[test]
