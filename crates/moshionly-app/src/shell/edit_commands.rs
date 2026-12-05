@@ -1,22 +1,44 @@
 //! The Edit commands that work on the selected layers: copy, cut, paste,
-//! duplicate, group, ungroup and the stacking order.
+//! duplicate, group, ungroup and the stacking order. With actions selected
+//! (see [`Shell::on_actions`]) copy, cut and paste work on those instead,
+//! and the commands for actions and easing copy and paste them onto other
+//! layers and actions.
+
+use std::collections::HashSet;
 
 use egui::Context;
 use moshionly_core::build::{self, GroupKind, Place, Reorder};
-use moshionly_core::{Document, Edit, Family, Node, NodeId, NodeType};
+use moshionly_core::{Document, Easing, Edit, Family, Node, NodeId, NodeType};
 
 use super::{Shell, files::sentence};
 use crate::{
     commands::{CommandId, CommandRegistry},
-    editor::{Editor, assets, clipboard},
+    editor::{
+        Editor, actions as action_rules, assets,
+        clipboard::{self, ActionsClipboard, Kind, Pasted},
+    },
+    timeline::BarCommand,
     widgets::Toast,
 };
+
+/// Said when there is no action to copy.
+const NO_ACTION_TO_COPY: &str =
+    "There is no action to copy. Select an action, or a layer that has actions.";
 
 impl Shell {
     /// Carries out an Edit command on the selection. Returns false for
     /// commands that are not about the selection.
     pub(super) fn edit_command(&mut self, ctx: &Context, id: CommandId) -> bool {
         match id {
+            // Selected actions are copied and cut instead of layers.
+            CommandId::Copy if self.on_actions() => {
+                self.copy_actions(ctx);
+            }
+            CommandId::Cut if self.on_actions() => {
+                if self.copy_actions(ctx) {
+                    self.action_command(BarCommand::Delete);
+                }
+            }
             CommandId::Copy => {
                 self.copy(ctx);
             }
@@ -26,11 +48,20 @@ impl Shell {
                 }
             }
             CommandId::Paste => {
-                let text = self
-                    .commands
-                    .take_pasted()
-                    .or_else(|| self.clipboard.clone());
+                let text = self.paste_text();
                 self.paste(text.as_deref());
+            }
+            CommandId::CopyActions => {
+                self.copy_actions(ctx);
+            }
+            CommandId::PasteActions => {
+                let text = self.paste_text();
+                self.paste_of_kind(text.as_deref(), Kind::Actions);
+            }
+            CommandId::CopyEasing => self.copy_easing(ctx),
+            CommandId::PasteEasing => {
+                let text = self.paste_text();
+                self.paste_of_kind(text.as_deref(), Kind::Easing);
             }
             CommandId::Duplicate => self.duplicate(),
             CommandId::Group => self.group(),
@@ -54,9 +85,136 @@ impl Shell {
         ) else {
             return false;
         };
+        self.put_on_clipboard(ctx, text, Kind::Layers);
+        true
+    }
+
+    /// Puts `text`, which is a clipboard of `kind`, on the system's
+    /// clipboard and keeps it for pastes chosen from menus.
+    fn put_on_clipboard(&mut self, ctx: &Context, text: String, kind: Kind) {
         ctx.copy_text(text.clone());
         self.clipboard = Some(text);
+        self.clipboard_kind = Some(kind);
+    }
+
+    /// The text to paste: what the platform brought with ⌘V, or else what
+    /// was last copied in this window.
+    fn paste_text(&mut self) -> Option<String> {
+        self.commands
+            .take_pasted()
+            .or_else(|| self.clipboard.clone())
+    }
+
+    /// Puts the selected actions on the clipboard, or when none is
+    /// selected the actions of the selected layers. Returns whether there
+    /// was anything to copy.
+    fn copy_actions(&mut self, ctx: &Context) -> bool {
+        let document = std::sync::Arc::clone(self.editor.document());
+        let ids = match self.editor.actions() {
+            [] => action_rules::actions_of(&document, self.editor.selection.ids()),
+            selected => selected.to_vec(),
+        };
+        let Some(text) = clipboard::copy_actions(&document, &ids) else {
+            self.toasts.push(Toast::info(NO_ACTION_TO_COPY));
+            return false;
+        };
+        self.put_on_clipboard(ctx, text, Kind::Actions);
         true
+    }
+
+    /// Puts the easing of the selected action on the clipboard.
+    fn copy_easing(&mut self, ctx: &Context) {
+        let document = std::sync::Arc::clone(self.editor.document());
+        let Some(easing) = action_rules::easing_of(&document, self.editor.actions()) else {
+            self.toasts
+                .push(Toast::info("Select an action to copy its easing."));
+            return;
+        };
+        self.put_on_clipboard(ctx, clipboard::copy_easing(&easing), Kind::Easing);
+    }
+
+    /// Pastes `text` for a command that wants a clipboard of `kind`: says
+    /// so when the text is another kind.
+    fn paste_of_kind(&mut self, text: Option<&str>, kind: Kind) {
+        let Some(text) = text else {
+            self.toasts.push(Toast::info(match kind {
+                Kind::Easing => "Copy an easing first.",
+                _ => "Copy some actions first.",
+            }));
+            return;
+        };
+        match clipboard::read_any(text) {
+            Ok(Pasted::Actions(actions)) if kind == Kind::Actions => {
+                self.paste_actions(&actions);
+            }
+            Ok(Pasted::Easing(easing)) if kind == Kind::Easing => self.paste_easing(&easing),
+            Ok(other) => self
+                .toasts
+                .push(Toast::info(wrong_kind(other.kind(), kind))),
+            Err(error) => self.toasts.push(Toast::info(error.to_string())),
+        }
+    }
+
+    /// The layers actions are pasted onto: the selected layers, or when
+    /// only actions are selected the layers they animate.
+    fn layers_to_paste_onto(&self) -> Vec<NodeId> {
+        let document = self.editor.document();
+        let layers: Vec<NodeId> = self
+            .editor
+            .selection
+            .ids()
+            .iter()
+            .filter(|id| document.get(id).is_some_and(Node::is_layer))
+            .cloned()
+            .collect();
+        if layers.is_empty() {
+            action_rules::targets_of(document, self.editor.actions())
+        } else {
+            layers
+        }
+    }
+
+    /// Pastes copied actions onto each layer chosen by
+    /// [`layers_to_paste_onto`](Self::layers_to_paste_onto), at the
+    /// playhead, and says what was left out.
+    fn paste_actions(&mut self, copied: &ActionsClipboard) {
+        let layers = self.layers_to_paste_onto();
+        if layers.is_empty() {
+            self.toasts.push(Toast::info(
+                "Select a layer to paste the actions onto, or an action to paste next to.",
+            ));
+            return;
+        }
+        match self.editor.paste_actions(copied, &layers) {
+            Ok(pasted) if pasted.pasted == 0 => self
+                .toasts
+                .push(Toast::warning(nothing_fits(copied.len(), layers.len()))),
+            Ok(pasted) => {
+                // What was pasted is shown with its settings.
+                self.show_actions();
+                if pasted.skipped > 0 {
+                    self.toasts
+                        .push(Toast::info(skipped(pasted.skipped, layers.len())));
+                }
+            }
+            Err(error) => self.toasts.push(Toast::warning(error.to_string())),
+        }
+    }
+
+    /// Gives a copied easing to the selected actions.
+    fn paste_easing(&mut self, easing: &Easing) {
+        if self.editor.actions().is_empty() {
+            self.toasts
+                .push(Toast::info("Select the actions to give that easing to."));
+            return;
+        }
+        match self.editor.paste_easing(easing) {
+            Ok(0) => self
+                .toasts
+                .push(Toast::info("Those actions have no easing to change.")),
+            Ok(_) => {}
+            Err(error) => self.toasts.push(Toast::error(error.to_string())),
+        }
     }
 
     /// Pastes Moshionly layers from `text`: into the selected artboard or
@@ -70,8 +228,18 @@ impl Shell {
         if self.paste_envelope(text) {
             return;
         }
-        let copied = match clipboard::read(text) {
-            Ok(copied) => copied,
+        let copied = match clipboard::read_any(text) {
+            Ok(Pasted::Layers(copied)) => copied,
+            // Actions and easing go onto the selection, as the commands
+            // made for them do.
+            Ok(Pasted::Actions(actions)) => {
+                self.paste_actions(&actions);
+                return;
+            }
+            Ok(Pasted::Easing(easing)) => {
+                self.paste_easing(&easing);
+                return;
+            }
             Err(error) => {
                 self.toasts.push(Toast::info(error.to_string()));
                 return;
@@ -348,6 +516,120 @@ fn selected_paste_target(document: &Document, editor: &Editor) -> (Option<NodeId
         }
     }
     (editor.artboard().cloned(), Place::Last)
+}
+
+/// Says that what was copied is not what the command pastes.
+fn wrong_kind(found: Kind, wanted: Kind) -> String {
+    let copied = match found {
+        Kind::Layers => "layers",
+        Kind::Actions => "actions",
+        Kind::Easing => "an easing",
+    };
+    let first = match wanted {
+        Kind::Easing => "Copy an easing first.",
+        _ => "Copy some actions first.",
+    };
+    format!("What you copied is {copied}. {first}")
+}
+
+/// Which layers the words say: "that layer" or "those layers".
+fn those(layers: usize) -> &'static str {
+    if layers == 1 {
+        "that layer"
+    } else {
+        "those layers"
+    }
+}
+
+/// Says that none of the copied actions work on the layers chosen.
+fn nothing_fits(actions: usize, layers: usize) -> String {
+    match actions {
+        1 => format!("That action doesn't work on {}.", those(layers)),
+        _ => format!("None of those actions work on {}.", those(layers)),
+    }
+}
+
+/// Says how many pasted actions were left out because they do not work on
+/// a layer.
+fn skipped(count: usize, layers: usize) -> String {
+    match count {
+        1 => format!(
+            "1 action was left out: it doesn't work on {}.",
+            those(layers)
+        ),
+        count => format!(
+            "{count} actions were left out: they don't work on {}.",
+            those(layers)
+        ),
+    }
+}
+
+/// Whether any of `layers` has an action, anywhere in its scene.
+fn layers_have_actions(document: &Document, layers: &[NodeId]) -> bool {
+    let wanted: HashSet<&NodeId> = layers.iter().collect();
+    document.artboards().iter().any(|artboard| {
+        document
+            .walk(artboard, Family::Animation)
+            .any(|(_, node)| node.target().is_some_and(|target| wanted.contains(target)))
+    })
+}
+
+/// Enables the commands for copying and pasting actions and easing: those
+/// that have something selected to work on, and for the pasting ones
+/// something of their kind on the clipboard (`copied`, what was last
+/// copied in this window). A disabled command says why.
+pub(super) fn enable_action_commands(
+    registry: &mut CommandRegistry,
+    editor: &Editor,
+    copied: Option<Kind>,
+) {
+    let document = editor.document();
+    let actions = editor.actions();
+    let aimed = action_rules::leaf_actions(document, actions)
+        .iter()
+        .any(|id| document.get(id).is_some_and(|node| node.target().is_some()));
+    let layers: Vec<NodeId> = editor
+        .selection
+        .ids()
+        .iter()
+        .filter(|id| document.get(id).is_some_and(Node::is_layer))
+        .cloned()
+        .collect();
+    let eased = !action_rules::eased_actions(document, actions).is_empty();
+    let rows = [
+        (
+            CommandId::CopyActions,
+            aimed || (actions.is_empty() && layers_have_actions(document, &layers)),
+            "Select an action, or a layer that has actions.",
+        ),
+        (
+            CommandId::PasteActions,
+            copied == Some(Kind::Actions) && (!layers.is_empty() || aimed),
+            if copied == Some(Kind::Actions) {
+                "Select the layers to paste the actions onto."
+            } else {
+                "Copy some actions first."
+            },
+        ),
+        (
+            CommandId::CopyEasing,
+            eased,
+            "Select an action to copy its easing.",
+        ),
+        (
+            CommandId::PasteEasing,
+            copied == Some(Kind::Easing) && eased,
+            if copied == Some(Kind::Easing) {
+                "Select the actions to give the easing to."
+            } else {
+                "Copy an easing first."
+            },
+        ),
+    ];
+    for (id, enabled, reason) in rows {
+        registry.set_enabled(id, enabled);
+        registry.set_disabled_reason(id, (!enabled).then(|| reason.to_owned()));
+    }
 }
 
 /// Enables the Edit commands that make sense for the selection.

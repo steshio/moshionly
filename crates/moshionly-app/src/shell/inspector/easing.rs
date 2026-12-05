@@ -15,9 +15,11 @@ use moshionly_core::{Easing, Edit, Node, ease};
 
 use super::Bind;
 use crate::{
-    theme::Theme,
+    commands::CommandId,
+    theme::{Theme, icons},
     widgets::{
-        Dropdown, NumericField, NumericResponse, pair, property_row, section, slider_with_value,
+        Dropdown, IconButton, NumericField, NumericResponse, pair, property_row, section,
+        slider_with_value,
     },
 };
 
@@ -339,11 +341,34 @@ pub(super) fn easing_section(ui: &mut Ui, bind: &mut Bind<'_>, node: &Node) {
     let mut picked: Option<Easing> = None;
     let mut dragged = CurveDrag::default();
     let mut fields: Vec<(NumericResponse, Easing)> = Vec::new();
+    let mut asked: Vec<CommandId> = Vec::new();
+    let can_paste = bind.state.easing_copied;
     section(
         ui,
         "Easing",
         &mut open,
-        |_| {},
+        |ui| {
+            // Right to left: paste, then copy.
+            let paste_shortcut = CommandId::PasteEasing.shortcut_label().unwrap_or_default();
+            let paste = ui.add_enabled(
+                can_paste,
+                IconButton::new(icons::CLIPBOARD)
+                    .tooltip("Paste easing")
+                    .shortcut(&paste_shortcut),
+            );
+            let copy_shortcut = CommandId::CopyEasing.shortcut_label().unwrap_or_default();
+            let copy = ui.add(
+                IconButton::new(icons::COPY)
+                    .tooltip("Copy easing")
+                    .shortcut(&copy_shortcut),
+            );
+            if paste.clicked() {
+                asked.push(CommandId::PasteEasing);
+            }
+            if copy.clicked() {
+                asked.push(CommandId::CopyEasing);
+            }
+        },
         |ui| {
             let mut kind = EasingKind::of(&easing);
             property_row(ui, "Curve", |ui| {
@@ -412,6 +437,7 @@ pub(super) fn easing_section(ui: &mut Ui, bind: &mut Bind<'_>, node: &Node) {
         },
     );
     bind.state.open.easing = open;
+    bind.out.commands.extend(asked);
     let id = node.id.clone();
     let edit = |easing: &Easing| {
         vec![Edit::set(

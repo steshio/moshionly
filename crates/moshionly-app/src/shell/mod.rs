@@ -73,6 +73,23 @@ use crate::{
     widgets::{Grow, Toast, Toasts, splitter},
 };
 
+/// The command a context menu entry of the timeline's bars is, for those
+/// that are commands of the app (copying and pasting); the others work on
+/// the selected actions only.
+fn bar_command_id(command: BarCommand) -> Option<CommandId> {
+    match command {
+        BarCommand::CopyActions => Some(CommandId::CopyActions),
+        BarCommand::PasteActions => Some(CommandId::PasteActions),
+        BarCommand::CopyEasing => Some(CommandId::CopyEasing),
+        BarCommand::PasteEasing => Some(CommandId::PasteEasing),
+        BarCommand::Duplicate
+        | BarCommand::Delete
+        | BarCommand::Group
+        | BarCommand::Ungroup
+        | BarCommand::Stagger => None,
+    }
+}
+
 /// The editor window.
 pub struct Shell {
     settings: Settings,
@@ -169,9 +186,12 @@ pub struct Shell {
     text_edit: Option<TextEditing>,
     /// How files are chosen.
     dialogs: Box<dyn Dialogs>,
-    /// The last layers copied in this window, for a paste chosen from a
-    /// menu (a paste by keyboard brings the system clipboard's text).
+    /// The last layers, actions or easing copied in this window, for a
+    /// paste chosen from a menu (a paste by keyboard brings the system
+    /// clipboard's text).
     clipboard: Option<String>,
+    /// What `clipboard` holds.
+    clipboard_kind: Option<crate::editor::clipboard::Kind>,
     /// An action waiting for an answer about unsaved changes.
     pending: Option<FileAction>,
     /// The window may close: the person said so.
@@ -341,6 +361,7 @@ impl Shell {
             text_edit: None,
             dialogs: Box::new(NoDialogs),
             clipboard: None,
+            clipboard_kind: None,
             pending: None,
             closing: false,
             chat: None,
@@ -727,7 +748,7 @@ impl Shell {
         }
 
         self.advance_playback(&ctx);
-        self.timeline_panel(ui, &layout);
+        requested.extend(self.timeline_panel(ui, &layout));
 
         self.splitters(ui, window, &layout);
 
@@ -1096,8 +1117,10 @@ impl Shell {
         self.shown_selection = selection;
     }
 
-    /// The timeline at the bottom: the current artboard's actions.
-    fn timeline_panel(&mut self, ui: &mut Ui, layout: &ShellLayout) {
+    /// The timeline at the bottom: the current artboard's actions. Returns
+    /// the commands its context menu asked for that the shell carries out
+    /// like any other command.
+    fn timeline_panel(&mut self, ui: &mut Ui, layout: &ShellLayout) -> Vec<CommandId> {
         let document = std::sync::Arc::clone(self.editor.document());
         let artboard = self.editor.artboard().cloned();
         let groups = artboard
@@ -1150,8 +1173,15 @@ impl Shell {
             }))
             .collect();
         let floating = self.settings.layout == LayoutStyle::Floating;
+        let disabled: Vec<BarCommand> = BarCommand::ALL
+            .into_iter()
+            .filter(|command| {
+                bar_command_id(*command).is_some_and(|id| !self.commands.is_enabled(id))
+            })
+            .collect();
         let timeline = paint_side(ui, floating, "timeline", layout.timeline, |ui| {
             Timeline::new(&mut self.timeline, &groups)
+                .disabled_commands(&disabled)
                 .selection(&selected_bars)
                 .selected_group(selected_layer.as_ref())
                 .playhead(self.editor.playhead())
@@ -1166,9 +1196,16 @@ impl Shell {
             edge_line(ui, layout.timeline, Edge::Top);
         }
         self.timeline_layout = Some(timeline.layout);
+        let mut requested = Vec::new();
         for event in timeline.events {
-            self.timeline_event(event);
+            match event {
+                TimelineEvent::Command { command } if bar_command_id(command).is_some() => {
+                    requested.extend(bar_command_id(command));
+                }
+                event => self.timeline_event(event),
+            }
         }
+        requested
     }
 
     /// Applies what the user did on the timeline.
@@ -1350,6 +1387,12 @@ impl Shell {
             return;
         }
         let result = match command {
+            // Copying and pasting are commands of the app, which the
+            // timeline hands over as such (see `bar_command_id`).
+            BarCommand::CopyActions
+            | BarCommand::PasteActions
+            | BarCommand::CopyEasing
+            | BarCommand::PasteEasing => return,
             BarCommand::Duplicate => self.editor.duplicate_actions().map(drop),
             BarCommand::Delete => self.editor.delete_actions().map(drop),
             BarCommand::Group => self.editor.group_actions().map(drop),
@@ -1400,11 +1443,18 @@ impl Shell {
             self.commands.set_enabled(id, selected);
         }
         edit_commands::enable_edit_commands(&mut self.commands, &self.editor);
+        edit_commands::enable_action_commands(
+            &mut self.commands,
+            &self.editor,
+            self.clipboard_kind,
+        );
         component_commands::enable_component_commands(&mut self.commands, &self.editor);
         // Selected actions can be deleted, copied and grouped on their own.
         if self.on_actions() {
             for id in [
                 CommandId::Delete,
+                CommandId::Copy,
+                CommandId::Cut,
                 CommandId::Duplicate,
                 CommandId::Group,
                 CommandId::Ungroup,
@@ -1559,6 +1609,9 @@ impl Shell {
                 ..RightPanel::default()
             }
         } else {
+            self.inspector.set_easing_copied(
+                self.clipboard_kind == Some(crate::editor::clipboard::Kind::Easing),
+            );
             RightPanel {
                 inspected: inspector::inspector(
                     ui,
@@ -2382,6 +2435,272 @@ mod tests {
             command: BarCommand::Delete,
         });
         assert!(shell.editor().document().contains(&NodeId::from("song")));
+    }
+
+    /// The actions on `layer`: type and span, by start time.
+    fn actions_on(shell: &Shell, layer: &str) -> Vec<(moshionly_core::NodeType, (f64, f64))> {
+        shell
+            .editor()
+            .document()
+            .animations_targeting(&NodeId::from(layer))
+            .iter()
+            .map(|node| (node.node_type(), node.data.span().unwrap()))
+            .collect()
+    }
+
+    fn toast_texts(shell: &Shell) -> Vec<String> {
+        shell
+            .toasts
+            .iter()
+            .map(|toast| toast.text.clone())
+            .collect()
+    }
+
+    /// Selects the bars of `actions` on the timeline, as clicking them does.
+    fn click_bars(shell: &mut Shell, actions: &[&str]) {
+        shell.timeline_event(TimelineEvent::SelectionChanged {
+            bars: actions.iter().copied().map(Key::new).collect(),
+        });
+    }
+
+    #[test]
+    fn actions_copied_on_the_timeline_are_pasted_onto_another_layer() {
+        use moshionly_core::NodeType;
+        let mut shell = demo_shell();
+        let ctx = Context::default();
+        click_bars(&mut shell, &["cardfade", "cardslide"]);
+        shell.update_commands();
+        // The card is selected too, but the bars were clicked last: Copy
+        // takes the actions, not the card.
+        assert!(shell.run(&ctx, CommandId::Copy));
+        assert_eq!(
+            shell.clipboard_kind,
+            Some(crate::editor::clipboard::Kind::Actions)
+        );
+        // Another layer: the actions are let go, and Paste puts copies
+        // onto it, the earliest at the playhead.
+        shell.editor_mut().selection.select(NodeId::from("accent"));
+        shell.follow_selection();
+        assert!(shell.editor().actions().is_empty());
+        shell.editor_mut().set_playhead(1000.0);
+        assert!(shell.run(&ctx, CommandId::Paste));
+        assert_eq!(
+            actions_on(&shell, "accent"),
+            [
+                (NodeType::FadeIn, (1000.0, 1500.0)),
+                (NodeType::SlideIn, (1000.0, 1700.0))
+            ]
+        );
+        assert_eq!(shell.editor().actions().len(), 2, "the copies are selected");
+        assert_eq!(shell.inspector_tab(), InspectorTab::Animate);
+        assert!(toast_texts(&shell).is_empty());
+        // One undo takes both away.
+        shell.editor_mut().undo().unwrap();
+        assert!(actions_on(&shell, "accent").is_empty());
+        // The card kept its own.
+        assert_eq!(actions_on(&shell, "card").len(), 2);
+    }
+
+    #[test]
+    fn pasting_with_an_action_selected_goes_onto_its_layer() {
+        let mut shell = demo_shell();
+        let ctx = Context::default();
+        click_bars(&mut shell, &["dotin"]);
+        assert!(shell.run(&ctx, CommandId::Copy));
+        shell.editor_mut().set_playhead(300.0);
+        assert!(shell.run(&ctx, CommandId::Paste));
+        let on_dot = actions_on(&shell, "dot");
+        assert_eq!(on_dot.len(), 2);
+        assert_eq!(
+            on_dot[0].1,
+            (300.0, 900.0),
+            "at the playhead, as long as it was"
+        );
+        // Sound belongs to no layer and is not copied.
+        shell.editor_mut().selection.clear();
+        shell.editor_mut().set_actions([]);
+        assert!(shell.run(&ctx, CommandId::Paste), "with nothing selected");
+        assert!(
+            toast_texts(&shell)
+                .last()
+                .unwrap()
+                .starts_with("Select a layer")
+        );
+    }
+
+    #[test]
+    fn cut_takes_the_actions_away_and_paste_brings_them_back_elsewhere() {
+        use moshionly_core::NodeType;
+        let mut shell = demo_shell();
+        let ctx = Context::default();
+        click_bars(&mut shell, &["cardslide"]);
+        assert!(shell.run(&ctx, CommandId::Cut));
+        assert!(
+            !shell
+                .editor()
+                .document()
+                .contains(&NodeId::from("cardslide"))
+        );
+        assert!(shell.editor().document().contains(&NodeId::from("card")));
+        shell.editor_mut().selection.select(NodeId::from("dot"));
+        shell.follow_selection();
+        shell.editor_mut().set_playhead(100.0);
+        assert!(shell.run(&ctx, CommandId::Paste));
+        assert!(
+            actions_on(&shell, "dot").contains(&(NodeType::SlideIn, (100.0, 800.0))),
+            "{:?}",
+            actions_on(&shell, "dot")
+        );
+    }
+
+    #[test]
+    fn what_does_not_fit_the_layer_is_left_out_and_said() {
+        use moshionly_core::NodeType;
+        let mut shell = demo_shell();
+        let ctx = Context::default();
+        // A text animation does not work on a rectangle.
+        click_bars(&mut shell, &["titlein"]);
+        assert!(shell.run(&ctx, CommandId::Copy));
+        shell.editor_mut().selection.select(NodeId::from("accent"));
+        shell.follow_selection();
+        let label = shell.editor().undo_label();
+        assert!(shell.run(&ctx, CommandId::Paste));
+        assert!(actions_on(&shell, "accent").is_empty());
+        assert_eq!(shell.editor().undo_label(), label, "nothing was done");
+        assert_eq!(
+            toast_texts(&shell),
+            ["That action doesn't work on that layer."]
+        );
+        // Some fit and some do not: the fit are pasted, and the count said.
+        click_bars(&mut shell, &["titlein", "cardfade"]);
+        assert!(shell.run(&ctx, CommandId::Copy));
+        shell.editor_mut().selection.select(NodeId::from("accent"));
+        shell.follow_selection();
+        assert!(shell.run(&ctx, CommandId::Paste));
+        assert_eq!(actions_on(&shell, "accent").len(), 1);
+        assert_eq!(actions_on(&shell, "accent")[0].0, NodeType::FadeIn);
+        assert_eq!(
+            toast_texts(&shell).last().unwrap(),
+            "1 action was left out: it doesn't work on that layer."
+        );
+    }
+
+    #[test]
+    fn copy_actions_on_a_layer_takes_all_of_its_actions() {
+        let mut shell = demo_shell();
+        let ctx = Context::default();
+        shell.editor_mut().selection.select(NodeId::from("card"));
+        shell.update_commands();
+        assert!(shell.commands.is_enabled(CommandId::CopyActions));
+        assert!(shell.run(&ctx, CommandId::CopyActions));
+        let text = shell.clipboard.clone().unwrap();
+        let Ok(crate::editor::clipboard::Pasted::Actions(copied)) =
+            crate::editor::clipboard::read_any(&text)
+        else {
+            panic!("not actions");
+        };
+        assert_eq!(copied.len(), 2, "the fade and the slide");
+        // Layers copied are not actions: Paste actions says so.
+        assert!(shell.run(&ctx, CommandId::Copy));
+        assert_eq!(
+            shell.clipboard_kind,
+            Some(crate::editor::clipboard::Kind::Layers)
+        );
+        shell.editor_mut().selection.select(NodeId::from("accent"));
+        assert!(shell.run(&ctx, CommandId::PasteActions));
+        assert_eq!(
+            toast_texts(&shell).last().unwrap(),
+            "What you copied is layers. Copy some actions first."
+        );
+        assert!(actions_on(&shell, "accent").is_empty());
+        // A layer with no actions has none to copy.
+        shell.editor_mut().selection.select(NodeId::from("accent"));
+        shell.update_commands();
+        assert!(!shell.commands.is_enabled(CommandId::CopyActions));
+        assert!(shell.run(&ctx, CommandId::CopyActions));
+        assert_eq!(
+            shell.clipboard_kind,
+            Some(crate::editor::clipboard::Kind::Layers)
+        );
+        assert!(
+            toast_texts(&shell)
+                .last()
+                .unwrap()
+                .starts_with("There is no action")
+        );
+    }
+
+    #[test]
+    fn easing_is_copied_from_one_action_and_pasted_onto_others() {
+        use moshionly_core::{Easing, Edit};
+        let mut shell = demo_shell();
+        let ctx = Context::default();
+        let bounce = Easing::Bounce { intensity: 80.0 };
+        shell
+            .editor_mut()
+            .apply(
+                "Set",
+                &[Edit::set(
+                    "dotin",
+                    "easing",
+                    serde_json::to_value(bounce).unwrap(),
+                )],
+            )
+            .unwrap();
+        let easing = |shell: &Shell, id: &str| {
+            shell
+                .editor()
+                .document()
+                .get(&NodeId::from(id))
+                .unwrap()
+                .data
+                .easing()
+                .copied()
+        };
+        // Nothing to paste yet, and nothing selected to copy from.
+        click_bars(&mut shell, &["cardfade", "cardslide"]);
+        shell.update_commands();
+        assert!(shell.commands.is_enabled(CommandId::CopyEasing));
+        assert!(!shell.commands.is_enabled(CommandId::PasteEasing));
+        assert_eq!(
+            shell.commands.disabled_reason(CommandId::PasteEasing),
+            Some("Copy an easing first.")
+        );
+        click_bars(&mut shell, &["dotin"]);
+        assert!(shell.run(&ctx, CommandId::CopyEasing));
+        assert_eq!(
+            shell.clipboard_kind,
+            Some(crate::editor::clipboard::Kind::Easing)
+        );
+        click_bars(&mut shell, &["cardfade", "cardslide"]);
+        shell.update_commands();
+        assert!(shell.commands.is_enabled(CommandId::PasteEasing));
+        assert!(shell.run(&ctx, CommandId::PasteEasing));
+        assert_eq!(easing(&shell, "cardfade"), Some(bounce));
+        assert_eq!(easing(&shell, "cardslide"), Some(bounce));
+        assert_eq!(
+            shell.editor().undo_label().as_deref(),
+            Some("Undo Paste easing")
+        );
+        // One step for both.
+        shell.editor_mut().undo().unwrap();
+        assert_ne!(easing(&shell, "cardfade"), Some(bounce));
+        assert_ne!(easing(&shell, "cardslide"), Some(bounce));
+        // Paste does the same with an easing on the clipboard.
+        assert!(shell.run(&ctx, CommandId::Paste));
+        assert_eq!(easing(&shell, "cardfade"), Some(bounce));
+        // With no action selected it asks for one.
+        shell.editor_mut().selection.clear();
+        shell.editor_mut().set_actions([]);
+        assert!(shell.run(&ctx, CommandId::PasteEasing));
+        assert_eq!(
+            toast_texts(&shell).last().unwrap(),
+            "Select the actions to give that easing to."
+        );
+        // Copying an easing from a layer's actions takes none of them.
+        shell.editor_mut().selection.select(NodeId::from("card"));
+        shell.update_commands();
+        assert!(!shell.commands.is_enabled(CommandId::CopyEasing));
     }
 
     #[test]
