@@ -482,6 +482,7 @@ pub fn paste_actions(
                     &artboard,
                     &mut folders,
                     &mut out,
+                    0,
                 )?),
                 None => None,
             };
@@ -500,7 +501,9 @@ pub fn paste_actions(
 
 /// The new folder for the copied folder `original`, made on the timeline of
 /// `artboard` the first time it is asked for, inside the new folder of its
-/// own folder when that was copied too.
+/// own folder when that was copied too. `depth` counts the folders being
+/// made inside one another: clipboard text is not trusted, and folders that
+/// hold themselves or each other are broken.
 fn folder_for(
     scratch: &mut Document,
     copied: &ActionsClipboard,
@@ -508,9 +511,13 @@ fn folder_for(
     artboard: &NodeId,
     made: &mut HashMap<NodeId, NodeId>,
     out: &mut ActionsPasted,
+    depth: usize,
 ) -> Result<NodeId, PasteError> {
     if let Some(folder) = made.get(original) {
         return Ok(folder.clone());
+    }
+    if depth > copied.nodes.len() {
+        return Err(PasteError::Broken("its folders hold each other".to_owned()));
     }
     let refused = |error: &dyn std::fmt::Display| PasteError::Refused(error.to_string());
     let source = copied
@@ -524,7 +531,7 @@ fn folder_for(
             .iter()
             .any(|node| node.id == **parent && node.node_type() == NodeType::AnimationGroup)
     }) {
-        Some(outer) => folder_for(scratch, copied, outer, artboard, made, out)?,
+        Some(outer) => folder_for(scratch, copied, outer, artboard, made, out, depth + 1)?,
         None => artboard.clone(),
     };
     let taken: Vec<String> = scratch
@@ -1044,6 +1051,34 @@ mod tests {
         assert_eq!((none.pasted, none.skipped), (0, 1));
         assert!(none.added.is_empty());
         assert_eq!(other.len(), before);
+    }
+
+    #[test]
+    fn folders_that_hold_themselves_or_each_other_are_broken_and_not_pasted() {
+        let doc = motion();
+        let text = copy_actions(&doc, &node_ids(&["pops"])).unwrap();
+        let mut crafted: Value = serde_json::from_str(&text).unwrap();
+        let nodes = crafted["nodes"].as_array_mut().unwrap();
+        let folder = nodes
+            .iter()
+            .position(|node| node["type"] == "animation_group")
+            .unwrap();
+        // A folder in itself.
+        nodes[folder]["parent"] = nodes[folder]["id"].clone();
+        let selfish = crafted.to_string();
+        // Two folders in each other, the first holding the action.
+        let nodes = crafted["nodes"].as_array_mut().unwrap();
+        nodes[folder]["parent"] = json!("twin");
+        nodes.push(json!({"id": "twin", "parent": "pops", "index": "a0",
+            "type": "animation_group", "name": "Twin"}));
+        let twins = crafted.to_string();
+        for (what, text) in [("itself", selfish), ("each other", twins)] {
+            let Pasted::Actions(copied) = read_any(&text).unwrap() else {
+                panic!("not actions");
+            };
+            let result = paste_actions(&doc, &copied, &node_ids(&["head"]), 0.0);
+            assert!(matches!(result, Err(PasteError::Broken(_))), "{what}");
+        }
     }
 
     #[test]
