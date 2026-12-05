@@ -216,6 +216,7 @@ is set to the centre of the layer's box, as Moshionly does).
 | Rectangle, ellipse | Rectangle and ellipse shapes; different corners, arcs and rings are paths |
 | Star, pen path | Paths |
 | Fill, stroke | Fills and strokes, solid or linear and radial gradients; blend modes; opacity |
+| Arrowheads and markers on stroke ends | Small filled shapes (and round-ended lines for a line arrow) in the stroke's paint, with the stroke shortened under them, all keyframed with the path |
 | Group that only moves its children | A null layer the children are parented to |
 | Group that fades, blends, has effects or clips | A precomposition, sized to cover all of it that can be seen; a clip is a mask of its rounded box |
 | Mask group | A track matte: the mask over a precomposition of the rest |

@@ -1254,6 +1254,24 @@ The rules: an instance's `component` must name a `component` layer; a component 
 
 Version 2 of the format added `component` and `instance`, version 3 added `video` and `audio`, and version 4 the effects `glow`, `noise` and `directional_blur`. An older file is read as it is and saved as the current version.
 
+## Lines and arrowheads
+
+A straight line or an arrow is a `path` layer of one open subpath with two anchors and no curve handles. It has no fill, so it has a stroke and nothing else, and no layer type of its own. Anchors are fractions of the layer's box, so a box 300 wide and 1 high with the anchors `[0, 0]` and `[1, 0]` is a flat line 300 pixels long, and a box as wide and as high as the line with the anchors `[0, 0]` and `[1, 1]` is a slanted one. A line that is flat or plumb is given a box of one pixel across, which the editor does; a box of 0 also works, as every anchor on that axis is then at 0.
+
+The stroke's `start_style` and `end_style` say what is drawn at the first and the last anchor of every open subpath of the layer. They are optional: a stroke without them has none, and a file written before they existed is read as it is, so they need no new `version`. Closed subpaths have no ends and ignore them.
+
+| Style | What is drawn |
+|---|---|
+| `none` | Nothing: the stroke ends as its `cap` says. |
+| `line_arrow` | Two lines meeting at the end point, 35° each side of the path: an open arrowhead. |
+| `triangle_arrow` | A filled triangle, its tip on the end point, pointing away from the path. |
+| `reversed_triangle` | A filled triangle with its flat side on the end point and its tip toward the path. |
+| `circle` | A filled disc centred on the end point. |
+| `square` | A filled square centred on the end point, turned with the path. |
+| `diamond` | A filled diamond centred on the end point. |
+
+Each is four times the stroke's `width` across (a square is 0.8 of that), drawn in the stroke's paint, so thicker strokes get larger heads and an animated `width` grows them. Where a head would otherwise show the square end of the stroke past its tip, the stroke stops short under it. The stroke and its heads are painted as one shape, so a see-through stroke is not darker where they meet. The fill of a path, when it has one, follows the whole path, not the shortened stroke. Heads are part of what is drawn, so they count for selecting, bounds and every export. Lottie draws them as small filled shapes and strokes the lines of a `line_arrow` with round ends, and shortens the stroke under them, all keyframed with the path; in a see-through stroke the overlap of the stroke and a head is a little darker there, because Lottie paints them separately.
+
 ## Effects
 
 Every layer but an artboard can have these, each at most once:
