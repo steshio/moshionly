@@ -551,6 +551,43 @@ fn chat_no_provider_ready() {
     }
 }
 
+/// What a computer that never had an AI set up reports: Claude Code and
+/// Cursor Agent are installed but not signed in, the rest are missing.
+fn installed_but_not_signed_in() -> Vec<ProviderStatus> {
+    let mut statuses = statuses(&[]);
+    for status in &mut statuses {
+        if matches!(status.info.id.as_str(), "claude-code" | "cursor-agent") {
+            status.readiness = moshionly_ai::Readiness::not_ready(
+                ReadyState::NotSignedIn,
+                "Installed but not signed in.",
+            );
+        }
+    }
+    statuses
+}
+
+/// The connect-an-AI screen with Sign in buttons in its list, at the
+/// narrowest the panel goes, the default and wider. The Set up AI button
+/// sits below the list at each.
+#[test]
+fn chat_set_up_ai_at_three_widths() {
+    for width in [200.0, 320.0, 480.0] {
+        render_with(
+            &format!("chat-set-up-ai-{width}"),
+            // The narrowest panel has the tallest list.
+            vec2(width, if width < 250.0 { 1000.0 } else { 800.0 }),
+            width,
+            AgentLight::Off,
+            false,
+            || {
+                let chat = chat(ScriptedSource::new(installed_but_not_signed_in()));
+                let (tools, artboard, _) = document();
+                (chat, tools, artboard)
+            },
+        );
+    }
+}
+
 #[test]
 fn chat_settings() {
     render("chat-settings", WINDOW, || {

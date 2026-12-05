@@ -2,8 +2,11 @@
 //! start from, a way to connect an AI when none is ready, or a note while
 //! the AIs are being looked for.
 
+use std::sync::Arc;
+
 use egui::{
-    Align, Align2, Color32, Layout, Rect, ScrollArea, Sense, Stroke, Ui, UiBuilder, Vec2, pos2,
+    Align, Align2, Color32, Direction, Galley, Layout, Rect, Response, ScrollArea, Sense, Stroke,
+    Ui, UiBuilder, Vec2, Widget, pos2,
 };
 
 use super::AgentStatus;
@@ -81,6 +84,19 @@ fn hero(ui: &mut Ui, icon: &str, title: &str, body: &str) {
         body_galley,
         c.text_secondary,
     );
+}
+
+/// Puts `widget` in `rect`, which the caller reserved, and leaves where the
+/// next thing goes where it was. `Ui::put` moves that to just below the
+/// widget, which for a button inside a list sent the next thing back up
+/// over the list.
+fn place(ui: &mut Ui, rect: Rect, widget: impl Widget) -> Response {
+    let mut child = ui.new_child(
+        UiBuilder::new()
+            .max_rect(rect)
+            .layout(Layout::centered_and_justified(Direction::TopDown)),
+    );
+    child.add(widget)
 }
 
 /// The empty panel.
@@ -209,6 +225,231 @@ fn looking(
     let _ = controller;
 }
 
+/// How a row of the list uses the room it has.
+enum Shape {
+    /// The name, the reason and the button on one line.
+    Line,
+    /// The name with the reason under it (wrapped to the room beside the
+    /// button), and the button at the right.
+    Stack(Arc<Galley>),
+    /// The name with the reason under it, and the button on a line of its
+    /// own below, for a list too narrow to hold the button at the right.
+    Tall(Arc<Galley>),
+}
+
+/// Where the words of a row begin, after the AI's tile.
+const TEXT_LEFT: f32 = 34.0;
+/// The space at the right of a row, and between its parts.
+const ROW_PAD: f32 = 10.0;
+const ROW_GAP: f32 = 8.0;
+/// The Sign in button.
+const SIGN_IN: Vec2 = Vec2::new(64.0, 22.0);
+/// A row with everything on one line.
+const LINE_H: f32 = 36.0;
+/// Space above and below the words of a stacked row.
+const STACK_PAD: f32 = 8.0;
+
+/// The height of the line an AI's name is on.
+fn name_height(theme: &Theme) -> f32 {
+    theme.type_scale.body * 1.4
+}
+
+/// A row of the list, measured for the list's width.
+struct Laid<'a> {
+    row: &'a catalog::NotReady,
+    shape: Shape,
+    height: f32,
+}
+
+impl Laid<'_> {
+    fn signs_in(&self) -> bool {
+        signs_in(self.row)
+    }
+}
+
+/// Whether a row has the Sign in button.
+fn signs_in(row: &catalog::NotReady) -> bool {
+    row.button == Some("Sign in")
+}
+
+/// What the button takes of a row's width beside the words.
+fn button_room(row: &catalog::NotReady) -> f32 {
+    if signs_in(row) {
+        ROW_GAP + SIGN_IN.x
+    } else {
+        0.0
+    }
+}
+
+/// Measures every row for a list `width` wide. All rows are one line when
+/// each of them fits on one; otherwise they all stack, so the list keeps
+/// one look, and a row whose button has no room beside its words puts the
+/// button below them.
+fn lay_out<'a>(ui: &Ui, rows: &'a [catalog::NotReady], width: f32) -> Vec<Laid<'a>> {
+    let theme = Theme::of(ui);
+    let c = &theme.color;
+    let widths: Vec<(f32, f32)> = rows
+        .iter()
+        .map(|row| {
+            let name = paint::line(ui, &row.name, theme.body_medium(), c.text);
+            let reason = paint::line(ui, row.reason, theme.small(), c.text_secondary);
+            (name.size().x, reason.size().x)
+        })
+        .collect();
+    let on_a_line = rows.iter().zip(&widths).all(|(row, (name, reason))| {
+        TEXT_LEFT + name + ROW_GAP + reason + button_room(row) + ROW_PAD <= width
+    });
+    rows.iter()
+        .zip(widths)
+        .map(|(row, (name, _))| {
+            if on_a_line {
+                return Laid {
+                    row,
+                    shape: Shape::Line,
+                    height: LINE_H,
+                };
+            }
+            let beside = TEXT_LEFT + name + button_room(row) + ROW_PAD <= width;
+            let below = signs_in(row) && !beside;
+            let room = width - TEXT_LEFT - ROW_PAD - if below { 0.0 } else { button_room(row) };
+            let reason = paint::wrapped(ui, row.reason, theme.small(), c.text_secondary, room, 2);
+            let words = STACK_PAD + name_height(theme) + reason.size().y;
+            if below {
+                Laid {
+                    row,
+                    shape: Shape::Tall(reason),
+                    height: words + ROW_GAP + SIGN_IN.y + STACK_PAD,
+                }
+            } else {
+                Laid {
+                    row,
+                    shape: Shape::Stack(reason),
+                    height: words + STACK_PAD,
+                }
+            }
+        })
+        .collect()
+}
+
+/// Paints a row's tile and words. Returns where its Sign in button goes,
+/// when it has one.
+fn paint_row(ui: &Ui, rect: Rect, row: &Laid<'_>) -> Option<Rect> {
+    let theme = Theme::of(ui);
+    let c = &theme.color;
+    let right = rect.right() - ROW_PAD;
+    let left = rect.left() + TEXT_LEFT;
+    let centred = |top: f32| Rect::from_min_size(pos2(right - SIGN_IN.x, top), SIGN_IN);
+    let tile_at = |y: f32| {
+        let (provider, name) = (&row.row.provider, &row.row.name);
+        tile(ui, pos2(rect.left() + 18.0, y), 16.0, provider, name);
+    };
+    match &row.shape {
+        Shape::Line => {
+            tile_at(rect.center().y);
+            let reason_right = right - button_room(row.row);
+            let reason = paint::line(ui, row.row.reason, theme.small(), c.text_secondary);
+            let reason_left = reason_right - reason.size().x;
+            let line = |from: f32, to: f32| {
+                Rect::from_min_max(pos2(from, rect.top()), pos2(to, rect.bottom()))
+            };
+            paint::galley_in(
+                ui.painter(),
+                line(reason_left, reason_right),
+                Align2::LEFT_CENTER,
+                reason,
+            );
+            paint::text_in(
+                ui,
+                line(left, reason_left - ROW_GAP),
+                Align2::LEFT_CENTER,
+                &row.row.name,
+                theme.body_medium(),
+                c.text,
+            );
+            row.signs_in()
+                .then(|| centred(rect.center().y - SIGN_IN.y / 2.0))
+        }
+        Shape::Stack(reason) | Shape::Tall(reason) => {
+            let name_h = name_height(theme);
+            let below = matches!(row.shape, Shape::Tall(_));
+            let room = right - left - if below { 0.0 } else { button_room(row.row) };
+            let name_top = rect.top() + STACK_PAD;
+            tile_at(name_top + name_h / 2.0);
+            paint::text_in(
+                ui,
+                Rect::from_min_size(pos2(left, name_top), Vec2::new(room, name_h)),
+                Align2::LEFT_CENTER,
+                &row.row.name,
+                theme.body_medium(),
+                c.text,
+            );
+            let words_top = name_top + name_h;
+            let words_bottom = words_top + reason.size().y;
+            paint::galley_in(
+                ui.painter(),
+                Rect::from_min_max(pos2(left, words_top), pos2(left + room, words_bottom)),
+                Align2::LEFT_TOP,
+                reason.clone(),
+            );
+            row.signs_in().then(|| {
+                if below {
+                    Rect::from_min_size(pos2(left, words_bottom + ROW_GAP), SIGN_IN)
+                } else {
+                    centred(rect.center().y - SIGN_IN.y / 2.0)
+                }
+            })
+        }
+    }
+}
+
+/// The AIs that cannot be used yet, one row each in a card, with a Sign in
+/// button on those that only need it. The card is as tall as its rows, and
+/// what comes after it goes below it.
+fn not_ready_list(ui: &mut Ui, rows: &[catalog::NotReady], actions: &mut Vec<PanelAction>) {
+    let theme = Theme::of(ui);
+    let c = &theme.color;
+    let width = ui.available_width();
+    let laid = lay_out(ui, rows, width);
+    let height: f32 = laid.iter().map(|row| row.height).sum();
+    let (card, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
+    if rows.is_empty() {
+        return;
+    }
+    paint::panel(
+        ui.painter(),
+        card,
+        theme.radius.md,
+        c.well,
+        Stroke::new(1.0, c.border),
+    );
+    let mut top = card.top();
+    for (index, row) in laid.iter().enumerate() {
+        let rect = Rect::from_min_size(pos2(card.left(), top), Vec2::new(width, row.height));
+        top += row.height;
+        if index > 0 {
+            ui.painter()
+                .hline(rect.x_range().shrink(ROW_PAD), rect.top(), theme.hairline());
+        }
+        let label = format!("{}, {}", row.row.name, row.row.reason);
+        let response = ui.interact(
+            rect,
+            ui.make_persistent_id(("chat-ai-row", &row.row.provider)),
+            Sense::hover(),
+        );
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, label.as_str()));
+        if let Some(button) = paint_row(ui, rect, row)
+            && place(
+                ui,
+                button,
+                TextButton::new("Sign in").kind(ButtonKind::Secondary),
+            )
+            .clicked()
+        {
+            actions.push(PanelAction::OpenSettings(Some(row.row.provider.clone())));
+        }
+    }
+}
+
 /// No AI is ready: what each one needs, one button to set up, and the way
 /// to work from another app.
 fn no_ai(
@@ -242,102 +483,19 @@ fn no_ai(
             _ => None,
         })
         .collect();
-    let row_h = 36.0;
-    let (card, _) = ui.allocate_exact_size(
-        Vec2::new(ui.available_width(), rows.len() as f32 * row_h),
-        Sense::hover(),
-    );
-    if !rows.is_empty() {
-        paint::panel(
-            ui.painter(),
-            card,
-            theme.radius.md,
-            c.well,
-            Stroke::new(1.0, c.border),
-        );
-    }
-    for (index, row) in rows.iter().enumerate() {
-        let rect = Rect::from_min_size(
-            pos2(card.left(), card.top() + index as f32 * row_h),
-            Vec2::new(card.width(), row_h),
-        );
-        if index > 0 {
-            ui.painter()
-                .hline(rect.x_range().shrink(10.0), rect.top(), theme.hairline());
-        }
-        let name = format!("{}, {}", row.name, row.reason);
-        let response = ui.interact(
-            rect,
-            ui.make_persistent_id(("chat-ai-row", &row.provider)),
-            Sense::hover(),
-        );
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, name.as_str()));
-        tile(
-            ui,
-            pos2(rect.left() + 18.0, rect.center().y),
-            16.0,
-            &row.provider,
-            &row.name,
-        );
-        let signs_in = row.reason.starts_with("Installed");
-        let right = rect.right() - 10.0;
-        let button_w = if signs_in { 64.0 } else { 0.0 };
-        let reason = paint::elided(
-            ui,
-            row.reason,
-            theme.small(),
-            c.text_secondary,
-            (rect.width() * 0.5).max(60.0),
-        );
-        let reason_w = reason.size().x;
-        let reason_right = right - button_w - if signs_in { 8.0 } else { 0.0 };
-        paint::galley_in(
-            ui.painter(),
-            Rect::from_min_max(
-                pos2(reason_right - reason_w, rect.top()),
-                pos2(reason_right, rect.bottom()),
-            ),
-            Align2::LEFT_CENTER,
-            reason,
-        );
-        paint::text_in(
-            ui,
-            Rect::from_min_max(
-                pos2(rect.left() + 34.0, rect.top()),
-                pos2(reason_right - reason_w - 8.0, rect.bottom()),
-            ),
-            Align2::LEFT_CENTER,
-            &row.name,
-            theme.body_medium(),
-            c.text,
-        );
-        if signs_in {
-            let button = Rect::from_min_size(
-                pos2(right - button_w, rect.center().y - 11.0),
-                Vec2::new(button_w, 22.0),
-            );
-            if ui
-                .put(
-                    button,
-                    TextButton::new("Sign in").kind(ButtonKind::Secondary),
-                )
-                .clicked()
-            {
-                actions.push(PanelAction::OpenSettings(Some(row.provider.clone())));
-            }
-        }
-    }
+    not_ready_list(ui, &rows, actions);
+    // The button has a place of its own below the list.
     ui.add_space(theme.space.md);
-    if ui
-        .put(
-            Rect::from_min_size(ui.cursor().min, Vec2::new(ui.available_width(), 32.0)),
-            TextButton::primary("Set up AI").fill_width(true),
-        )
-        .clicked()
+    let (set_up, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 32.0), Sense::hover());
+    if place(
+        ui,
+        set_up,
+        TextButton::primary("Set up AI").fill_width(true),
+    )
+    .clicked()
     {
         actions.push(PanelAction::OpenSettings(None));
     }
-    ui.allocate_space(Vec2::new(ui.available_width(), 32.0));
 
     // For work from a terminal.
     if let Some(agents) = agents {
@@ -402,5 +560,104 @@ fn no_ai(
                 c.text_secondary,
             );
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(
+        provider: &str,
+        name: &str,
+        reason: &'static str,
+        button: &'static str,
+    ) -> catalog::NotReady {
+        catalog::NotReady {
+            provider: provider.to_owned(),
+            name: name.to_owned(),
+            reason,
+            button: Some(button),
+        }
+    }
+
+    /// The list a computer with two AIs installed but not signed in gets.
+    fn rows() -> Vec<catalog::NotReady> {
+        let sign_in = "Installed. Sign-in needed";
+        vec![
+            row("claude-code", "Claude Code", sign_in, "Sign in"),
+            row("cursor-agent", "Cursor Agent", sign_in, "Sign in"),
+            row("codex", "Codex", "Not installed", "How to install"),
+            row(
+                "gemini-cli",
+                "Gemini CLI",
+                "Not installed",
+                "How to install",
+            ),
+            row("anthropic", "Anthropic", "No key yet", "Add a key"),
+        ]
+    }
+
+    /// How each row is laid out in a list `width` wide: `line`, `stack` or
+    /// `tall`, and its height.
+    fn laid_out(width: f32) -> Vec<(&'static str, f32)> {
+        let rows = rows();
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let mut shapes = Vec::new();
+        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            shapes = lay_out(ui, &rows, width)
+                .iter()
+                .map(|row| {
+                    let shape = match row.shape {
+                        Shape::Line => "line",
+                        Shape::Stack(_) => "stack",
+                        Shape::Tall(_) => "tall",
+                    };
+                    (shape, row.height)
+                })
+                .collect();
+        });
+        output.drop_without_applying_deltas();
+        shapes
+    }
+
+    #[test]
+    fn a_list_wide_enough_keeps_each_row_on_one_line() {
+        // The list inside a panel 480 points wide.
+        let rows = laid_out(432.0);
+        assert!(rows.iter().all(|row| *row == ("line", LINE_H)), "{rows:?}");
+    }
+
+    #[test]
+    fn a_narrower_list_stacks_the_words_and_keeps_the_button_beside_them() {
+        // The list inside the panel at its default width, 320 points.
+        let rows = laid_out(272.0);
+        assert!(rows.iter().all(|(shape, _)| *shape == "stack"), "{rows:?}");
+        assert!(rows.iter().all(|(_, height)| *height > LINE_H), "{rows:?}");
+    }
+
+    #[test]
+    fn at_the_narrowest_the_sign_in_button_goes_below_its_words() {
+        // The list inside the panel at its narrowest, 200 points.
+        let rows = laid_out(152.0);
+        let shapes: Vec<_> = rows.iter().map(|(shape, _)| *shape).collect();
+        assert_eq!(shapes, ["tall", "tall", "stack", "stack", "stack"]);
+        // A row with the button below is taller by the button and its gap.
+        assert!(rows[0].1 >= rows[2].1 + SIGN_IN.y, "{rows:?}");
+    }
+
+    #[test]
+    fn a_wider_list_never_needs_more_height() {
+        let mut before = f32::INFINITY;
+        let mut width = 120.0;
+        while width <= 500.0 {
+            let rows = laid_out(width);
+            assert!(rows.iter().all(|(_, height)| *height >= LINE_H), "{width}");
+            let total: f32 = rows.iter().map(|(_, height)| height).sum();
+            assert!(total <= before + 0.01, "{width}: {total} after {before}");
+            before = total;
+            width += 4.0;
+        }
     }
 }

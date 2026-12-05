@@ -7,7 +7,7 @@ mod chat_support;
 use std::sync::Arc;
 use std::time::Duration;
 
-use egui::{Event, vec2};
+use egui::{Event, Rect, vec2};
 use egui_kittest::{Harness, kittest::Queryable as _};
 use moshionly_ai::{AiSettings, MemoryKeyStore, ProviderRegistry, ReadyState};
 use moshionly_app::chat::testing::{ScriptedProvider, ScriptedSource, Step, statuses};
@@ -184,6 +184,93 @@ fn with_no_ai_the_panel_says_what_each_one_needs_and_how_to_set_one_up() {
     button.click();
     harness.run_steps(2);
     assert_eq!(harness.state().connect_requests, before + 1);
+}
+
+/// A chat on a computer where Claude Code and Cursor Agent are installed but
+/// not signed in, and nothing else is set up.
+fn installed_but_not_signed_in() -> Chat {
+    let mut checked = statuses(&[]);
+    for status in &mut checked {
+        if matches!(status.info.id.as_str(), "claude-code" | "cursor-agent") {
+            status.readiness = moshionly_ai::Readiness::not_ready(
+                ReadyState::NotSignedIn,
+                "Installed but not signed in.",
+            );
+        }
+    }
+    let registry = ProviderRegistry::new(AiSettings::default(), Arc::new(MemoryKeyStore::new()));
+    Chat::with_source(registry, Arc::new(ScriptedSource::new(checked)), None)
+}
+
+#[test]
+fn the_set_up_button_sits_below_the_list_and_covers_no_row_at_any_width() {
+    for width in [200.0, 320.0, 480.0] {
+        let mut harness = harness_raw(installed_but_not_signed_in(), vec2(width, 900.0), None);
+        harness.state_mut().agents = Some((AgentLight::Running, "Agents can connect".to_owned()));
+        settle(&mut harness, |state| {
+            state.chat.controller().statuses().is_some()
+        });
+        harness.run_steps(4);
+        assert!(!harness.state().chat.is_settings_open(), "{width} px");
+
+        // The rows of the list: one for each AI that is not ready.
+        let rows: Vec<Rect> = [
+            ", Installed. Sign-in needed",
+            ", Not installed",
+            ", No key yet",
+        ]
+        .into_iter()
+        .flat_map(|reason| harness.query_all_by_label_contains(reason))
+        .map(|row| row.rect())
+        .collect();
+        assert_eq!(rows.len(), 5, "{width} px: one row for each AI");
+        let mut by_top = rows.clone();
+        by_top.sort_by(|a, b| a.top().total_cmp(&b.top()));
+        for pair in by_top.windows(2) {
+            assert!(
+                pair[1].top() >= pair[0].bottom() - 0.5,
+                "{width} px: the rows {:?} and {:?} overlap",
+                pair[0],
+                pair[1]
+            );
+        }
+        let list_bottom = rows.iter().map(|row| row.bottom()).fold(0.0, f32::max);
+
+        // The panel's button, not the one by the message box.
+        let button = harness
+            .query_all_by_label("Set up AI")
+            .map(|node| node.rect())
+            .min_by(|a, b| a.top().total_cmp(&b.top()))
+            .expect("the panel has a Set up AI button");
+        for row in &rows {
+            assert!(
+                !row.intersects(button),
+                "{width} px: Set up AI {button:?} covers the row {row:?}"
+            );
+        }
+        assert!(
+            button.top() >= list_bottom,
+            "{width} px: the button {button:?} is below the list, which ends at {list_bottom}"
+        );
+
+        // Each Sign in button stays inside its own row.
+        for sign_in in harness.query_all_by_label("Sign in") {
+            let rect = sign_in.rect();
+            assert!(
+                rows.iter().any(|row| row.contains_rect(rect)),
+                "{width} px: Sign in {rect:?} is inside a row"
+            );
+        }
+
+        // What follows the button starts below it.
+        let heading = harness.get_by_label("Work from another app").rect();
+        assert!(
+            heading.top() >= button.bottom(),
+            "{width} px: the next part {heading:?} starts below the button {button:?}"
+        );
+        // Nothing on the panel is wider than the panel.
+        assert!(button.right() <= width && button.left() >= 0.0);
+    }
 }
 
 #[test]
