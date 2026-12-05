@@ -156,10 +156,13 @@ pub fn align(document: &Document, ids: &[NodeId], how: Align) -> Result<Vec<Edit
 
 /// Edits that make the gaps between layers equal along `axis`.
 ///
-/// The outermost two stay where they are, and the layers between them are
-/// moved so that the same space is left between each layer and the next.
-/// The layers are taken in the order of their middles. When they overlap
-/// more than the room allows, the gap is negative, and they overlap evenly.
+/// The outermost two stay where they are: the layer that starts first and
+/// the layer that ends last. The layers between them are moved so that the
+/// same space is left between each layer and the next, taken in the order
+/// of their middles. When one layer is both the first and the last, because
+/// it holds all the others, it stays and the others are spaced evenly
+/// across it. When the layers overlap more than the room allows, the gap is
+/// negative, and they overlap evenly.
 ///
 /// Needs three or more layers that are not locked. Returns no edits when
 /// the gaps are equal already.
@@ -180,27 +183,36 @@ pub fn distribute(
             .total_cmp(&(b.0 + b.1))
             .then(a.0.total_cmp(&b.0))
     });
-    let (first, last) = (extent(&row[0].1, axis), extent(&row[row.len() - 1].1, axis));
-    let used: f64 = row
-        .iter()
-        .map(|(_, rect)| {
-            let (from, to) = extent(rect, axis);
-            to - from
-        })
-        .sum();
-    let gap = (last.1 - first.0 - used) / (row.len() - 1) as f64;
+    // The layers are in the order of their middles, so a tie goes by place.
+    let start = |at: usize| extent(&row[at].1, axis).0;
+    let end = |at: usize| extent(&row[at].1, axis).1;
+    let first = (0..row.len())
+        .min_by(|&a, &b| start(a).total_cmp(&start(b)).then(a.cmp(&b)))
+        .expect("three layers or more");
+    let last = (0..row.len())
+        .max_by(|&a, &b| end(a).total_cmp(&end(b)).then(a.cmp(&b)))
+        .expect("three layers or more");
+    let holding = first == last;
+    let between: Vec<usize> = (0..row.len())
+        .filter(|&at| at != first && at != last)
+        .collect();
+    let mut used: f64 = between.iter().map(|&at| end(at) - start(at)).sum();
+    if !holding {
+        used += (end(first) - start(first)) + (end(last) - start(last));
+    }
+    let gap = (end(last) - start(first) - used) / (between.len() + 1) as f64;
 
     let mut moves: Vec<(&Node, Point)> = Vec::new();
-    let mut at = first.1 + gap;
-    for (node, rect) in &row[1..row.len() - 1] {
-        let (from, to) = extent(rect, axis);
-        let along = at - from;
+    let mut at = gap + if holding { start(first) } else { end(first) };
+    for &index in &between {
+        let (node, _) = &row[index];
+        let along = at - start(index);
         let on_scene = match axis {
             Axis::Horizontal => Point::new(along, 0.0),
             Axis::Vertical => Point::new(0.0, along),
         };
         moves.push((node, in_parent(document, node, on_scene)));
-        at += (to - from) + gap;
+        at += (end(index) - start(index)) + gap;
     }
     Ok(move_edits(&moves))
 }

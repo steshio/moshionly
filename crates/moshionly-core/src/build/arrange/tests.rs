@@ -477,6 +477,70 @@ fn distribute_takes_layers_in_the_order_of_their_middles() {
 }
 
 #[test]
+fn distribute_keeps_the_layer_that_reaches_furthest_where_it_is() {
+    // "wide" reaches furthest across, but its middle is before "small"'s:
+    // by middles it would be taken as a middle layer and moved.
+    let document = document(json!([
+        { "id": "ab", "type": "artboard", "width": 1000, "height": 600 },
+        { "id": "a", "parent": "ab", "type": "rect", "x": 0, "y": 0, "width": 10, "height": 50 },
+        { "id": "wide", "parent": "ab", "type": "rect", "x": 100, "y": 0, "width": 300, "height": 50 },
+        { "id": "small", "parent": "ab", "type": "rect", "x": 210, "y": 0, "width": 90, "height": 50 }
+    ]));
+    let edits = distribute(&document, &ids(&["a", "wide", "small"]), Axis::Horizontal).unwrap();
+    let done = applied(&document, &edits);
+    // 0 to 400 holds 400 of layers: no gap, and "small" is the one between.
+    at_is(&done, "a", 0.0, 0.0);
+    at_is(&done, "wide", 100.0, 0.0);
+    at_is(&done, "small", 10.0, 0.0);
+    assert_eq!(edits.len(), 1);
+    // The same down the scene.
+    let down = document_of_columns();
+    let edits = distribute(&down, &ids(&["a", "tall", "short"]), Axis::Vertical).unwrap();
+    let done = applied(&down, &edits);
+    at_is(&done, "a", 0.0, 0.0);
+    at_is(&done, "tall", 0.0, 100.0);
+    at_is(&done, "short", 0.0, 10.0);
+    assert_eq!(edits.len(), 1);
+}
+
+/// The layers of the test above, turned to run down the scene.
+fn document_of_columns() -> Document {
+    document(json!([
+        { "id": "ab", "type": "artboard", "width": 600, "height": 1000 },
+        { "id": "a", "parent": "ab", "type": "rect", "x": 0, "y": 0, "width": 50, "height": 10 },
+        { "id": "tall", "parent": "ab", "type": "rect", "x": 0, "y": 100, "width": 50, "height": 300 },
+        { "id": "short", "parent": "ab", "type": "rect", "x": 0, "y": 210, "width": 50, "height": 90 }
+    ]))
+}
+
+#[test]
+fn distribute_spaces_layers_across_the_one_that_holds_them_all() {
+    // "card" starts first and ends last: it stays, and the three on it are
+    // spaced evenly across it, not moved off it.
+    let document = document(json!([
+        { "id": "ab", "type": "artboard", "width": 1000, "height": 600 },
+        { "id": "card", "parent": "ab", "type": "rect", "x": 0, "y": 0, "width": 400, "height": 200 },
+        { "id": "one", "parent": "ab", "type": "rect", "x": 100, "y": 20, "width": 50, "height": 50 },
+        { "id": "two", "parent": "ab", "type": "rect", "x": 200, "y": 20, "width": 50, "height": 50 },
+        { "id": "three", "parent": "ab", "type": "rect", "x": 300, "y": 20, "width": 50, "height": 50 }
+    ]));
+    let ids = ids(&["three", "card", "one", "two"]);
+    let edits = distribute(&document, &ids, Axis::Horizontal).unwrap();
+    let done = applied(&document, &edits);
+    // 400 across for 150 of layers: four gaps of 62.5.
+    at_is(&done, "card", 0.0, 0.0);
+    at_is(&done, "one", 62.5, 20.0);
+    at_is(&done, "two", 175.0, 20.0);
+    at_is(&done, "three", 287.5, 20.0);
+    // Done already: nothing more to do.
+    assert!(
+        distribute(&done, &ids, Axis::Horizontal)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
 fn layers_that_overlap_too_much_are_spread_with_an_equal_overlap() {
     let document = document(json!([
         { "id": "ab", "type": "artboard", "width": 1000, "height": 600 },
