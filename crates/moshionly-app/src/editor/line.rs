@@ -551,6 +551,48 @@ mod tests {
     }
 
     #[test]
+    fn dragging_an_end_of_a_line_in_a_turned_and_scaled_group_keeps_the_other_end_put() {
+        use crate::viewport::{Handle, LineEnd};
+        use egui::Modifiers;
+
+        let (mut editor, id) = with_a_line_in_a_turned_group();
+        let before = editor.selected_line().unwrap();
+        // The group turns and scales the line: its ends are not where the
+        // layer's own numbers say.
+        assert!((before.length() - 1.5 * 123.69).abs() < 0.1, "{before:?}");
+        for (end, target) in [
+            (LineEnd::End, pos2(420.0, 140.0)),
+            (LineEnd::Start, pos2(90.0, 330.0)),
+        ] {
+            let was = editor.selected_line().unwrap();
+            let (moving, fixed) = match end {
+                LineEnd::Start => (was.start, was.end),
+                LineEnd::End => (was.end, was.start),
+            };
+            let drag = editor
+                .begin_handle(Handle::LineEnd(end), moving)
+                .expect("the line has handles");
+            editor.drag_to(&drag, target, Modifiers::CTRL, 1.0).unwrap();
+            editor.end_drag();
+            let now = editor.selected_line().unwrap();
+            let (moved, stayed) = match end {
+                LineEnd::Start => (now.start, now.end),
+                LineEnd::End => (now.end, now.start),
+            };
+            assert!((moved - target).length() < 0.01, "{end:?}: {now:?}");
+            assert!((stayed - fixed).length() < 0.01, "{end:?}: {now:?}");
+        }
+        // Typing a length keeps the start and the angle on the canvas too.
+        let was = editor.selected_line().unwrap();
+        assert!(editor.set_line_length(200.0).unwrap());
+        let now = editor.selected_line().unwrap();
+        assert!((now.start - was.start).length() < 0.01, "{now:?}");
+        assert!((now.length() - 200.0).abs() < 0.01, "{now:?}");
+        assert!((now.angle() - was.angle()).abs() < 0.01, "{now:?}");
+        assert!(editor.line_ends(&id).is_some());
+    }
+
+    #[test]
     fn a_line_in_a_hidden_group_shows_no_handles() {
         let (mut editor, _) = with_a_line_in_a_turned_group();
         assert!(editor.handled_line().is_some());

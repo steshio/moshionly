@@ -2103,6 +2103,155 @@ fn the_stroke_of_an_open_path_has_a_start_and_an_end_style_that_can_be_swapped()
     );
 }
 
+/// The stroke of `id` as the document has it.
+fn stroke_of(harness: &Harness<'_, Shell>, id: &NodeId) -> moshionly_core::model::Stroke {
+    let document = harness.state().editor().document().clone();
+    document.get(id).unwrap().data.stroke().cloned().unwrap()
+}
+
+#[test]
+fn start_and_end_styles_of_an_arrow_selected_with_a_rectangle_change_only_the_arrow() {
+    use moshionly_core::model::EndStyle;
+
+    let mut harness = harness();
+    let arrow = with_a_selected_line(&mut harness);
+    let dot = NodeId::from("dot");
+    let editor = harness.state_mut().editor_mut();
+    editor
+        .apply(
+            "Style",
+            &[
+                moshionly_core::Edit::set(
+                    arrow.clone(),
+                    "stroke",
+                    serde_json::json!({ "end_style": "triangle_arrow" }),
+                ),
+                moshionly_core::Edit::set(
+                    dot.clone(),
+                    "stroke",
+                    serde_json::json!({ "paint": "#FF0000", "width": 3 }),
+                ),
+            ],
+        )
+        .unwrap();
+    let dot_stroke = {
+        let document = editor.document().clone();
+        document.get(&dot).unwrap().data.stroke().cloned().unwrap()
+    };
+    editor.selection.set(vec![arrow.clone(), dot.clone()]);
+    harness.run();
+
+    // The rows show the arrow's styles: the closed shape has none to mix in.
+    harness
+        .get_by_label("Start of the line: None")
+        .click_accesskit();
+    harness.run();
+    harness.get_by_label("Diamond").click_accesskit();
+    harness.run();
+    assert_eq!(stroke_of(&harness, &arrow).start_style, EndStyle::Diamond);
+    assert_eq!(
+        stroke_of(&harness, &arrow).end_style,
+        EndStyle::TriangleArrow
+    );
+    harness
+        .get_by_label("End of the line: Triangle arrow")
+        .click_accesskit();
+    harness.run();
+    harness.get_by_label("Circle").click_accesskit();
+    harness.run();
+    assert_eq!(stroke_of(&harness, &arrow).end_style, EndStyle::Circle);
+    // Swapping turns the arrow round, and leaves the rectangle alone.
+    harness.get_by_label("Swap start and end").click_accesskit();
+    harness.run();
+    let swapped = stroke_of(&harness, &arrow);
+    assert_eq!(
+        (swapped.start_style, swapped.end_style),
+        (EndStyle::Circle, EndStyle::Diamond)
+    );
+    assert_eq!(stroke_of(&harness, &dot), dot_stroke);
+    // The rectangle's width and colour are still changed with the arrow's.
+    assert_eq!(
+        harness.state().editor().undo_label().as_deref(),
+        Some("Undo Swap line ends")
+    );
+}
+
+#[test]
+fn lines_with_different_styles_show_mixed_and_swap_each_on_its_own() {
+    use moshionly_core::model::EndStyle;
+
+    let mut harness = harness();
+    let first = with_a_selected_line(&mut harness);
+    let editor = harness.state_mut().editor_mut();
+    let artboard = editor.artboard_at(pos2(100.0, 100.0)).unwrap();
+    let second = editor
+        .add_line(
+            moshionly_app::shell::Tool::Line,
+            pos2(100.0, 200.0),
+            pos2(200.0, 200.0),
+            Some(&artboard),
+        )
+        .unwrap();
+    editor
+        .apply(
+            "Style",
+            &[
+                moshionly_core::Edit::set(
+                    first.clone(),
+                    "stroke",
+                    serde_json::json!({ "end_style": "triangle_arrow" }),
+                ),
+                moshionly_core::Edit::set(
+                    second.clone(),
+                    "stroke",
+                    serde_json::json!({ "start_style": "circle" }),
+                ),
+            ],
+        )
+        .unwrap();
+    editor.selection.set(vec![first.clone(), second.clone()]);
+    harness.run();
+    let styles = |harness: &Harness<'_, Shell>, id: &NodeId| {
+        let stroke = stroke_of(harness, id);
+        (stroke.start_style, stroke.end_style)
+    };
+
+    // Both menus say the lines differ.
+    assert!(harness.query_by_label("Start of the line: Mixed").is_some());
+    assert!(harness.query_by_label("End of the line: Mixed").is_some());
+    // Choosing sets it on every line.
+    harness
+        .get_by_label("Start of the line: Mixed")
+        .click_accesskit();
+    harness.run();
+    harness.get_by_label("Square").click_accesskit();
+    harness.run();
+    assert_eq!(
+        styles(&harness, &first),
+        (EndStyle::Square, EndStyle::TriangleArrow)
+    );
+    assert_eq!(
+        styles(&harness, &second),
+        (EndStyle::Square, EndStyle::None)
+    );
+    assert!(
+        harness
+            .query_by_label("Start of the line: Square")
+            .is_some()
+    );
+    // Swapping exchanges the two ends of each line, not the lines' styles.
+    harness.get_by_label("Swap start and end").click_accesskit();
+    harness.run();
+    assert_eq!(
+        styles(&harness, &first),
+        (EndStyle::TriangleArrow, EndStyle::Square)
+    );
+    assert_eq!(
+        styles(&harness, &second),
+        (EndStyle::None, EndStyle::Square)
+    );
+}
+
 #[test]
 fn the_start_and_end_menus_have_the_whole_width_at_the_narrowest_inspector() {
     let mut harness = harness();
