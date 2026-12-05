@@ -3,7 +3,7 @@
 //! command palette and the canvas's right-click menu, the way a person
 //! would, on a small project of rectangles.
 
-use egui::{Key, Modifiers, Pos2, vec2};
+use egui::{Key, Modifiers, Pos2, pos2, vec2};
 use egui_kittest::{
     Harness,
     kittest::{NodeT as _, Queryable as _},
@@ -116,6 +116,28 @@ fn keys(id: CommandId) -> (Modifiers, Key) {
 fn run_command(harness: &mut Harness<'_, Shell>, id: CommandId) {
     let (modifiers, key) = keys(id);
     press(harness, modifiers, key);
+}
+
+/// Where a point of the canvas is on screen.
+fn screen(harness: &Harness<'_, Shell>, world: Pos2) -> Pos2 {
+    let shell = harness.state();
+    let canvas = shell.canvas_rect().expect("the canvas has been drawn");
+    shell.camera().world_to_screen(canvas, world)
+}
+
+fn right_click(harness: &mut Harness<'_, Shell>, at: Pos2) {
+    harness.hover_at(at);
+    harness.step();
+    for pressed in [true, false] {
+        harness.event(egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+        harness.step();
+    }
+    harness.run_steps(6);
 }
 
 fn click(harness: &mut Harness<'_, Shell>, at: Pos2) {
@@ -420,6 +442,55 @@ fn the_arrange_menu_lists_the_commands_with_their_shortcuts() {
 }
 
 #[test]
+fn the_canvas_menu_of_layers_has_an_arrange_list() {
+    let mut harness = row(&["r1", "r2", "r3"]);
+    let on_r1 = screen(&harness, pos2(150.0, 150.0));
+    right_click(&mut harness, on_r1);
+    // The right click left the selection, which the menu works on.
+    assert_eq!(harness.state().editor().selection.len(), 3);
+    let line = harness.get_by_label("Arrange").rect().center();
+    harness.hover_at(line);
+    harness.run_steps(10);
+    for name in ["Align left", "Distribute horizontal spacing", "Tidy up"] {
+        let line = line_near(&harness, name, on_r1);
+        assert!(!line.accesskit_node().is_disabled(), "{name}");
+    }
+    let left = line_near(&harness, "Align left", on_r1).rect().center();
+    click(&mut harness, left);
+    assert_eq!(at(&harness, "r2"), (100.0, 220.0));
+    assert_eq!(undo_label(&harness).as_deref(), Some("Undo Align left"));
+    assert!(
+        harness.query_by_label("Arrange").is_none(),
+        "the menu closed"
+    );
+}
+
+#[test]
+fn the_canvas_menu_greys_out_what_one_layer_cannot_do_and_says_why() {
+    let mut harness = row(&["r1"]);
+    let on_r1 = screen(&harness, pos2(150.0, 150.0));
+    right_click(&mut harness, on_r1);
+    let line = harness.get_by_label("Arrange").rect().center();
+    harness.hover_at(line);
+    harness.run_steps(10);
+    assert!(
+        !line_near(&harness, "Align left", on_r1)
+            .accesskit_node()
+            .is_disabled()
+    );
+    assert!(greyed(&harness, "Tidy up"));
+    let tidy = harness.get_by_label("Tidy up").rect().center();
+    harness.hover_at(tidy);
+    harness.run_steps(40);
+    assert!(
+        harness
+            .query_by_label("Select two or more layers to tidy up.")
+            .is_some(),
+        "the reason"
+    );
+}
+
+#[test]
 fn in_the_animate_tab_aligning_changes_the_layers_at_rest_and_adds_no_action() {
     let mut harness = row(&["r1", "r2", "r3"]);
     // The Animate tab, with the playhead partway.
@@ -453,6 +524,30 @@ fn in_the_animate_tab_aligning_changes_the_layers_at_rest_and_adds_no_action() {
             .query_by_label_contains("changes the layers at rest. It does not add an action.")
             .is_some(),
         "the tooltip"
+    );
+}
+
+#[test]
+fn in_the_design_tab_the_tooltip_does_not_mention_actions() {
+    let mut harness = row(&["r1", "r2", "r3"]);
+    let on_r1 = screen(&harness, pos2(150.0, 150.0));
+    right_click(&mut harness, on_r1);
+    let line = harness.get_by_label("Arrange").rect().center();
+    harness.hover_at(line);
+    harness.run_steps(10);
+    let left = line_near(&harness, "Align left", on_r1).rect().center();
+    harness.hover_at(left);
+    harness.run_steps(40);
+    assert!(
+        harness
+            .query_by_label("Line the layers up on the left-most edge.")
+            .is_some(),
+        "the tooltip"
+    );
+    assert!(
+        harness
+            .query_by_label_contains("does not add an action")
+            .is_none()
     );
 }
 
