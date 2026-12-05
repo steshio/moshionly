@@ -590,3 +590,74 @@ fn the_arrow_keys_move_between_the_lines_and_do_not_nudge_the_layers() {
     assert_eq!((moved.0, moved.1), (placed.0, placed.1 + 1.0));
     assert_eq!(undo_label(&harness).as_deref(), Some("Undo Nudge"));
 }
+
+/// The demo with its scene copied beside it, and the whole canvas in view.
+/// Nothing is selected, and the first scene is the current one. Returns
+/// the harness and the ids of the two scenes.
+fn two_scenes() -> (Harness<'static, Shell>, NodeId, NodeId) {
+    let mut harness = harness();
+    let at = scene_name(&harness);
+    right_click(&mut harness, at);
+    choose(&mut harness, "Duplicate scene");
+    let scenes = harness.state().editor().document().artboards().to_vec();
+    assert_eq!(scenes.len(), 2);
+    let (first, second) = (scenes[0].clone(), scenes[1].clone());
+    {
+        let editor = harness.state_mut().editor_mut();
+        editor.selection.clear();
+        editor.set_artboard(Some(first.clone()));
+    }
+    harness.key_press_modifiers(Modifiers::SHIFT, Key::Num1);
+    harness.run();
+    (harness, first, second)
+}
+
+/// A spot of the scene `id` that nothing covers: a hundred pixels in from
+/// its corner.
+fn empty_spot_in(harness: &Harness<'_, Shell>, id: &NodeId) -> Pos2 {
+    let rect = harness.state().editor().artboard_rect(id).unwrap();
+    screen(harness, rect.min + vec2(100.0, 100.0))
+}
+
+/// What the layers of `scene` are, as ids.
+fn layers_of(harness: &Harness<'_, Shell>, scene: &NodeId) -> Vec<NodeId> {
+    harness
+        .state()
+        .editor()
+        .document()
+        .children(scene, moshionly_core::Family::Layer)
+        .to_vec()
+}
+
+#[test]
+fn select_all_from_the_empty_canvas_takes_the_layers_of_the_scene_under_the_pointer() {
+    // Nothing selected, and the other scene is the current one.
+    let (mut harness, first, second) = two_scenes();
+    let spot = empty_spot_in(&harness, &second);
+    right_click(&mut harness, spot);
+    choose(&mut harness, "Select all");
+    assert_eq!(selection(&harness), layers_of(&harness, &second));
+    assert_ne!(selection(&harness), layers_of(&harness, &first));
+    assert_eq!(harness.state().editor().artboard(), Some(&second));
+
+    // A layer of the first scene was selected: the right click is about
+    // the scene it is in, not about that layer's.
+    let (mut harness, first, second) = two_scenes();
+    let layer = layers_of(&harness, &first)[0].clone();
+    harness.state_mut().editor_mut().selection.select(layer);
+    harness.run();
+    let spot = empty_spot_in(&harness, &second);
+    right_click(&mut harness, spot);
+    choose(&mut harness, "Select all");
+    assert_eq!(selection(&harness), layers_of(&harness, &second));
+}
+
+#[test]
+fn a_right_click_inside_a_scene_makes_it_the_current_one() {
+    let (mut harness, first, second) = two_scenes();
+    assert_eq!(harness.state().editor().artboard(), Some(&first));
+    let spot = empty_spot_in(&harness, &second);
+    right_click(&mut harness, spot);
+    assert_eq!(harness.state().editor().artboard(), Some(&second));
+    assert!(listed(&harness, "Select all"));
+}

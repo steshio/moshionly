@@ -362,7 +362,31 @@ impl Shell {
             MenuTarget::Layers if only_scenes => MenuTarget::Scene,
             other => other,
         };
+        if menu == MenuTarget::Canvas {
+            self.enter_scene_at(world);
+        }
         self.open_canvas_menu(menu, screen);
+    }
+
+    /// A right click on the empty canvas is about the scene under the
+    /// pointer, as a click there is: it becomes the current scene, and a
+    /// selection that is not inside it is let go of, so that "Select all"
+    /// and "Paste here" work on this scene and not on the one that was
+    /// selected. Off every scene nothing changes.
+    fn enter_scene_at(&mut self, world: Pos2) {
+        let Some(scene) = self.editor.artboard_at(world) else {
+            return;
+        };
+        let document = self.editor.document();
+        let inside = self.editor.selection.ids().iter().all(|id| {
+            document
+                .artboard_of(id)
+                .is_some_and(|artboard| artboard.id == scene)
+        });
+        if !inside {
+            self.editor.selection.clear();
+        }
+        self.editor.set_artboard(Some(scene));
     }
 
     /// A right click on the name of the scene `key`: the scene is selected,
