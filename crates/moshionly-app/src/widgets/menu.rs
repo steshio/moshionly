@@ -1,8 +1,9 @@
 //! Menus: popup frames, menu items, dropdowns and context menus.
 
 use egui::{
-    Align2, Color32, Frame, Margin, Popup, PopupCloseBehavior, Rect, Response, Sense, Stroke, Ui,
-    Vec2, Widget, WidgetInfo,
+    Align, Align2, Color32, Frame, Id, Layout, Margin, Popup, PopupAnchor, PopupCloseBehavior,
+    PopupKind, Pos2, Rect, Response, ScrollArea, Sense, Stroke, Ui, Vec2, Widget, WidgetInfo,
+    containers::menu::{SubMenu, menu_style},
 };
 
 use super::paint;
@@ -252,11 +253,86 @@ pub fn context_menu(response: &Response, add_items: impl FnOnce(&mut Ui)) {
     });
 }
 
+/// A menu that opens at `at`, a point on the screen, instead of beside a
+/// widget: a context menu whose place and items the caller chose. It stays
+/// open while `open` is true and sets it to false when it should close: on
+/// Escape, or a click anywhere (a click on an item included). Items taller
+/// than the window scroll. Returns the menu's rectangle once it is drawn;
+/// the first frame only measures it.
+///
+/// `id` names the menu: one menu at a time may use it.
+pub fn menu_at(
+    ui: &Ui,
+    id: Id,
+    at: Pos2,
+    open: &mut bool,
+    add_items: impl FnOnce(&mut Ui),
+) -> Option<Rect> {
+    let theme = Theme::of(ui);
+    let room = (ui.ctx().content_rect().height() - theme.space.xl * 2.0).max(theme.size.list_row);
+    Popup::new(
+        id,
+        ui.ctx().clone(),
+        PopupAnchor::Position(at),
+        ui.layer_id(),
+    )
+    .kind(PopupKind::Menu)
+    .layout(Layout::top_down_justified(Align::Min))
+    .style(menu_style)
+    .frame(popup_frame(ui))
+    .gap(0.0)
+    .width(theme.size.menu_width)
+    .close_behavior(PopupCloseBehavior::CloseOnClick)
+    .open_bool(open)
+    .show(|ui| {
+        menu_body(ui, |ui| {
+            // A popup is given a small room to start with (400 points); a
+            // long menu is as tall as the window allows.
+            ui.set_max_height(room);
+            ScrollArea::vertical().max_height(room).show(ui, add_items);
+        });
+    })
+    .map(|shown| shown.response.rect)
+}
+
+/// A further menu that opens beside `item`, a line of the menu `ui` is in
+/// (usually a [`MenuItem`] with [`submenu`](MenuItem::submenu) set), while
+/// the pointer rests on it or the keyboard enters it. Returns the further
+/// menu's rectangle while it is open.
+pub fn submenu(ui: &Ui, item: &Response, add_items: impl FnOnce(&mut Ui)) -> Option<Rect> {
+    submenu_of_width(ui, item, Theme::of(ui).size.menu_width, add_items)
+}
+
+/// [`submenu`] with a list `width` points wide, frame included, instead of
+/// the width of a menu. For lines with long names and shortcuts: a line is
+/// as wide as its words ask, and one wider than the list sticks out of it
+/// while the others and the hairlines stop short.
+pub fn submenu_of_width(
+    ui: &Ui,
+    item: &Response,
+    width: f32,
+    add_items: impl FnOnce(&mut Ui),
+) -> Option<Rect> {
+    let room = width - Theme::of(ui).space.xs * 2.0;
+    SubMenu::new()
+        .show(ui, item, |ui| {
+            // A popup starts with a room 600 points wide, and a list that
+            // fills it is far wider than its lines.
+            ui.set_max_width(room);
+            menu_body_of_width(ui, width, add_items);
+        })
+        .map(|shown| shown.response.rect)
+}
+
 /// Sets up the spacing shared by all menus and runs `add_items`.
 pub(crate) fn menu_body(ui: &mut Ui, add_items: impl FnOnce(&mut Ui)) {
-    let theme = Theme::of(ui);
+    menu_body_of_width(ui, Theme::of(ui).size.menu_width, add_items);
+}
+
+/// [`menu_body`] for a menu `width` points wide, frame included.
+fn menu_body_of_width(ui: &mut Ui, width: f32, add_items: impl FnOnce(&mut Ui)) {
     ui.spacing_mut().item_spacing = Vec2::new(0.0, 1.0);
-    ui.set_min_width(theme.size.menu_width - theme.space.xs * 2.0);
+    ui.set_min_width(width - Theme::of(ui).space.xs * 2.0);
     add_items(ui);
 }
 

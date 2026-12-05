@@ -23,6 +23,11 @@ is its duration in milliseconds.
 component, instance, video. A layer's x and y are its top-left corner inside its parent (artboard or \
 group); rotation and scale turn and size it around its centre. Later siblings are drawn in front \
 of earlier ones.
+- A mask_group shows its layers only where its first child (the one drawn furthest back, \
+lowest index) is opaque; that child is the mask and is not drawn itself. For a reveal, add a \
+move to the mask layer, not to the group: the window slides across layers that stay where they \
+are (a bar that moves from beside a title to over it uncovers the title). A scale or resize on \
+the mask layer grows or shrinks the window. Animations on the masked layers are kept.
 - A component is a group that is reused: every instance of it shows its look and layers, with \
 the animations on those layers, and changes when the component changes. Make one with \
 make_component (a group, or layers to wrap) and place copies with add \
@@ -32,6 +37,12 @@ little more to stagger them. Animate a layer inside the component to animate eve
 animate the instance itself (move, fade_in and so on) for that copy alone. detach turns an \
 instance into a plain group to change one copy on its own. Resizing a component resizes the \
 instances that were its size with it.
+- To line layers up, use align and distribute instead of working out x and y: align puts the \
+layers \"ids\" on their left, horizontal_center, right, top, vertical_center or bottom edge \
+(several layers line up on the box around all of them, one layer inside its parent), and \
+distribute makes the gaps between three or more layers equal along an axis. They go by what is \
+seen on the artboard, so turned layers and layers in different groups line up too, and locked \
+layers are not moved.
 - Video and sound are clips on the timeline. A video layer is drawn like an image and plays \
 its file from start to end (milliseconds on the artboard's timeline), beginning trim_start \
 milliseconds into the file, with its sound at volume (0 to 1; 0 silences it); it is not drawn \
@@ -235,8 +246,11 @@ mod tests {
             "milliseconds",
             "Stagger",
             "make_component",
+            "reveal, add a move to the mask layer",
             "time_offset",
             "detach",
+            "use align and distribute",
+            "horizontal_center",
             "import_media",
             "trim_start",
             "ffmpeg",
