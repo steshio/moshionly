@@ -523,6 +523,377 @@ fn the_timeline_context_menu_works_on_the_selected_actions() {
     );
 }
 
+/// The text the app put on the system clipboard during the last step.
+fn copied_text(harness: &Harness<'_, Shell>) -> String {
+    harness
+        .output()
+        .platform_output
+        .commands
+        .iter()
+        .find_map(|command| match command {
+            egui::OutputCommand::CopyText(text) => Some(text.clone()),
+            _ => None,
+        })
+        .expect("something went on the clipboard")
+}
+
+/// Brings the row of `action` into view on the timeline, which the rows
+/// at the bottom are not at first, by selecting it.
+fn scroll_to(harness: &mut Harness<'_, Shell>, action: &NodeId) {
+    let shell = harness.state_mut();
+    let layer = shell
+        .editor()
+        .document()
+        .get(action)
+        .and_then(|node| node.target().cloned())
+        .expect("an action on a layer");
+    shell.editor_mut().selection.select(layer);
+    shell.editor_mut().set_actions([action.clone()]);
+    harness.run();
+}
+
+/// The entry `label` of the context menu opened at `at`: the one nearest
+/// it, as other buttons may have the same name.
+fn menu_entry<'a>(
+    harness: &'a Harness<'_, Shell>,
+    label: &'a str,
+    at: Pos2,
+) -> egui_kittest::Node<'a> {
+    harness
+        .get_all_by_label(label)
+        .min_by(|a, b| {
+            let near = |node: &egui_kittest::Node<'_>| node.rect().center().distance(at);
+            near(a).total_cmp(&near(b))
+        })
+        .expect("the menu has the entry")
+}
+
+/// Opens the context menu of the timeline bar of `action`.
+fn right_click_bar(harness: &mut Harness<'_, Shell>, action: &NodeId) {
+    scroll_to(harness, action);
+    let at = bar_center(harness, action);
+    harness.hover_at(at);
+    for pressed in [true, false] {
+        harness.event(egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+    }
+    harness.run();
+}
+
+fn easing_of(harness: &Harness<'_, Shell>, action: &str) -> Option<moshionly_core::Easing> {
+    harness
+        .state()
+        .editor()
+        .document()
+        .get(&NodeId::from(action))
+        .and_then(|node| node.data.easing().copied())
+}
+
+#[test]
+fn a_fade_copied_from_the_timeline_is_pasted_onto_two_layers_in_one_step() {
+    let mut harness = demo();
+    // Click the card's fade on the timeline and copy it.
+    let fade = NodeId::from("cardfade");
+    scroll_to(&mut harness, &fade);
+    select_action(&mut harness, &fade);
+    harness.event(egui::Event::Copy);
+    harness.step();
+    let copied = copied_text(&harness);
+    assert!(copied.contains("\"moshionly\":\"actions\""), "{copied}");
+    harness.run();
+
+    // Two other layers, and the playhead at 1.2 seconds.
+    harness
+        .state_mut()
+        .editor_mut()
+        .selection
+        .set([NodeId::from("title"), NodeId::from("dot")]);
+    harness.state_mut().editor_mut().set_playhead(1200.0);
+    harness.run();
+    harness.event(egui::Event::Paste(copied));
+    harness.run();
+    for layer in ["title", "dot"] {
+        let fades: Vec<_> = actions_of(&harness, layer)
+            .into_iter()
+            .filter(|(_, ty, _)| *ty == NodeType::FadeIn)
+            .collect();
+        assert_eq!(fades.len(), 1, "{layer}");
+        assert_eq!(fades[0].2, (1200.0, 1700.0), "{layer}: at the playhead");
+    }
+    // The card kept its fade, and the copies are the selected actions,
+    // shown on the timeline.
+    assert_eq!(actions_of(&harness, "card")[0].2, (0.0, 500.0));
+    assert_eq!(harness.state().editor().actions().len(), 2);
+    assert_eq!(harness.state().inspector_tab(), InspectorTab::Animate);
+    assert_eq!(
+        harness.state().editor().undo_label().as_deref(),
+        Some("Undo Paste actions")
+    );
+    // One undo takes both away.
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    harness.run();
+    for layer in ["title", "dot"] {
+        assert!(
+            actions_of(&harness, layer)
+                .iter()
+                .all(|(_, ty, _)| *ty != NodeType::FadeIn),
+            "{layer}"
+        );
+    }
+}
+
+/// Clicks the bar of `action` on the timeline, after scrolling it into
+/// view.
+fn click_bar(harness: &mut Harness<'_, Shell>, action: &NodeId) {
+    scroll_to(harness, action);
+    select_action(harness, action);
+}
+
+#[test]
+fn the_timeline_menu_copies_and_pastes_actions_and_easing() {
+    let mut harness = demo();
+    let (fade, grow, text) = (
+        NodeId::from("cardfade"),
+        NodeId::from("dotin"),
+        NodeId::from("titlein"),
+    );
+    // With nothing copied there is nothing to paste: the entries are grey.
+    click_bar(&mut harness, &grow);
+    right_click_bar(&mut harness, &grow);
+    let at = bar_center(&harness, &grow);
+    for entry in ["Paste actions", "Paste easing"] {
+        assert!(
+            menu_entry(&harness, entry, at)
+                .accesskit_node()
+                .is_disabled(),
+            "{entry}"
+        );
+    }
+    for entry in ["Copy actions", "Copy easing"] {
+        assert!(
+            !menu_entry(&harness, entry, at)
+                .accesskit_node()
+                .is_disabled(),
+            "{entry}"
+        );
+    }
+    // Copy the card's fade from its menu, and paste it from the menu of
+    // the dot's grow: onto the dot, at the playhead.
+    harness.key_press(Key::Escape);
+    harness.run();
+    right_click_bar(&mut harness, &fade);
+    let at = bar_center(&harness, &fade);
+    menu_entry(&harness, "Copy actions", at).click();
+    harness.run();
+    harness.state_mut().editor_mut().set_playhead(2200.0);
+    right_click_bar(&mut harness, &grow);
+    let at = bar_center(&harness, &grow);
+    menu_entry(&harness, "Paste actions", at).click();
+    harness.run();
+    let fades: Vec<_> = actions_of(&harness, "dot")
+        .into_iter()
+        .filter(|(_, ty, _)| *ty == NodeType::FadeIn)
+        .collect();
+    assert_eq!(fades.len(), 1);
+    assert_eq!(fades[0].2, (2200.0, 2700.0));
+
+    // The easing of the grow, given to the title's text animation.
+    let bounce = moshionly_core::Easing::Bounce { intensity: 70.0 };
+    harness
+        .state_mut()
+        .editor_mut()
+        .apply(
+            "Bounce",
+            &[moshionly_core::Edit::set(
+                "dotin",
+                "easing",
+                serde_json::to_value(bounce).unwrap(),
+            )],
+        )
+        .unwrap();
+    right_click_bar(&mut harness, &grow);
+    let at = bar_center(&harness, &grow);
+    menu_entry(&harness, "Copy easing", at).click();
+    harness.run();
+    right_click_bar(&mut harness, &text);
+    let at = bar_center(&harness, &text);
+    menu_entry(&harness, "Paste easing", at).click();
+    harness.run();
+    assert_eq!(easing_of(&harness, "titlein"), Some(bounce));
+    assert_eq!(
+        harness.state().editor().undo_label().as_deref(),
+        Some("Undo Paste easing")
+    );
+}
+
+#[test]
+fn easing_is_copied_and_pasted_with_the_buttons_and_the_shortcuts() {
+    let mut harness = demo();
+    let bounce = moshionly_core::Easing::Bounce { intensity: 70.0 };
+    harness
+        .state_mut()
+        .editor_mut()
+        .apply(
+            "Bounce",
+            &[moshionly_core::Edit::set(
+                "dotin",
+                "easing",
+                serde_json::to_value(bounce).unwrap(),
+            )],
+        )
+        .unwrap();
+    click_bar(&mut harness, &NodeId::from("dotin"));
+    // In the Animate tab's easing section: Paste is grey until something
+    // is copied, Copy puts the curve on the clipboard.
+    assert!(
+        harness
+            .get_by_label("Paste easing")
+            .accesskit_node()
+            .is_disabled()
+    );
+    harness.get_by_label("Copy easing").click();
+    harness.step();
+    let text = copied_text(&harness);
+    assert!(text.contains("\"moshionly\":\"easing\""), "{text}");
+    harness.run();
+    click_bar(&mut harness, &NodeId::from("cardslide"));
+    harness.get_by_label("Paste easing").click();
+    harness.run();
+    assert_eq!(easing_of(&harness, "cardslide"), Some(bounce));
+
+    // The shortcuts: ⌥⇧⌘C copies, ⌥⇧⌘V pastes.
+    let all = Modifiers::COMMAND | Modifiers::ALT | Modifiers::SHIFT;
+    harness.key_press_modifiers(all, Key::C);
+    harness.run();
+    click_bar(&mut harness, &NodeId::from("cardfade"));
+    assert_ne!(easing_of(&harness, "cardfade"), Some(bounce));
+    harness.key_press_modifiers(all, Key::V);
+    harness.run();
+    assert_eq!(easing_of(&harness, "cardfade"), Some(bounce));
+    // One undo puts the old easing back.
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    harness.run();
+    assert_ne!(easing_of(&harness, "cardfade"), Some(bounce));
+}
+
+/// Opens the main menu on its Edit commands (or leaves it open there).
+fn open_edit_menu(harness: &mut Harness<'_, Shell>) {
+    if harness.query_by_label("Edit").is_none() {
+        let menu = harness.get_by_label_contains("Main menu:").rect().center();
+        click(harness, menu);
+    }
+    let edit = harness.get_by_label("Edit").rect().center();
+    harness.hover_at(edit);
+    harness.run();
+}
+
+#[test]
+fn the_edit_menu_copies_the_actions_of_a_layer_and_pastes_them_onto_another() {
+    let mut harness = demo();
+    let names = [
+        "Copy actions",
+        "Paste actions",
+        "Copy easing",
+        "Paste easing",
+    ];
+    // Nothing is selected: nothing to copy, and nothing copied to paste.
+    open_edit_menu(&mut harness);
+    for name in names {
+        let entry = harness.get_by_label(name);
+        assert!(entry.accesskit_node().is_disabled(), "{name}");
+    }
+
+    // A layer with actions: they are copied from the menu.
+    harness
+        .state_mut()
+        .editor_mut()
+        .selection
+        .select(NodeId::from("card"));
+    harness.run();
+    open_edit_menu(&mut harness);
+    let enabled = |harness: &Harness<'_, Shell>, name: &str| {
+        !harness.get_by_label(name).accesskit_node().is_disabled()
+    };
+    assert!(enabled(&harness, "Copy actions"));
+    assert!(!enabled(&harness, "Paste actions"), "nothing copied yet");
+    harness.get_by_label("Copy actions").click();
+    harness.step();
+    let text = copied_text(&harness);
+    assert!(text.contains("\"moshionly\":\"actions\""));
+    assert!(text.contains("cardfade") && text.contains("cardslide"));
+    harness.run();
+
+    // The accent strip has none; the menu pastes both onto it.
+    harness
+        .state_mut()
+        .editor_mut()
+        .selection
+        .select(NodeId::from("accent"));
+    harness.run();
+    open_edit_menu(&mut harness);
+    assert!(enabled(&harness, "Paste actions"));
+    harness.get_by_label("Paste actions").click();
+    harness.run();
+    let on_accent: Vec<NodeType> = actions_of(&harness, "accent")
+        .into_iter()
+        .map(|(_, ty, _)| ty)
+        .collect();
+    assert_eq!(on_accent, [NodeType::FadeIn, NodeType::SlideIn]);
+}
+
+#[test]
+fn the_layers_menu_and_the_palette_have_the_commands_for_actions() {
+    let mut harness = demo();
+    // The layer list's menu, on a layer with actions.
+    let row = harness
+        .get_all_by_label("Card")
+        .find(|node| node.rect().center().x < 240.0)
+        .expect("the card's row in the layer list")
+        .rect()
+        .center();
+    harness.hover_at(row);
+    harness.event(egui::Event::PointerButton {
+        pos: row,
+        button: egui::PointerButton::Secondary,
+        pressed: true,
+        modifiers: Modifiers::NONE,
+    });
+    harness.event(egui::Event::PointerButton {
+        pos: row,
+        button: egui::PointerButton::Secondary,
+        pressed: false,
+        modifiers: Modifiers::NONE,
+    });
+    harness.run();
+    assert!(
+        !harness
+            .get_by_label("Copy actions")
+            .accesskit_node()
+            .is_disabled()
+    );
+    harness.get_by_label("Copy actions").click();
+    harness.step();
+    assert!(copied_text(&harness).contains("\"moshionly\":\"actions\""));
+    harness.run();
+
+    // The command palette finds all four by what they are called.
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::K);
+    harness.run();
+    harness.get_by_label("Search commands").type_text("easing");
+    harness.run();
+    for name in ["Copy easing", "Paste easing"] {
+        assert!(harness.query_by_label(name).is_some(), "{name}");
+    }
+    harness.get_by_label("Search commands").type_text(" paste");
+    harness.run();
+    assert!(harness.query_by_label("Copy easing").is_none());
+    assert!(harness.query_by_label("Paste easing").is_some());
+}
+
 #[test]
 fn dragging_on_the_canvas_while_animating_makes_a_move() {
     let mut harness = demo();

@@ -1633,3 +1633,255 @@ fn scene_rename() {
         save_render(&mut harness, "scene-rename", variant);
     }
 }
+
+/// Writes the part `area` (in points) of what `harness` shows as
+/// `<name>-<variant>.png`.
+fn save_crop(
+    harness: &mut egui_kittest::Harness<'_, Shell>,
+    name: &str,
+    variant: Variant,
+    area: egui::Rect,
+) {
+    let image = harness.render().expect("render snapshot");
+    let size = harness.ctx.content_rect().size();
+    assert_rendered(&image, size, variant);
+    let area = area.intersect(harness.ctx.content_rect());
+    let ppp = variant.pixels_per_point;
+    let crop = image::imageops::crop_imm(
+        &image,
+        (area.left() * ppp) as u32,
+        (area.top() * ppp) as u32,
+        (area.width() * ppp) as u32,
+        (area.height() * ppp) as u32,
+    )
+    .to_image();
+    let path = common::output_dir().join(format!("{name}-{}.png", variant.suffix()));
+    crop.save(&path).expect("write snapshot");
+    println!("wrote {}", path.display());
+}
+
+/// Selects `action` and brings its bar into view on the timeline. Returns
+/// the middle of the bar on screen.
+fn bar_of(harness: &mut egui_kittest::Harness<'_, Shell>, action: &str) -> egui::Pos2 {
+    use moshionly_core::NodeId;
+    let action = NodeId::from(action);
+    let layer = {
+        let node = harness.state().editor().document().get(&action).cloned();
+        node.and_then(|node| node.target().cloned())
+            .expect("an action on a layer")
+    };
+    harness.state_mut().inspector_mut().tab = InspectorTab::Animate;
+    let editor = harness.state_mut().editor_mut();
+    editor.selection.select(layer);
+    editor.set_actions([action.clone()]);
+    harness.run();
+    let shell = harness.state();
+    let artboard = shell.editor().artboard().unwrap().clone();
+    let groups = moshionly_app::editor::timeline::timeline_groups(
+        shell.editor().document(),
+        &artboard,
+        &Default::default(),
+    );
+    let shown = moshionly_app::timeline::rows(&groups);
+    let (row, bar) = shown
+        .iter()
+        .enumerate()
+        .find_map(|(index, row)| match *row {
+            moshionly_app::timeline::Row::Bar(g, b) if groups[g].bars[b].key == action.as_str() => {
+                Some((index, &groups[g].bars[b]))
+            }
+            _ => None,
+        })
+        .expect("the action has a bar");
+    let layout = shell.timeline_layout().expect("the timeline was drawn");
+    layout.bar_rect(row, bar.start, bar.end).center()
+}
+
+/// The Animate tab's easing section, with a curve copied: Paste easing is
+/// ready next to Copy easing.
+#[test]
+fn easing_copy_and_paste_buttons() {
+    use egui_kittest::kittest::{NodeT as _, Queryable as _};
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1440.0, 900.0);
+    for variant in Variant::ALL {
+        let mut harness = interactive(size, variant);
+        harness
+            .state_mut()
+            .editor_mut()
+            .apply(
+                "Bounce",
+                &[moshionly_core::Edit::set(
+                    "dotin",
+                    "easing",
+                    serde_json::json!({"type": "bounce", "intensity": 70}),
+                )],
+            )
+            .expect("the easing is set");
+        bar_of(&mut harness, "dotin");
+        // Copied with its shortcut, then another action is chosen.
+        let all = egui::Modifiers::COMMAND | egui::Modifiers::ALT | egui::Modifiers::SHIFT;
+        harness.key_press_modifiers(all, egui::Key::C);
+        harness.run();
+        bar_of(&mut harness, "titlein");
+        harness.hover_at(egui::pos2(size.x / 2.0, 120.0));
+        harness.run();
+        let copy = harness.get_by_label("Copy easing").rect();
+        let paste = harness.get_by_label("Paste easing").rect();
+        assert!(
+            !harness
+                .get_by_label("Paste easing")
+                .accesskit_node()
+                .is_disabled()
+        );
+        let right = paste.max.x + 16.0;
+        let area = egui::Rect::from_min_max(
+            egui::pos2(right - 320.0, copy.top() - 30.0),
+            egui::pos2(right, copy.bottom() + 190.0),
+        );
+        save_crop(&mut harness, "easing-copy-paste", variant, area);
+    }
+}
+
+/// The right-click menu of a timeline bar, with actions copied.
+#[test]
+fn timeline_bar_menu_with_copy_and_paste() {
+    use egui_kittest::kittest::Queryable as _;
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1440.0, 900.0);
+    for variant in Variant::ALL {
+        let mut harness = interactive(size, variant);
+        let at = bar_of(&mut harness, "cardfade");
+        harness.event(egui::Event::Copy);
+        harness.run();
+        let at_dot = bar_of(&mut harness, "dotin");
+        let _ = at;
+        harness.hover_at(at_dot);
+        for pressed in [true, false] {
+            harness.event(egui::Event::PointerButton {
+                pos: at_dot,
+                button: egui::PointerButton::Secondary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+        }
+        // The pointer rests away from the entries.
+        harness.hover_at(egui::pos2(size.x / 2.0, 300.0));
+        harness.run();
+        let area = ["Copy actions", "Play one after another"]
+            .into_iter()
+            .flat_map(|label| harness.get_all_by_label(label))
+            .map(|node| node.rect())
+            .reduce(egui::Rect::union)
+            .expect("the menu is open")
+            .expand(24.0);
+        save_crop(&mut harness, "timeline-bar-menu", variant, area);
+    }
+}
+
+/// The main menu's Edit commands, with the ones for actions and easing.
+#[test]
+fn edit_menu_with_actions_and_easing() {
+    use egui_kittest::kittest::Queryable as _;
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1440.0, 900.0);
+    for variant in Variant::ALL {
+        let mut harness = interactive(size, variant);
+        bar_of(&mut harness, "cardfade");
+        harness.event(egui::Event::Copy);
+        harness.run();
+        let menu = harness.get_by_label_contains("Main menu:").rect().center();
+        harness.hover_at(menu);
+        harness.drag_at(menu);
+        harness.drop_at(menu);
+        harness.run();
+        let edit = harness.get_by_label("Edit").rect().center();
+        harness.hover_at(edit);
+        harness.run();
+        // The pointer moves off the entries, so that none is lit.
+        harness.hover_at(egui::pos2(edit.x, edit.y - 80.0));
+        harness.run();
+        // The category column and the commands, from the first to the last
+        // row; other things on screen may share a name.
+        let area = ["Edit", "Cut", "Detach instance"]
+            .into_iter()
+            .filter_map(|label| {
+                harness
+                    .get_all_by_label(label)
+                    .map(|node| node.rect())
+                    .find(|rect| rect.center().x < 420.0 && rect.center().y > 20.0)
+            })
+            .reduce(egui::Rect::union)
+            .expect("the menu is open")
+            .expand(24.0);
+        save_crop(&mut harness, "edit-menu", variant, area);
+    }
+}
+
+/// The layer list's right-click menu on a layer that has actions, with
+/// actions copied.
+#[test]
+fn layers_menu_with_copy_and_paste_actions() {
+    use egui_kittest::kittest::Queryable as _;
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1440.0, 900.0);
+    for variant in Variant::ALL {
+        let mut harness = interactive(size, variant);
+        harness
+            .state_mut()
+            .editor_mut()
+            .selection
+            .select(moshionly_core::NodeId::from("card"));
+        harness.run();
+        let row = harness
+            .get_all_by_label("Card")
+            .map(|node| node.rect())
+            .find(|rect| rect.center().x < 240.0)
+            .expect("the card's row")
+            .center();
+        harness.hover_at(row);
+        for pressed in [true, false] {
+            harness.event(egui::Event::PointerButton {
+                pos: row,
+                button: egui::PointerButton::Secondary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+        }
+        harness.run();
+        harness.get_by_label("Copy actions").click();
+        harness.run();
+        // Opened again, with actions to paste.
+        harness.hover_at(row);
+        for pressed in [true, false] {
+            harness.event(egui::Event::PointerButton {
+                pos: row,
+                button: egui::PointerButton::Secondary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+        }
+        harness.hover_at(egui::pos2(size.x / 2.0, 300.0));
+        harness.run();
+        let area = ["Duplicate", "Delete"]
+            .into_iter()
+            .filter_map(|label| {
+                harness
+                    .get_all_by_label(label)
+                    .map(|node| node.rect())
+                    .find(|rect| rect.center().x < 500.0)
+            })
+            .reduce(egui::Rect::union)
+            .expect("the menu is open")
+            .expand(24.0);
+        save_crop(&mut harness, "layers-menu-actions", variant, area);
+    }
+}
