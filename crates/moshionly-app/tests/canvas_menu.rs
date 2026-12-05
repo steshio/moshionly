@@ -746,3 +746,27 @@ fn paste_here_off_every_scene_goes_into_the_nearest_scene() {
         (f64::from(rect.width() / 2.0), f64::from(rect.height()))
     );
 }
+
+#[test]
+fn paste_and_paste_here_say_so_when_nothing_was_copied() {
+    for line in ["Paste", "Paste here"] {
+        let mut harness = harness();
+        let at = on_card(&harness);
+        right_click(&mut harness, at);
+        let layers = harness.state().editor().document().len();
+        let before = undo_label(&harness);
+        assert!(
+            harness.query_by_label("Copy something first.").is_none(),
+            "{line}: said before it was asked"
+        );
+
+        choose(&mut harness, line);
+        assert!(
+            harness.query_by_label("Copy something first.").is_some(),
+            "{line} did nothing and said nothing"
+        );
+        assert_eq!(harness.state().editor().document().len(), layers);
+        assert_eq!(undo_label(&harness), before, "{line} changed nothing");
+        assert!(!listed(&harness, "Cut"), "the menu closed");
+    }
+}

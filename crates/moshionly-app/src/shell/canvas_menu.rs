@@ -382,8 +382,10 @@ mod tests {
 
     #[test]
     fn every_line_that_can_be_greyed_out_says_why() {
-        // These never are: Paste says so itself when there is nothing to
-        // paste, and Export opens a dialog that does.
+        // These never are: Paste and Paste here say "Copy something first."
+        // in a message when there is nothing to paste (the system's
+        // clipboard may hold a design the app cannot see until it is
+        // pasted), and Export opens a dialog that explains itself.
         let always_on = [CommandId::Paste, CommandId::PasteHere, CommandId::Export];
         let mut registry = CommandRegistry::new();
         super::super::edit_commands::explain_edit_commands(&mut registry);

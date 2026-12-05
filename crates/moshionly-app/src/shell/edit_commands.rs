@@ -80,6 +80,9 @@ impl Shell {
     /// point of it: layers outside a scene are not drawn.
     fn paste(&mut self, text: Option<&str>, at: Option<Pos2>) {
         let Some(text) = text else {
+            // Nothing was copied in the app, and the system's clipboard has
+            // nothing for it: a menu line that did nothing would look broken.
+            self.toasts.push(Toast::info(NOTHING_COPIED));
             return;
         };
         // A design copied with the Figma plugin's Copy button is added at
@@ -334,6 +337,9 @@ fn is_group(document: &Document, id: &NodeId) -> bool {
         .get(id)
         .is_some_and(|node| matches!(node.node_type(), NodeType::Group | NodeType::MaskGroup))
 }
+
+/// What is said when Paste or Paste here finds nothing to paste.
+const NOTHING_COPIED: &str = "Copy something first.";
 
 /// What is said when a pasted instance of a main component, which cannot
 /// show inside that main, is put next to it instead.
