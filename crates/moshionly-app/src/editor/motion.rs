@@ -18,9 +18,11 @@
 //! its moves and slides, for drawing on the canvas.
 
 use egui::{Modifiers, Pos2, Vec2};
-use moshionly_core::eval::{Property, PropertyValue, value_at};
+use moshionly_core::eval::{Property, PropertyValue, duration_of, value_at};
 use moshionly_core::model::NodeData;
-use moshionly_core::{Affine, Document, Edit, EditError, Family, NodeId, NodeType, Point, build};
+use moshionly_core::{
+    Affine, Document, Edit, EditError, Family, Node, NodeId, NodeType, Point, build,
+};
 use serde_json::json;
 
 use super::Editor;
@@ -236,16 +238,27 @@ impl Editor {
     /// canvas. `None` when nothing moves it.
     pub fn motion_path(&self, layer: &NodeId) -> Option<MotionPath> {
         let document = &self.document;
-        let spans: Vec<(f64, f64)> = document
+        let moving: Vec<&Node> = document
             .animations_targeting(layer)
             .into_iter()
             .filter(|node| moves_layer(node.node_type()))
-            .filter_map(|node| node.data.span())
             .collect();
+        // The first play of each is what the stops mark and can be dragged.
+        let spans: Vec<(f64, f64)> = moving.iter().filter_map(|node| node.data.span()).collect();
         let first = spans.iter().map(|(start, _)| *start).reduce(f64::min)?;
-        let last = spans.iter().map(|(_, end)| *end).reduce(f64::max)?;
         let item = Item::of(document, layer)?;
         let artboard = document.artboard_of(layer)?;
+        let scene = duration_of(document, &artboard.id).unwrap_or(0.0);
+        // The path goes on to the end of the last play, or for a loop to the
+        // end of the scene; plays after the scene ends are not seen.
+        let last = moving
+            .iter()
+            .filter_map(|node| {
+                let (_, end) = node.data.span()?;
+                let plays = node.data.timing()?.last_end().unwrap_or(scene);
+                Some(plays.min(scene).max(end))
+            })
+            .reduce(f64::max)?;
         let origin = artboard.layer().map_or((0.0, 0.0), |a| (a.x, a.y));
         let number = |property, time| match value_at(document, layer, property, time) {
             Some(PropertyValue::Number(n)) => Some(n),
@@ -486,5 +499,46 @@ mod tests {
         assert_eq!(path.stops, [pos2(725.0, 125.0), pos2(825.0, 175.0)]);
         assert!(path.points.len() > 40);
         assert_eq!(editor.motion_paths().len(), 1);
+    }
+
+    #[test]
+    fn a_move_that_repeats_draws_its_path_to_the_end_of_its_last_play() {
+        let mut editor = editor();
+        editor.selection.select(id("loose"));
+        let action = editor.add_actions(NodeType::Move, 0.0).unwrap()[0].clone();
+        let set = |editor: &mut Editor, fields: [(&str, serde_json::Value); 2]| {
+            editor
+                .apply("Set", &[Edit::update(action.clone(), fields)])
+                .unwrap();
+            editor.motion_path(&id("loose")).unwrap()
+        };
+        // The loose rect's centre starts at (725, 125); each play goes 100
+        // across and 50 down, and the next picks up where it ended.
+        let to = json!({"x": 100, "y": 50});
+        let path = set(&mut editor, [("to", to.clone()), ("repeat", json!(3))]);
+        assert_eq!(path.points.first(), Some(&pos2(725.0, 125.0)));
+        assert_eq!(path.points.last(), Some(&pos2(1025.0, 275.0)));
+        // The stops are those of the first play, where its end can be dragged.
+        assert_eq!(path.stops, [pos2(725.0, 125.0), pos2(825.0, 175.0)]);
+
+        // Back and forth ends where the third play does, on the same line.
+        let path = set(
+            &mut editor,
+            [("alternate", json!(true)), ("repeat", json!(3))],
+        );
+        assert_eq!(path.points.last(), Some(&pos2(825.0, 175.0)));
+
+        // A loop that carries on goes to the end of the scene (a move of
+        // 800 ms starts over five times in four seconds), and no further.
+        let path = set(
+            &mut editor,
+            [("alternate", json!(false)), ("repeat", json!("forever"))],
+        );
+        let scene = moshionly_core::eval::duration_of(editor.document(), &id("ab")).unwrap();
+        let plays = (scene / 800.0) as f32;
+        assert_eq!(
+            path.points.last(),
+            Some(&pos2(725.0 + 100.0 * plays, 125.0 + 50.0 * plays))
+        );
     }
 }
