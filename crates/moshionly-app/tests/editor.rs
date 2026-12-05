@@ -1980,6 +1980,129 @@ fn colours_menus_and_sliders_show_mixed_values_too() {
     assert_eq!(stroke("raised"), None);
 }
 
+/// A line from (100, 100) to (200, 100) in the demo's artboard, selected.
+fn with_a_selected_line(harness: &mut Harness<'_, Shell>) -> NodeId {
+    let editor = harness.state_mut().editor_mut();
+    let artboard = editor.artboard_at(pos2(100.0, 100.0)).unwrap();
+    let id = editor
+        .add_line(
+            moshionly_app::shell::Tool::Line,
+            pos2(100.0, 100.0),
+            pos2(200.0, 100.0),
+            Some(&artboard),
+        )
+        .unwrap();
+    editor.selection.select(id.clone());
+    harness.run();
+    id
+}
+
+#[test]
+fn a_selected_line_has_a_length_and_an_angle_instead_of_a_size() {
+    let mut harness = harness();
+    let id = with_a_selected_line(&mut harness);
+    for gone in ["Width", "Height", "Rotation"] {
+        assert!(harness.query_by_label(gone).is_none(), "{gone}");
+    }
+    let number = |harness: &Harness<'_, Shell>, name: &str| {
+        field(harness, name).accesskit_node().numeric_value()
+    };
+    assert_eq!(number(&harness, "Length"), Some(100.0));
+    assert_eq!(number(&harness, "Angle"), Some(0.0));
+
+    // Typing a length moves the end and keeps the start and the angle.
+    type_into(&mut harness, "Length", "250");
+    let line = harness.state().editor().line_ends(&id).unwrap();
+    assert_eq!(line.start, pos2(100.0, 100.0));
+    assert_eq!(line.length(), 250.0);
+    assert_eq!(number(&harness, "Length"), Some(250.0));
+    // Typing an angle turns the line about its start.
+    type_into(&mut harness, "Angle", "90");
+    let line = harness.state().editor().line_ends(&id).unwrap();
+    assert_eq!(line.start, pos2(100.0, 100.0));
+    assert!((line.end - pos2(100.0, 350.0)).length() < 0.01, "{line:?}");
+    assert_eq!(number(&harness, "Angle"), Some(90.0));
+    assert_eq!(
+        harness.state().editor().undo_label().as_deref(),
+        Some("Undo Change angle")
+    );
+
+    // Other layers keep their width, height and rotation.
+    harness
+        .state_mut()
+        .editor_mut()
+        .selection
+        .select(NodeId::from("title"));
+    harness.run();
+    assert!(harness.query_by_label("Rotation").is_some());
+    assert!(harness.query_by_label("Length").is_none());
+}
+
+#[test]
+fn the_stroke_of_an_open_path_has_a_start_and_an_end_style_that_can_be_swapped() {
+    use moshionly_core::model::EndStyle;
+
+    let mut harness = harness();
+    let id = with_a_selected_line(&mut harness);
+    let styles = |harness: &Harness<'_, Shell>| {
+        let document = harness.state().editor().document().clone();
+        let stroke = document.get(&id).unwrap().data.stroke().cloned().unwrap();
+        (stroke.start_style, stroke.end_style)
+    };
+    assert_eq!(styles(&harness), (EndStyle::None, EndStyle::None));
+
+    // Choose from the end's menu.
+    harness
+        .get_by_label("End of the line: None")
+        .click_accesskit();
+    harness.run();
+    harness.get_by_label("Triangle arrow").click_accesskit();
+    harness.run();
+    assert_eq!(styles(&harness), (EndStyle::None, EndStyle::TriangleArrow));
+    harness
+        .get_by_label("Start of the line: None")
+        .click_accesskit();
+    harness.run();
+    harness.get_by_label("Circle").click_accesskit();
+    harness.run();
+    assert_eq!(
+        styles(&harness),
+        (EndStyle::Circle, EndStyle::TriangleArrow)
+    );
+
+    // Swapping turns the arrow round, in one undo step.
+    harness.get_by_label("Swap start and end").click_accesskit();
+    harness.run();
+    assert_eq!(
+        styles(&harness),
+        (EndStyle::TriangleArrow, EndStyle::Circle)
+    );
+    assert_eq!(
+        harness.state().editor().undo_label().as_deref(),
+        Some("Undo Swap line ends")
+    );
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    harness.run();
+    assert_eq!(
+        styles(&harness),
+        (EndStyle::Circle, EndStyle::TriangleArrow)
+    );
+
+    // A closed shape has no ends to style.
+    harness
+        .state_mut()
+        .editor_mut()
+        .selection
+        .select(NodeId::from("title"));
+    harness.run();
+    assert!(harness.query_by_label("Swap start and end").is_none());
+    assert!(
+        harness
+            .query_by_label_contains("Start of the line")
+            .is_none()
+    );
+}
+
 /// The box a layer is drawn in on the canvas, as an upright rectangle.
 fn drawn(harness: &mut Harness<'_, Shell>, id: &str) -> egui::Rect {
     harness

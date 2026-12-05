@@ -14,7 +14,7 @@ use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_4};
 
 use egui::{Pos2, Vec2, pos2, vec2};
 use moshionly_core::model::{EndStyle, LayerProps, NodeData, PathData, PathLayer, Stroke};
-use moshionly_core::{Affine, Color, Edit, EditError, NodeId, Point, build};
+use moshionly_core::{Affine, Color, Document, Edit, EditError, NodeId, Point, build};
 use serde_json::{Value, json};
 
 use super::Editor;
@@ -170,34 +170,66 @@ pub fn line_edit(item: &Item, start: Pos2, end: Pos2) -> Edit {
     )
 }
 
+/// Where the ends of line `id` of `document` are on the canvas, when it is
+/// one.
+pub fn line_ends_in(document: &Document, id: &NodeId) -> Option<LineEnds> {
+    let node = document.get(id)?;
+    let NodeData::Path(path) = &node.data else {
+        return None;
+    };
+    let [first, last] = line_anchors(&path.path)?;
+    let item = Item::of(document, id)?;
+    let layer = Affine::layer(
+        item.x,
+        item.y,
+        item.width,
+        item.height,
+        item.rotation,
+        item.scale,
+    );
+    let on_canvas = |unit: [f64; 2]| {
+        let at = item
+            .parent
+            .apply(layer.apply(Point::new(unit[0] * item.width, unit[1] * item.height)));
+        pos2((at.x + item.origin.x) as f32, (at.y + item.origin.y) as f32)
+    };
+    Some(LineEnds {
+        id: id.clone(),
+        start: on_canvas(first),
+        end: on_canvas(last),
+    })
+}
+
+/// The edit that gives line `id` of `document` the length `length`,
+/// keeping its start and its angle.
+pub fn length_edit(document: &Document, id: &NodeId, length: f64) -> Option<Edit> {
+    let line = line_ends_in(document, id)?;
+    let angle = line.angle().to_radians();
+    let along = vec2(angle.cos() as f32, angle.sin() as f32) * length.max(0.0) as f32;
+    Some(line_edit(
+        &Item::of(document, id)?,
+        line.start,
+        line.start + along,
+    ))
+}
+
+/// The edit that turns line `id` of `document` about its start to point at
+/// `angle` degrees, keeping its length.
+pub fn angle_edit(document: &Document, id: &NodeId, angle: f64) -> Option<Edit> {
+    let line = line_ends_in(document, id)?;
+    let angle = angle.to_radians();
+    let along = vec2(angle.cos() as f32, angle.sin() as f32) * line.length() as f32;
+    Some(line_edit(
+        &Item::of(document, id)?,
+        line.start,
+        line.start + along,
+    ))
+}
+
 impl Editor {
     /// Where the ends of line `id` are on the canvas, when it is one.
     pub fn line_ends(&self, id: &NodeId) -> Option<LineEnds> {
-        let node = self.document.get(id)?;
-        let NodeData::Path(path) = &node.data else {
-            return None;
-        };
-        let [first, last] = line_anchors(&path.path)?;
-        let item = Item::of(&self.document, id)?;
-        let layer = Affine::layer(
-            item.x,
-            item.y,
-            item.width,
-            item.height,
-            item.rotation,
-            item.scale,
-        );
-        let on_canvas = |unit: [f64; 2]| {
-            let at = item
-                .parent
-                .apply(layer.apply(Point::new(unit[0] * item.width, unit[1] * item.height)));
-            pos2((at.x + item.origin.x) as f32, (at.y + item.origin.y) as f32)
-        };
-        Some(LineEnds {
-            id: id.clone(),
-            start: on_canvas(first),
-            end: on_canvas(last),
-        })
+        line_ends_in(&self.document, id)
     }
 
     /// The line that is selected alone, if one is and it can be changed:
@@ -231,9 +263,8 @@ impl Editor {
         let Some(line) = self.selected_line() else {
             return Ok(false);
         };
-        let angle = line.angle().to_radians();
-        let along = vec2(angle.cos() as f32, angle.sin() as f32) * length.max(0.0) as f32;
-        self.set_line(&line.id, line.start, line.start + along, "Change length")
+        let edit = length_edit(&self.document, &line.id, length);
+        self.apply("Change length", &edit.into_iter().collect::<Vec<_>>())
     }
 
     /// Turns the selected line about its start to point at `angle` degrees
@@ -242,9 +273,8 @@ impl Editor {
         let Some(line) = self.selected_line() else {
             return Ok(false);
         };
-        let angle = angle.to_radians();
-        let along = vec2(angle.cos() as f32, angle.sin() as f32) * line.length() as f32;
-        self.set_line(&line.id, line.start, line.start + along, "Change angle")
+        let edit = angle_edit(&self.document, &line.id, angle);
+        self.apply("Change angle", &edit.into_iter().collect::<Vec<_>>())
     }
 
     /// Adds a line or an arrow from `start` to `end` on the canvas, into

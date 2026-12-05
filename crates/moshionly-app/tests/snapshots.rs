@@ -982,6 +982,69 @@ fn effects() {
     }
 }
 
+/// Lines and arrows: an arrow selected with its two end handles, its length
+/// and angle in the Design panel and its start and end styles under Stroke,
+/// beside an arrow with an open head and a dot at its start.
+#[test]
+fn arrows() {
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1440.0, 1100.0);
+    for variant in Variant::ALL {
+        let mut shell = demo_shell();
+        let editor = shell.editor_mut();
+        let artboard = editor.artboard_at(egui::pos2(100.0, 100.0)).unwrap();
+        let mut draw = |tool, from: (f32, f32), to: (f32, f32)| {
+            editor
+                .add_line(
+                    tool,
+                    egui::pos2(from.0, from.1),
+                    egui::pos2(to.0, to.1),
+                    Some(&artboard),
+                )
+                .expect("the line is drawn")
+        };
+        let main = draw(
+            moshionly_app::shell::Tool::Arrow,
+            (120.0, 700.0),
+            (520.0, 560.0),
+        );
+        let open = draw(
+            moshionly_app::shell::Tool::Line,
+            (120.0, 820.0),
+            (520.0, 820.0),
+        );
+        let style = |id: &moshionly_core::NodeId, stroke: serde_json::Value| {
+            moshionly_core::Edit::set(id.clone(), "stroke", stroke)
+        };
+        editor
+            .apply(
+                "Style the arrows",
+                &[
+                    style(
+                        &main,
+                        serde_json::json!({ "paint": "#0D99FF", "width": 6, "start_style": "circle" }),
+                    ),
+                    style(
+                        &open,
+                        serde_json::json!({
+                            "paint": "#E17055", "width": 4,
+                            "start_style": "diamond", "end_style": "line_arrow"
+                        }),
+                    ),
+                ],
+            )
+            .expect("the arrows are styled");
+        editor.selection.select(main);
+        let (path, image) = snapshot("arrows", size, variant, move |ui| {
+            shell.show(ui);
+        });
+        assert_rendered(&image, size, variant);
+        println!("wrote {}", path.display());
+    }
+}
+
 /// Made-up video frames, so the snapshot needs no `ffmpeg`: an evening
 /// gradient whose light drifts with the moment of the file.
 struct FakeFrames;

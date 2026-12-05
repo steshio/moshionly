@@ -6,8 +6,8 @@
 use egui::Ui;
 use moshionly_core::build::instances_follow_mains;
 use moshionly_core::model::{
-    BlendMode, DirectionalBlur, Glow, Gradient, GradientStop, LayerProps, LinearGradient, NodeData,
-    Noise, Paint, RadialGradient, Shadow, Stroke, StrokePosition,
+    BlendMode, DirectionalBlur, EndStyle, Glow, Gradient, GradientStop, LayerProps, LinearGradient,
+    NodeData, Noise, Paint, RadialGradient, Shadow, Stroke, StrokePosition,
 };
 use moshionly_core::{Color, Edit, Node, NodeId, NodeType, schema};
 use serde_json::{Value, json};
@@ -20,6 +20,7 @@ use crate::{
             Inspected, Shared, artboard_of, resize_all, set_all, shared, stretch_contents, text_of,
             tidy,
         },
+        line::{angle_edit, length_edit},
         settle::{Frame, is_auto_sized, settle_edit},
     },
     theme::icons,
@@ -80,6 +81,24 @@ const POSITIONS: [(StrokePosition, &str); 3] = [
     (StrokePosition::Center, "Center"),
     (StrokePosition::Outside, "Outside"),
 ];
+
+/// What is drawn at an end of an open path, with its name.
+const END_STYLES: [(EndStyle, &str); 7] = [
+    (EndStyle::None, "None"),
+    (EndStyle::LineArrow, "Line arrow"),
+    (EndStyle::TriangleArrow, "Triangle arrow"),
+    (EndStyle::ReversedTriangle, "Reversed triangle"),
+    (EndStyle::Circle, "Circle"),
+    (EndStyle::Square, "Square"),
+    (EndStyle::Diamond, "Diamond"),
+];
+
+/// Whether `node` is a path with a piece that has two ends: the layers
+/// whose strokes have a start and an end style.
+fn is_open_path(node: &Node) -> bool {
+    matches!(&node.data, NodeData::Path(path)
+        if path.path.subpaths.iter().any(|piece| !piece.closed && piece.anchors.len() >= 2))
+}
 
 /// The grey a new fill starts with.
 const NEW_FILL: Color = Color::rgb(0xD9, 0xD9, 0xD9);
@@ -267,6 +286,8 @@ enum Field {
     Height,
     Rotation,
     Radius,
+    Length,
+    Angle,
 }
 
 /// Position, size, rotation and corner radius.
@@ -315,6 +336,11 @@ fn layout_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspected<'_>) {
         }
         other => crate::editor::inspect::Shared::Mixed(other.value()[0]),
     });
+    // A line has a length and an angle in place of a size and a turn.
+    let line = match ids.as_slice() {
+        [id] => bind.editor.line_ends(id),
+        _ => None,
+    };
     let keep = bind.state.keep_proportions;
     let mut open = bind.state.open.layout;
     let mut fields: Vec<(NumericResponse, f64, Field)> = Vec::new();
@@ -339,43 +365,63 @@ fn layout_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspected<'_>) {
             });
             fields.extend(first.take().map(|(r, v)| (r, v, Field::X)));
             fields.extend(second.take().map(|(r, v)| (r, v, Field::Y)));
-            control_row(ui, |ui| {
-                pair(
-                    ui,
-                    |ui| first = Some(numeric(ui, &w, "Width", |f| size(f, "W"))),
-                    |ui| second = Some(numeric(ui, &h, "Height", |f| size(f, "H"))),
-                );
-            });
-            fields.extend(first.take().map(|(r, v)| (r, v, Field::Width)));
-            fields.extend(second.take().map(|(r, v)| (r, v, Field::Height)));
-            control_row(ui, |ui| {
-                pair(
-                    ui,
-                    |ui| {
-                        if let Some(rotation) = &rotation {
-                            first = Some(numeric(ui, rotation, "Rotation", |f| {
+            if let Some(line) = &line {
+                control_row(ui, |ui| {
+                    pair(
+                        ui,
+                        |ui| {
+                            let length = Shared::Same(tidy(line.length()));
+                            first = Some(numeric(ui, &length, "Length", |f| size(f, "L")));
+                        },
+                        |ui| {
+                            let angle = Shared::Same(tidy(line.angle()));
+                            second = Some(numeric(ui, &angle, "Angle", |f| {
                                 f.icon(icons::ANGLE).unit("°")
                             }));
-                        }
-                    },
-                    |ui| {
-                        let icon = if keep {
-                            icons::LINK_SIMPLE
-                        } else {
-                            icons::LINK_SIMPLE_BREAK
-                        };
-                        let tip = if keep {
-                            "Width and height change together"
-                        } else {
-                            "Keep proportions"
-                        };
-                        flip_keep = ui
-                            .add(IconButton::new(icon).selected(keep).tooltip(tip))
-                            .clicked();
-                    },
-                );
-            });
-            fields.extend(first.take().map(|(r, v)| (r, v, Field::Rotation)));
+                        },
+                    );
+                });
+                fields.extend(first.take().map(|(r, v)| (r, v, Field::Length)));
+                fields.extend(second.take().map(|(r, v)| (r, v, Field::Angle)));
+            } else {
+                control_row(ui, |ui| {
+                    pair(
+                        ui,
+                        |ui| first = Some(numeric(ui, &w, "Width", |f| size(f, "W"))),
+                        |ui| second = Some(numeric(ui, &h, "Height", |f| size(f, "H"))),
+                    );
+                });
+                fields.extend(first.take().map(|(r, v)| (r, v, Field::Width)));
+                fields.extend(second.take().map(|(r, v)| (r, v, Field::Height)));
+                control_row(ui, |ui| {
+                    pair(
+                        ui,
+                        |ui| {
+                            if let Some(rotation) = &rotation {
+                                first = Some(numeric(ui, rotation, "Rotation", |f| {
+                                    f.icon(icons::ANGLE).unit("°")
+                                }));
+                            }
+                        },
+                        |ui| {
+                            let icon = if keep {
+                                icons::LINK_SIMPLE
+                            } else {
+                                icons::LINK_SIMPLE_BREAK
+                            };
+                            let tip = if keep {
+                                "Width and height change together"
+                            } else {
+                                "Keep proportions"
+                            };
+                            flip_keep = ui
+                                .add(IconButton::new(icon).selected(keep).tooltip(tip))
+                                .clicked();
+                        },
+                    );
+                });
+                fields.extend(first.take().map(|(r, v)| (r, v, Field::Rotation)));
+            }
             if let Some(radius) = &radius {
                 control_row(ui, |ui| {
                     pair(
@@ -440,6 +486,28 @@ fn layout_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspected<'_>) {
             Field::Radius => bind.field(&response, "Change corner radius", || {
                 set_all(&rounded, "corner_radius", tidy(value.max(0.0)))
             }),
+            // From the line as it was when the change began, so that a
+            // length scrubbed through nothing keeps its angle.
+            Field::Length | Field::Angle => {
+                let began = bind.began();
+                let angle = matches!(field, Field::Angle);
+                bind.field(
+                    &response,
+                    if angle {
+                        "Change angle"
+                    } else {
+                        "Change length"
+                    },
+                    || {
+                        let edit = match (ids.first(), angle) {
+                            (Some(id), true) => angle_edit(&began, id, value),
+                            (Some(id), false) => length_edit(&began, id, value),
+                            (None, _) => None,
+                        };
+                        edit.into_iter().collect()
+                    },
+                );
+            }
         }
     }
 }
@@ -872,6 +940,9 @@ enum StrokeChange {
     Color(ColorResponse, Rgba),
     Width(NumericResponse, f64),
     Position(StrokePosition),
+    Start(EndStyle),
+    End(EndStyle),
+    Swap,
 }
 
 /// The outline of shapes, text, groups and images.
@@ -906,6 +977,33 @@ fn stroke_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspected<'_>) {
     let colors = inspected.read(|node| node.data.stroke()?.paint.as_solid());
     let positions = inspected.read(|node| node.data.stroke().map(|s| s.position));
     let widths = inspected.number(|node| node.data.stroke().map(|s| s.width));
+    // The start and end styles belong to the open paths among them.
+    let open_paths = inspected.ids_where(|node| node.data.stroke().is_some() && is_open_path(node));
+    let ends = |end: fn(&Stroke) -> EndStyle| {
+        inspected.read(|node| {
+            is_open_path(node)
+                .then(|| node.data.stroke().map(end))
+                .flatten()
+        })
+    };
+    let starts = ends(|stroke| stroke.start_style);
+    let finishes = ends(|stroke| stroke.end_style);
+    let swapped: Vec<Edit> = inspected
+        .nodes()
+        .iter()
+        .filter(|node| open_paths.contains(&node.id))
+        .filter_map(|node| {
+            let stroke = node.data.stroke()?;
+            Some(Edit::set(
+                node.id.clone(),
+                "stroke",
+                json!({
+                    "start_style": value_of(&stroke.end_style),
+                    "end_style": value_of(&stroke.start_style),
+                }),
+            ))
+        })
+        .collect();
     let mut changes: Vec<StrokeChange> = Vec::new();
     let mut toggled = None;
     let mut open = bind.state.open.stroke;
@@ -960,6 +1058,9 @@ fn stroke_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspected<'_>) {
                     changes.push(StrokeChange::Position(position));
                 }
             });
+            if let (Some(starts), Some(finishes)) = (&starts, &finishes) {
+                end_rows(ui, starts, finishes, &mut changes);
+            }
         },
     );
     bind.state.open.stroke = open;
@@ -991,8 +1092,71 @@ fn stroke_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspected<'_>) {
                     json!({ "position": value_of(&position) }),
                 ),
             ),
+            StrokeChange::Start(style) => bind.apply(
+                "Change line start",
+                &set_all(
+                    &open_paths,
+                    "stroke",
+                    json!({ "start_style": value_of(&style) }),
+                ),
+            ),
+            StrokeChange::End(style) => bind.apply(
+                "Change line end",
+                &set_all(
+                    &open_paths,
+                    "stroke",
+                    json!({ "end_style": value_of(&style) }),
+                ),
+            ),
+            StrokeChange::Swap => bind.apply("Swap line ends", &swapped),
         }
     }
+}
+
+/// The rows for what is drawn at the start and at the end of open paths,
+/// with a button that swaps them.
+fn end_rows(
+    ui: &mut Ui,
+    starts: &Shared<EndStyle>,
+    finishes: &Shared<EndStyle>,
+    changes: &mut Vec<StrokeChange>,
+) {
+    let theme = crate::theme::Theme::of(ui);
+    let room = |ui: &Ui| (ui.available_width() - theme.size.control - theme.space.md).max(0.0);
+    let mut start = *starts.value();
+    property_row(ui, "Start", |ui| {
+        let width = room(ui);
+        if Dropdown::new(&mut start, "Start of the line", &END_STYLES)
+            .mixed(starts.is_mixed())
+            .width(width)
+            .show(ui)
+            .changed()
+        {
+            changes.push(StrokeChange::Start(start));
+        }
+        if ui
+            .add(
+                IconButton::new(icons::ARROWS_HORIZONTAL)
+                    .dimmed(true)
+                    .tooltip("Swap start and end"),
+            )
+            .clicked()
+        {
+            changes.push(StrokeChange::Swap);
+        }
+    });
+    let mut end = *finishes.value();
+    property_row(ui, "End", |ui| {
+        let width = room(ui);
+        if Dropdown::new(&mut end, "End of the line", &END_STYLES)
+            .mixed(finishes.is_mixed())
+            .width(width)
+            .show(ui)
+            .changed()
+        {
+            changes.push(StrokeChange::End(end));
+        }
+    });
 }
 
 /// A change to one of the selected layers' effects.
