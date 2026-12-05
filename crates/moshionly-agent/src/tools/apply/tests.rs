@@ -40,17 +40,30 @@ fn created_id(result: &Value, temp: &str) -> String {
         .to_owned()
 }
 
+/// The first JSON object that follows `after` in the agent guide: the
+/// example it gives, so a test applies what a model would copy.
+fn guide_example(after: &str) -> Value {
+    let guide = crate::guide::GUIDE;
+    let at = guide
+        .find(after)
+        .unwrap_or_else(|| panic!("the guide has no {after:?}"))
+        + after.len();
+    serde_json::Deserializer::from_str(&guide[at..])
+        .into_iter::<Value>()
+        .next()
+        .expect("the guide has an example after it")
+        .unwrap_or_else(|error| panic!("the guide's example is not JSON: {error}"))
+}
+
 #[test]
 fn an_arrow_is_a_path_of_two_anchors_with_an_end_style_as_the_guide_shows() {
     let tools = demo_tools();
+    let node = guide_example("a flat arrow 300 px long is add ");
+    assert_eq!(node["type"], "path", "{node}");
+    assert_eq!(node["stroke"]["end_style"], "triangle_arrow", "{node}");
     let result = apply(
         &tools,
-        json!([
-            { "op": "add", "temp_id": "arrow", "parent": "scene",
-              "node": { "type": "path", "x": 100, "y": 200, "width": 300, "height": 1,
-                        "path": { "subpaths": [{ "anchors": [{ "point": [0, 0] }, { "point": [1, 0] }] }] },
-                        "stroke": { "width": 4, "end_style": "triangle_arrow" } } },
-        ]),
+        json!([{ "op": "add", "temp_id": "arrow", "parent": "scene", "node": node }]),
     );
     assert_eq!(result["applied"], 1, "{result}");
     let arrow = created_id(&result, "arrow");
