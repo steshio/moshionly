@@ -233,10 +233,9 @@ impl Shell {
     /// is the mask, and shows the others only where it is opaque.
     fn use_as_mask(&mut self) {
         let document = std::sync::Arc::clone(self.editor.document());
-        let ids = mask_layers(&document, self.editor.selection.ids());
-        // A mask with nothing to mask is not a mask; the command is greyed
-        // out then, and this keeps a stray call from making one.
-        if ids.len() > 1
+        // When the command is greyed out this finds nothing to do too, so a
+        // stray call cannot make a mask of what is no use to it.
+        if let Ok(ids) = mask_plan(&document, self.editor.selection.ids())
             && let Some(group) = self.make_group(&ids, GroupKind::Mask, "Use as mask")
         {
             // Opened, so that the layers panel shows which layer is the mask.
@@ -414,6 +413,30 @@ fn mask_layers(document: &Document, selected: &[NodeId]) -> Vec<NodeId> {
             at.map_or(top, |at| siblings[at..].to_vec())
         }
         _ => top,
+    }
+}
+
+/// The layers Use as mask makes a mask group of for the selection, or what
+/// to tell the person when it cannot run.
+fn mask_plan(document: &Document, selected: &[NodeId]) -> Result<Vec<NodeId>, &'static str> {
+    let layers = mask_layers(document, selected);
+    // A layer that already is the mask of its group would be taken out of
+    // it: the new group becomes that group's mask, and when it takes all
+    // the layers of the group, nothing is left for it to mask and the whole
+    // group stops showing.
+    if layers.iter().any(|id| is_mask(document, id)) {
+        return Err(if selected.len() == 1 {
+            ALREADY_A_MASK
+        } else {
+            A_SELECTED_LAYER_IS_A_MASK
+        });
+    }
+    match layers.as_slice() {
+        [_, _, ..] => Ok(layers),
+        // One layer with nothing in front of it has nothing to mask: say
+        // so, rather than the general advice.
+        [_] if selected.len() == 1 => Err(NOTHING_TO_MASK),
+        _ => Err(SELECT_A_MASK),
     }
 }
 
@@ -667,16 +690,9 @@ pub(super) fn enable_edit_commands(registry: &mut CommandRegistry, editor: &Edit
         CommandId::Ungroup,
         ids.iter().any(|id| is_group(document, id)),
     );
-    let masked = mask_layers(document, ids);
-    registry.set_enabled(CommandId::UseAsMask, masked.len() > 1);
-    // One layer with nothing in front of it has nothing to mask: say so,
-    // rather than the general advice.
-    let lonely = ids.len() == 1 && masked.len() == 1;
-    let reason = if lonely {
-        NOTHING_TO_MASK
-    } else {
-        SELECT_A_MASK
-    };
+    let mask = mask_plan(document, ids);
+    registry.set_enabled(CommandId::UseAsMask, mask.is_ok());
+    let reason = mask.err().unwrap_or(SELECT_A_MASK);
     registry.set_disabled_reason(CommandId::UseAsMask, Some(reason.to_owned()));
     registry.set_enabled(
         CommandId::RemoveMask,
@@ -686,6 +702,13 @@ pub(super) fn enable_edit_commands(registry: &mut CommandRegistry, editor: &Edit
 
 /// Why Use as mask cannot run for a selection of no use to it.
 const SELECT_A_MASK: &str = "Select the shape to use as the mask and the layers it should mask.";
+
+/// Why Use as mask cannot run for a layer that already is a mask.
+const ALREADY_A_MASK: &str = "This layer is already a mask. Use Remove mask to take it off.";
+
+/// Why Use as mask cannot run when a mask is among the selected layers.
+const A_SELECTED_LAYER_IS_A_MASK: &str =
+    "One of the selected layers is already a mask. Use Remove mask to take it off.";
 
 /// Why Use as mask cannot run for one layer that nothing is in front of.
 const NOTHING_TO_MASK: &str =

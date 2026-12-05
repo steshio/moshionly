@@ -435,3 +435,74 @@ fn a_group_and_a_layer_inside_it_are_two_layers_and_nothing_in_front_is_masked()
         [id("backdrop"), id("card"), id("caption")]
     );
 }
+
+#[test]
+fn a_layer_that_is_already_a_mask_cannot_be_made_one_again_and_says_why() {
+    // The window masks the photo and the caption in a group.
+    let mut harness = masked(&["window"]);
+    let group = selection(&harness)[0].clone();
+    let before = layers(&harness, group.as_str());
+    assert_eq!(before, [id("window"), id("photo"), id("caption")]);
+
+    // Selected, the mask has Remove mask but not Use as mask.
+    select(&mut harness, &["window"]);
+    right_click_row(&mut harness, "Window");
+    assert!(greyed(&harness, "Use as mask"));
+    assert!(!greyed(&harness, "Remove mask"));
+    let line = harness.get_by_label("Use as mask").rect().center();
+    harness.hover_at(line);
+    harness.run_steps(40);
+    assert!(
+        harness
+            .query_by_label("This layer is already a mask. Use Remove mask to take it off.")
+            .is_some(),
+        "the reason shows"
+    );
+    harness.key_press(Key::Escape);
+    harness.run_steps(4);
+
+    // The shortcut does nothing: still the one step that made the group,
+    // and the group still holds the mask and what it masks.
+    run_shortcut(&mut harness, CommandId::UseAsMask);
+    assert_eq!(undo_label(&harness).as_deref(), Some("Undo Use as mask"));
+    assert_eq!(layers(&harness, group.as_str()), before);
+    assert_eq!(layers(&harness, "scene"), [id("backdrop"), group]);
+}
+
+#[test]
+fn a_mask_among_several_selected_layers_stops_use_as_mask_too() {
+    // All the layers of the group: taking them into a new group would leave
+    // the group a mask with nothing to mask.
+    let mut harness = masked(&["window"]);
+    let group = selection(&harness)[0].clone();
+    select(&mut harness, &["window", "photo", "caption"]);
+    run_shortcut(&mut harness, CommandId::UseAsMask);
+    assert_eq!(undo_label(&harness).as_deref(), Some("Undo Use as mask"));
+    assert_eq!(
+        layers(&harness, group.as_str()),
+        [id("window"), id("photo"), id("caption")]
+    );
+
+    // Some of them: the mask's group would get a new group for a mask.
+    select(&mut harness, &["window", "photo"]);
+    right_click_row(&mut harness, "Window");
+    assert!(greyed(&harness, "Use as mask"));
+    let line = harness.get_by_label("Use as mask").rect().center();
+    harness.hover_at(line);
+    harness.run_steps(40);
+    assert!(
+        harness
+            .query_by_label(
+                "One of the selected layers is already a mask. Use Remove mask to take it off."
+            )
+            .is_some(),
+        "the reason shows"
+    );
+    harness.key_press(Key::Escape);
+    harness.run_steps(4);
+    run_shortcut(&mut harness, CommandId::UseAsMask);
+    assert_eq!(
+        layers(&harness, group.as_str()),
+        [id("window"), id("photo"), id("caption")]
+    );
+}
