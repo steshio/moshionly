@@ -8,14 +8,23 @@
 //! document, so the window never waits for it, and never while a drag or
 //! another gesture is still open. Changes by agents and Figma imports go
 //! through the same session, so they are copied too.
+//!
+//! If the app ends without closing normally, the next launch offers each
+//! copy that is newer than its project: Recover or Discard.
 
+use std::collections::VecDeque;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use egui::Context;
+use egui::{Context, RichText};
 
 use super::Shell;
-use crate::{home, recovery::Recovery, widgets::Toast};
+use crate::{
+    home,
+    recovery::{Leftover, Recovery},
+    theme::Theme,
+    widgets::{ButtonKind, ModalFrame, TextButton, Toast, modal_footer},
+};
 
 /// How long after the last change the copy is written.
 pub const QUIET: Duration = Duration::from_secs(2);
@@ -83,6 +92,12 @@ impl Timer {
     pub fn failed(&mut self, now: Duration) {
         self.not_before = now + RETRY;
     }
+
+    /// Makes the copy due at once, and keeps it due however little changes
+    /// first: for work just recovered, which is only in the window.
+    pub fn rush(&mut self) {
+        self.since = Some(Duration::ZERO);
+    }
 }
 
 /// What a thread that wrote a copy says when it is done.
@@ -111,6 +126,12 @@ pub(super) struct Autosave {
     stale: bool,
     /// The last write failed and the person was told.
     failing: bool,
+    /// Work from runs that did not end normally, the next one to be asked
+    /// about first.
+    offers: VecDeque<Leftover>,
+    /// Work just recovered, whose old copy is kept until this run's copy
+    /// of it is on disk: a crash right after recovering loses nothing.
+    recovered: Option<Leftover>,
 }
 
 impl Autosave {
@@ -123,6 +144,8 @@ impl Autosave {
             on_disk: false,
             stale: false,
             failing: false,
+            offers: VecDeque::new(),
+            recovered: None,
         }
     }
 }
@@ -134,7 +157,8 @@ fn since_epoch(time: SystemTime) -> Duration {
 
 impl Shell {
     /// Says where recovery copies are kept, as [`set_desktop`](Self::set_desktop)
-    /// does with the desktop's folder. Without a folder nothing is copied.
+    /// does with the desktop's folder, and finds the work an earlier run
+    /// left behind. Without a folder nothing is copied.
     pub(super) fn set_recovery_folder(&mut self, folder: Option<std::path::PathBuf>) {
         let state = &mut self.autosave;
         state.recovery = None;
@@ -142,7 +166,10 @@ impl Shell {
             return;
         };
         match Recovery::start(&folder) {
-            Ok((recovery, _)) => state.recovery = Some(recovery),
+            Ok((recovery, found)) => {
+                state.recovery = Some(recovery);
+                state.offers = found.into();
+            }
             Err(why) => self.toasts.push(Toast::warning(format!(
                 "Autosave can’t start, so changes won’t be kept if Moshionly closes \
                  unexpectedly ({why})."
@@ -173,6 +200,18 @@ impl Shell {
     /// Whether a copy is being written right now.
     pub fn is_autosaving(&self) -> bool {
         self.autosave.in_flight
+    }
+
+    /// The work from earlier runs that waits for an answer.
+    pub fn recovery_offers(&self) -> usize {
+        self.autosave.offers.len()
+    }
+
+    /// What the prompt asks about: the name of the project and when its
+    /// work was copied, when it is showing.
+    pub fn recovery_question(&self) -> Option<(String, SystemTime)> {
+        let offer = self.autosave.offers.front()?;
+        Some((offer_name(offer), offer.saved))
     }
 
     /// Waits until the copy being written is done, or `limit` has passed,
@@ -280,6 +319,9 @@ impl Shell {
                 state.on_disk = true;
                 state.failing = false;
                 state.timer.wrote(done.started, done.revision);
+                if let Some(old) = state.recovered.take() {
+                    old.discard();
+                }
             }
             Err(why) => {
                 let now = done.started;
@@ -312,6 +354,11 @@ impl Shell {
             }
             state.on_disk = false;
         }
+        // Work that was recovered and is not worth a copy any more (saved,
+        // or autosave off): its old copy is no use either.
+        if let Some(old) = state.recovered.take() {
+            old.discard();
+        }
     }
 
     /// The app is closing: finishes the copy being written and ends this
@@ -331,6 +378,12 @@ impl Shell {
             self.write_copy_now();
         }
         let state = &mut self.autosave;
+        // Old copies of recovered work go once this run's copy is there.
+        if let Some(old) = state.recovered.take()
+            && (state.on_disk || !keep)
+        {
+            old.discard();
+        }
         if let Some(recovery) = state.recovery.take() {
             recovery.finish(keep && state.on_disk);
         }
@@ -349,6 +402,135 @@ impl Shell {
         if slot.write(&document, project.as_deref(), now).is_ok() {
             self.autosave.on_disk = true;
         }
+    }
+
+    /// Whether the question about work from an earlier run is showing: it
+    /// waits while the window holds unsaved changes, such as work just
+    /// recovered, so that answering it can never replace them.
+    pub(super) fn is_recovery_asking(&self) -> bool {
+        !self.autosave.offers.is_empty() && !self.editor.has_unsaved_changes()
+    }
+
+    /// Answers the question with Recover: the work takes the place of the
+    /// project in the window, unsaved. Its project's file is not touched
+    /// until the person saves.
+    pub fn recover(&mut self) {
+        let Some(offer) = self.autosave.offers.pop_front() else {
+            return;
+        };
+        let name = offer_name(&offer);
+        let document = match offer.load() {
+            Ok(document) => document,
+            Err(error) => {
+                self.toasts.push(Toast::error(format!(
+                    "Couldn’t recover the unsaved changes to “{name}”: {}.",
+                    home::reason(&std::io::Error::other(error.to_string())).trim_end_matches('.')
+                )));
+                offer.discard();
+                return;
+            }
+        };
+        // Back in the project's file when it is still there; otherwise the
+        // work is an unsaved project, and Save asks where.
+        let project = offer.project.clone().filter(|path| path.is_file());
+        self.leave_project(project.as_deref());
+        let own_file = project.clone();
+        self.editor.session().write(|session| {
+            session.replace(document, None);
+            if own_file.is_some() {
+                session.set_path(own_file);
+            }
+        });
+        if let Some(path) = &project {
+            self.settings.remember(path);
+        }
+        self.after_replace();
+        self.home.showing = false;
+        let lost = offer.project.is_some() && project.is_none();
+        // The old copy stays until this run's has been written.
+        self.autosave.timer.rush();
+        if let Some(old) = self.autosave.recovered.replace(offer) {
+            old.discard();
+        }
+        self.toasts.push(Toast::info(if lost {
+            format!(
+                "Recovered the unsaved changes to “{name}”. Its file is gone, so Save will ask \
+                 where to keep them."
+            )
+        } else {
+            format!("Recovered the unsaved changes to “{name}”. Save to keep them.")
+        }));
+    }
+
+    /// Answers the question with Discard: the work is thrown away.
+    pub fn discard_recovery(&mut self) {
+        if let Some(offer) = self.autosave.offers.pop_front() {
+            offer.discard();
+        }
+    }
+
+    /// The question about work from an earlier run, while it is open.
+    pub(super) fn recovery_prompt(&mut self, ctx: &Context) {
+        if !self.is_recovery_asking() {
+            return;
+        }
+        let Some((name, saved)) = self.recovery_question() else {
+            return;
+        };
+        let theme = Theme::of_ctx(ctx);
+        let ago = home::edited_ago(saved, self.home.desktop.now());
+        let ago = ago.trim_start_matches("Edited ");
+        let waiting = self.autosave.offers.len() - 1;
+        let mut answer = None;
+        let shown = ModalFrame::new("Recover unsaved changes")
+            .width(420.0)
+            .show(ctx, |ui| {
+                ui.label(
+                    RichText::new(format!(
+                        "Moshionly closed unexpectedly. Recover the unsaved changes to “{name}”?"
+                    ))
+                    .font(theme.body())
+                    .color(theme.color.text),
+                );
+                let mut more = format!("The changes were kept safe {ago}.");
+                if waiting > 0 {
+                    more.push_str(&format!(" {waiting} more project to ask about after this."));
+                }
+                ui.label(
+                    RichText::new(more)
+                        .font(theme.body())
+                        .color(theme.color.text_secondary),
+                );
+                modal_footer(ui, |ui| {
+                    if ui.add(TextButton::primary("Recover")).clicked() {
+                        answer = Some(true);
+                    }
+                    if ui
+                        .add(TextButton::new("Discard").kind(ButtonKind::Quiet))
+                        .clicked()
+                    {
+                        answer = Some(false);
+                    }
+                });
+            });
+        match answer {
+            Some(true) => self.recover(),
+            Some(false) => self.discard_recovery(),
+            // Closed without an answer (Escape, the close button): nothing
+            // is thrown away. The work stays where it is and is asked
+            // about again at the next launch.
+            None if shown.close_requested => self.autosave.offers.clear(),
+            None => {}
+        }
+    }
+}
+
+/// The name of the project a leftover is of, as the editor shows it.
+fn offer_name(offer: &Leftover) -> String {
+    match &offer.project {
+        Some(path) => home::display_name(&offer.name, path),
+        None if offer.name.trim().is_empty() => "Untitled".to_owned(),
+        None => offer.name.trim().to_owned(),
     }
 }
 
@@ -486,5 +668,15 @@ mod tests {
         timer.failed(secs(102));
         assert_eq!(timer.wait(secs(103)), Some(RETRY - secs(1)));
         assert_eq!(timer.wait(secs(102) + RETRY), Some(Duration::ZERO));
+    }
+
+    #[test]
+    fn rushed_work_is_due_at_once_whatever_changes() {
+        let mut timer = Timer::default();
+        timer.reset();
+        timer.rush();
+        assert_eq!(timer.wait(secs(100)), Some(Duration::ZERO));
+        timer.observe(secs(100), 6);
+        assert_eq!(timer.wait(secs(100)), Some(Duration::ZERO));
     }
 }

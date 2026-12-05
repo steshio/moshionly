@@ -197,7 +197,7 @@ pub struct Shell {
     export: Option<export_dialog::ExportDialog>,
     /// Home, the page with the person's projects.
     home: projects::HomeState,
-    /// Autosave's recovery copy.
+    /// Autosave's recovery copy, and work offered back after a crash.
     autosave: autosave::Autosave,
     /// The project's name being changed in the top bar.
     project_rename: Option<crate::widgets::NameEdit>,
@@ -751,6 +751,7 @@ impl Shell {
         self.connect_dialog(&ctx);
         self.export_dialog(&ctx);
         self.unsaved_prompt(&ctx);
+        self.recovery_prompt(&ctx);
         self.path_prompt(&ctx);
         self.nudge(&ctx);
         let keyboard = self.keyboard(&ctx);
@@ -784,6 +785,7 @@ impl Shell {
         egui::Popup::is_any_open(ctx)
             || self.palette.is_open()
             || self.pending.is_some()
+            || self.is_recovery_asking()
             || self.text_edit.is_some()
             || self.pen.is_some()
             || self.renaming.is_some()

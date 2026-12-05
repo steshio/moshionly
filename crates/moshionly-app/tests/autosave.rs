@@ -468,9 +468,287 @@ fn autosave_is_off_from_the_file_menu_and_back_on_from_the_palette() {
     assert!(read(&desk.copies()[0]).contains("990033"));
 }
 
+#[test]
+fn a_launch_with_autosave_off_still_offers_what_a_crash_left() {
+    let desk = Desk::new("off-offers");
+    let teaser = desk.project("Teaser");
+    let mut harness = started(&desk, Some(&teaser));
+    change(&mut harness, "#336699");
+    pass(&desk, &mut harness, 3.0);
+    drop(harness);
+
+    let off = Settings {
+        autosave: false,
+        ..Settings::default()
+    };
+    let harness = started_with(&desk, off, None);
+    assert_eq!(harness.state().recovery_offers(), 1);
+    assert!(harness.query_by_label("Recover").is_some());
+}
+
 // Getting work back
 
+#[test]
+fn after_a_crash_recover_puts_the_work_back_unsaved_and_leaves_the_file_alone() {
+    let desk = Desk::new("recover");
+    let teaser = desk.project("Teaser");
+    let mut harness = started(&desk, Some(&teaser));
+    change(&mut harness, "#336699");
+    pass(&desk, &mut harness, 3.0);
+    drop(harness); // the app crashes
+    let before = std::fs::read(&teaser).unwrap();
+
+    let mut harness = started(&desk, None);
+    assert_eq!(harness.state().recovery_offers(), 1);
+    assert!(
+        harness
+            .query_by_label_contains("Moshionly closed unexpectedly")
+            .is_some()
+    );
+    assert!(harness.query_by_label_contains("“Teaser”").is_some());
+    assert!(harness.query_by_label("Discard").is_some());
+    harness.get_by_label("Recover").click();
+    harness.run_steps(3);
+
+    let shell = harness.state();
+    assert_eq!(shell.recovery_offers(), 0);
+    assert!(!shell.is_home_showing(), "the project is open");
+    assert_eq!(shell.editor().session().path(), Some(teaser.clone()));
+    assert!(shell.editor().has_unsaved_changes());
+    assert!(shell.window_title().contains("(edited)"));
+    let scene = shell.editor().document().artboards()[0].clone();
+    let fill = shell.editor().document().get(&scene).unwrap().to_value();
+    assert!(fill.to_string().contains("336699"), "{fill}");
+    assert_eq!(std::fs::read(&teaser).unwrap(), before, "not yet saved");
+
+    // Save keeps it, and then nothing is left to offer.
+    key(&mut harness, Modifiers::COMMAND, Key::S);
+    assert!(read(&teaser).contains("336699"));
+    // The copy of the recovered work may still be being written: let it
+    // finish and be cleared away, as the next frame would.
+    assert!(
+        harness
+            .state_mut()
+            .wait_for_autosave(Duration::from_secs(10))
+    );
+    harness.run_steps(2);
+    drop(harness);
+    let harness = started(&desk, None);
+    assert_eq!(harness.state().recovery_offers(), 0);
+}
+
+#[test]
+fn discard_throws_the_work_away_for_good() {
+    let desk = Desk::new("discard");
+    let teaser = desk.project("Teaser");
+    let mut harness = started(&desk, Some(&teaser));
+    change(&mut harness, "#336699");
+    pass(&desk, &mut harness, 3.0);
+    drop(harness);
+    let before = std::fs::read(&teaser).unwrap();
+
+    let mut harness = started(&desk, None);
+    harness.get_by_label("Discard").click();
+    harness.run_steps(3);
+    assert_eq!(harness.state().recovery_offers(), 0);
+    assert!(harness.query_by_label("Recover").is_none());
+    assert!(harness.state().is_home_showing(), "nothing was opened");
+    assert_eq!(std::fs::read(&teaser).unwrap(), before);
+    assert_eq!(desk.copies().len(), 0);
+    drop(harness);
+    let harness = started(&desk, None);
+    assert_eq!(harness.state().recovery_offers(), 0, "asked once");
+}
+
+#[test]
+fn closing_the_question_decides_nothing_and_it_is_asked_again_at_the_next_launch() {
+    let desk = Desk::new("later");
+    let teaser = desk.project("Teaser");
+    let mut harness = started(&desk, Some(&teaser));
+    change(&mut harness, "#336699");
+    pass(&desk, &mut harness, 3.0);
+    drop(harness);
+
+    // Escape, the close button and a click beside the question are the same.
+    let mut harness = started(&desk, None);
+    assert!(harness.query_by_label("Recover").is_some());
+    harness.key_press(Key::Escape);
+    harness.run_steps(3);
+    assert_eq!(harness.state().recovery_offers(), 0);
+    assert!(harness.query_by_label("Recover").is_none());
+    assert_eq!(desk.copies().len(), 1, "nothing was thrown away");
+    drop(harness);
+
+    let mut harness = started(&desk, None);
+    assert_eq!(harness.state().recovery_offers(), 1, "asked again");
+    harness.get_by_label("Close").click();
+    harness.run_steps(3);
+    assert_eq!(harness.state().recovery_offers(), 0);
+    assert_eq!(desk.copies().len(), 1);
+}
+
+#[test]
+fn recovered_work_is_copied_again_at_once_so_a_second_crash_loses_nothing() {
+    let desk = Desk::new("twice");
+    let teaser = desk.project("Teaser");
+    let mut harness = started(&desk, Some(&teaser));
+    change(&mut harness, "#336699");
+    pass(&desk, &mut harness, 3.0);
+    drop(harness);
+
+    let mut harness = started(&desk, None);
+    harness.get_by_label("Recover").click();
+    harness.run_steps(3);
+    // No time has passed, and the next crash comes at once.
+    assert!(
+        harness
+            .state_mut()
+            .wait_for_autosave(Duration::from_secs(10))
+    );
+    harness.run_steps(2);
+    assert!(
+        harness.state().has_recovery_copy(),
+        "copied without waiting"
+    );
+    drop(harness);
+
+    let harness = started(&desk, None);
+    assert_eq!(harness.state().recovery_offers(), 1, "still there to ask");
+    assert!(read(&desk.copies()[0]).contains("336699"));
+}
+
+#[test]
+fn work_on_a_project_that_never_had_a_file_comes_back_as_an_unsaved_project() {
+    let mut desk = Desk::new("untitled");
+    desk.projects = false;
+    let mut harness = started(&desk, None);
+    harness
+        .state_mut()
+        .request(moshionly_app::shell::FileAction::New);
+    harness.run_steps(3);
+    assert_eq!(harness.state().editor().session().path(), None);
+    change(&mut harness, "#336699");
+    pass(&desk, &mut harness, 3.0);
+    drop(harness);
+
+    let mut harness = started(&desk, None);
+    assert_eq!(harness.state().recovery_offers(), 1);
+    assert!(harness.query_by_label_contains("“Untitled”").is_some());
+    harness.get_by_label("Recover").click();
+    harness.run_steps(3);
+    assert_eq!(harness.state().editor().session().path(), None);
+    assert!(harness.state().editor().has_unsaved_changes());
+}
+
+#[test]
+fn work_on_a_project_whose_file_was_removed_still_comes_back() {
+    let desk = Desk::new("removed");
+    let teaser = desk.project("Teaser");
+    let mut harness = started(&desk, Some(&teaser));
+    change(&mut harness, "#336699");
+    pass(&desk, &mut harness, 3.0);
+    drop(harness);
+    std::fs::remove_file(&teaser).unwrap();
+
+    let mut harness = started(&desk, None);
+    harness.get_by_label("Recover").click();
+    harness.run_steps(3);
+    assert_eq!(harness.state().editor().session().path(), None);
+    assert!(harness.state().editor().has_unsaved_changes());
+    assert!(!teaser.exists(), "the file is not made behind the back");
+}
+
+#[test]
+fn a_copy_older_than_its_project_file_is_not_offered() {
+    let desk = Desk::new("older");
+    let teaser = desk.project("Teaser");
+    let mut harness = started(&desk, Some(&teaser));
+    change(&mut harness, "#336699");
+    pass(&desk, &mut harness, 3.0);
+    drop(harness);
+    // Another program saved the file after the copy was written.
+    touch(&teaser, SystemTime::now() + Duration::from_secs(120));
+
+    let harness = started(&desk, None);
+    assert_eq!(harness.state().recovery_offers(), 0);
+    assert_eq!(desk.copies().len(), 0, "and the copy is cleared away");
+}
+
+#[test]
+fn work_of_a_window_that_is_still_open_is_not_offered_to_another() {
+    let desk = Desk::new("two-windows");
+    let teaser = desk.project("Teaser");
+    let mut first = started(&desk, Some(&teaser));
+    change(&mut first, "#336699");
+    pass(&desk, &mut first, 3.0);
+
+    let second = started(&desk, None);
+    assert_eq!(second.state().recovery_offers(), 0);
+    assert_eq!(desk.copies().len(), 1, "and the first one's copy is kept");
+}
+
+#[test]
+fn a_second_copy_waits_until_the_first_recovered_work_is_dealt_with() {
+    let desk = Desk::new("queue");
+    let teaser = desk.project("Teaser");
+    let launch = desk.project("Launch");
+    // Two crashes, each with different work.
+    let mut harness = started(&desk, Some(&teaser));
+    change(&mut harness, "#336699");
+    pass(&desk, &mut harness, 3.0);
+    drop(harness);
+    desk.advance(60.0);
+    let mut harness = started(&desk, None);
+    assert_eq!(harness.state().recovery_offers(), 1, "asked, not answered");
+    harness.state_mut().open_path(&launch);
+    change(&mut harness, "#990033");
+    pass(&desk, &mut harness, 3.0);
+    drop(harness);
+
+    let mut harness = started(&desk, None);
+    assert_eq!(harness.state().recovery_offers(), 2);
+    assert!(
+        harness.query_by_label_contains("“Launch”").is_some(),
+        "newest"
+    );
+    assert!(harness.query_by_label_contains("1 more project").is_some());
+    harness.get_by_label("Recover").click();
+    harness.run_steps(3);
+    // Launch is in the window, unsaved: the other must not take its place.
+    assert_eq!(harness.state().recovery_offers(), 1);
+    assert!(harness.query_by_label("Recover").is_none(), "not asked yet");
+    key(&mut harness, Modifiers::COMMAND, Key::S);
+    harness.run_steps(3);
+    assert!(harness.query_by_label_contains("“Teaser”").is_some(), "now");
+    harness.get_by_label("Discard").click();
+    harness.run_steps(3);
+    assert_eq!(harness.state().recovery_offers(), 0);
+    assert!(read(&launch).contains("990033"));
+}
+
 // Closing
+
+#[test]
+fn closing_the_window_on_purpose_leaves_nothing_to_offer() {
+    let desk = Desk::new("close");
+    let teaser = desk.project("Teaser");
+    let mut harness = started(&desk, Some(&teaser));
+    change(&mut harness, "#336699");
+    pass(&desk, &mut harness, 3.0);
+    assert!(desk.recovery_files() > 0);
+
+    // The question about unsaved changes, answered "Don't save".
+    assert!(!harness.state_mut().may_close());
+    harness.run_steps(3);
+    harness.get_by_label("Don't save").click();
+    harness.run_steps(3);
+    assert!(harness.state().is_closing());
+    harness.state_mut().prepare_to_quit();
+    assert_eq!(desk.recovery_files(), 0, "not even a lock file");
+    drop(harness);
+    let harness = started(&desk, None);
+    assert_eq!(harness.state().recovery_offers(), 0);
+}
 
 #[test]
 fn closing_after_save_leaves_nothing_to_offer() {
@@ -483,6 +761,23 @@ fn closing_after_save_leaves_nothing_to_offer() {
     assert!(harness.state_mut().may_close());
     harness.state_mut().prepare_to_quit();
     assert_eq!(desk.recovery_files(), 0);
+}
+
+#[test]
+fn quitting_without_the_question_keeps_the_unsaved_work_for_the_next_launch() {
+    let desk = Desk::new("quit");
+    let teaser = desk.project("Teaser");
+    let mut harness = started(&desk, Some(&teaser));
+    // Changed a moment ago: no copy is due yet when the app is quit from
+    // the system's own menu, which asks nothing.
+    change(&mut harness, "#336699");
+    assert!(desk.copies().is_empty());
+    harness.state_mut().prepare_to_quit();
+    assert_eq!(desk.copies().len(), 1, "written on the way out");
+    drop(harness);
+
+    let harness = started(&desk, None);
+    assert_eq!(harness.state().recovery_offers(), 1);
 }
 
 // Home
@@ -500,6 +795,24 @@ fn a_new_project_nobody_touched_makes_no_copy_and_is_still_removed() {
     harness.state_mut().prepare_to_quit();
     assert!(!untitled.exists(), "the empty project goes as before");
     assert_eq!(desk.recovery_files(), 0);
+}
+
+#[test]
+fn a_new_project_that_was_changed_is_kept_and_its_work_comes_back() {
+    let desk = Desk::new("fresh-changed");
+    let mut harness = started(&desk, None);
+    key(&mut harness, Modifiers::COMMAND, Key::N);
+    let untitled = desk.projects().join("Untitled.moshi");
+    change(&mut harness, "#336699");
+    pass(&desk, &mut harness, 3.0);
+    assert_eq!(desk.copies().len(), 1);
+    drop(harness);
+
+    let mut harness = started(&desk, None);
+    harness.get_by_label("Recover").click();
+    harness.run_steps(3);
+    assert_eq!(harness.state().editor().session().path(), Some(untitled));
+    assert!(harness.state().editor().has_unsaved_changes());
 }
 
 // Big projects

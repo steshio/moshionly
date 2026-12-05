@@ -1331,6 +1331,10 @@ impl moshionly_app::home::Desktop for SnapshotDesk {
         Some(self.root.join("cache"))
     }
 
+    fn recovery_folder(&self) -> Option<std::path::PathBuf> {
+        Some(self.root.join("recovery"))
+    }
+
     fn reveal(&self, _path: &std::path::Path) -> Result<(), String> {
         Ok(())
     }
@@ -1631,6 +1635,78 @@ fn scene_rename() {
         // The picture is of the field, not of a click that missed.
         harness.get_by_label("Scene name");
         save_render(&mut harness, "scene-rename", variant);
+    }
+}
+
+/// Leaves the work on "Launch day" behind as a crash does, copied
+/// `minutes` before the desk's clock, and returns the project's file.
+fn crashed_work(desk: &SnapshotDesk, minutes: u64) -> std::path::PathBuf {
+    let project = desk.root.join("Moshionly/Launch day.moshi");
+    let document = moshionly_core::io::load(&project).unwrap();
+    let (recovery, _) =
+        moshionly_app::recovery::Recovery::start(&desk.root.join("recovery")).unwrap();
+    let at = desk.now - std::time::Duration::from_secs(minutes * 60);
+    recovery
+        .slot()
+        .write(&document, Some(&project), at)
+        .unwrap();
+    // The app ended: the lock is let go and the copy stays.
+    drop(recovery);
+    // The file was last saved well before the work was copied.
+    for copy in std::fs::read_dir(desk.root.join("recovery"))
+        .unwrap()
+        .flatten()
+    {
+        if copy.path().extension().is_some_and(|e| e == "moshi") {
+            let file = std::fs::File::options()
+                .write(true)
+                .open(copy.path())
+                .unwrap();
+            file.set_modified(at).unwrap();
+        }
+    }
+    project
+}
+
+/// The question after a crash, over Home and over the editor, and with
+/// another project waiting behind it.
+#[test]
+fn recover_after_a_crash() {
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1100.0, 720.0);
+    for (name, open, more) in [
+        ("recover-home", None, false),
+        ("recover-editor", Some("Launch day.moshi"), false),
+        ("recover-two", None, true),
+    ] {
+        let desk = SnapshotDesk::with_projects(name);
+        crashed_work(&desk, 4);
+        if more {
+            // Work on a project that was never saved, a day older.
+            let (older, _) =
+                moshionly_app::recovery::Recovery::start(&desk.root.join("recovery")).unwrap();
+            let document = moshionly_app::shell::new_document();
+            let at = desk.now - std::time::Duration::from_secs(26 * 3600);
+            older.slot().write(&document, None, at).unwrap();
+            drop(older);
+        }
+        for variant in Variant::ALL {
+            // The copy is offered once: each variant asks again of the
+            // same files, which the shell below holds until it is dropped.
+            let mut shell = home_shell(&desk, Vec::new(), None);
+            if let Some(file) = open {
+                shell.open_path(&desk.root.join("Moshionly").join(file));
+            }
+            assert!(shell.recovery_offers() >= 1);
+            let (path, image) = snapshot(name, size, variant, move |ui| {
+                with_pictures(&mut shell, ui);
+            });
+            assert_rendered(&image, size, variant);
+            println!("wrote {}", path.display());
+        }
+        let _ = std::fs::remove_dir_all(&desk.root);
     }
 }
 
