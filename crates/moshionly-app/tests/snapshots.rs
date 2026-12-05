@@ -1101,6 +1101,7 @@ fn viewport() {
             let overlays = Overlays {
                 outlines: vec![OrientedBox::from_rect(rect_at(120.0, 700.0, 160.0, 160.0))],
                 selection: Some(OrientedBox::new(rect_at(320.0, 180.0, 560.0, 320.0), -12.0)),
+                line: None,
                 show_size: true,
                 hover: Some(OrientedBox::from_rect(rect_at(1300.0, 140.0, 280.0, 200.0))),
                 marquee: Some(rect_at(60.0, 640.0, 420.0, 320.0)),

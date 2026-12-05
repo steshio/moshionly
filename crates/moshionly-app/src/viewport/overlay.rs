@@ -48,6 +48,9 @@ pub struct Overlays {
     /// The box around the whole selection, drawn with resize handles. Its
     /// handles can be dragged, and just outside its corners it rotates.
     pub selection: Option<OrientedBox>,
+    /// A selected straight line: its two ends. Drawn with a handle on each
+    /// end instead of a box, and each end can be dragged.
+    pub line: Option<[Pos2; 2]>,
     /// Shows the selection's size under its box.
     pub show_size: bool,
     /// The box of the layer under the pointer.
@@ -96,6 +99,17 @@ pub(super) fn paint(ui: &Ui, viewport: Rect, camera: &Camera, overlays: &Overlay
             &layer.to_screen(camera, viewport),
             Stroke::new(1.0, c.accent),
         );
+    }
+
+    if let Some([from, to]) = overlays.line {
+        let (from, to) = (
+            camera.world_to_screen(viewport, from),
+            camera.world_to_screen(viewport, to),
+        );
+        painter.line_segment([from, to], Stroke::new(1.5, c.accent));
+        for end in [from, to] {
+            painter.circle(end, theme.size.handle / 2.0 + 1.0, c.handle_fill, accent);
+        }
     }
 
     if let Some(selection) = overlays.selection {

@@ -10,8 +10,9 @@
 //!   every other gesture as a [`ViewportEvent`] with positions in world
 //!   coordinates.
 //! - [`Overlays`] is what it draws over the artboards, from plain geometry:
-//!   the selection box with its handles, hover outlines, a marquee, snapping
-//!   guides, measurements and a path being drawn with the pen.
+//!   the selection box with its handles (or, for a straight line, its two
+//!   ends), hover outlines, a marquee, snapping guides, measurements and a
+//!   path being drawn with the pen.
 //! - [`hit_handle`] finds the [`Handle`] of a selection box under the
 //!   pointer, for rotated boxes too.
 //!
@@ -24,6 +25,8 @@ mod overlay;
 mod widget;
 
 pub use camera::{Camera, MAX_ZOOM, MIN_ZOOM, ZOOM_STOPS, next_zoom_stop, previous_zoom_stop};
-pub use handles::{Anchor, Handle, HandleMetrics, OrientedBox, handle_cursor, hit_handle};
+pub use handles::{
+    Anchor, Handle, HandleMetrics, LineEnd, OrientedBox, handle_cursor, hit_handle, hit_line_end,
+};
 pub use overlay::{Measurement, Overlays, PenOverlay};
 pub use widget::{Artboard, Viewport, ViewportEvent, ViewportOutput};

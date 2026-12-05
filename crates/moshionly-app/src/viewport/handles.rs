@@ -175,13 +175,24 @@ impl Anchor {
     }
 }
 
-/// A way to grab the selection box.
+/// One end of a straight line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum LineEnd {
+    /// Where the line begins: its first anchor.
+    Start,
+    /// Where the line finishes: its last anchor, which has the arrowhead.
+    End,
+}
+
+/// A way to grab the selection box, or the ends of a selected line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Handle {
     /// Resize by dragging a corner or an edge.
     Resize(Anchor),
     /// Rotate by dragging from just outside a corner.
     Rotate(Anchor),
+    /// Move one end of a selected line.
+    LineEnd(LineEnd),
 }
 
 /// The sizes that decide what counts as grabbing a handle, in screen points.
@@ -255,13 +266,27 @@ pub fn hit_handle(
         .map(|(anchor, _)| Handle::Rotate(anchor))
 }
 
+/// The end of a line, given by its two ends in screen coordinates, under
+/// `pointer`. When both are in reach the nearer one wins.
+pub fn hit_line_end(ends: [Pos2; 2], pointer: Pos2, metrics: HandleMetrics) -> Option<Handle> {
+    let reach = metrics.grab() + 1.0;
+    [(LineEnd::Start, ends[0]), (LineEnd::End, ends[1])]
+        .into_iter()
+        .map(|(end, at)| (end, at.distance(pointer)))
+        .filter(|(_, distance)| *distance <= reach)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(end, _)| Handle::LineEnd(end))
+}
+
 /// The pointer shape for a handle of a box rotated by `rotation` degrees.
 ///
 /// Resize arrows follow the box as it turns. There is no system pointer for
 /// rotation, so that case returns `None` and the viewport draws its own.
 pub fn handle_cursor(handle: Handle, rotation: f32) -> Option<CursorIcon> {
-    let Handle::Resize(anchor) = handle else {
-        return None;
+    let anchor = match handle {
+        Handle::Resize(anchor) => anchor,
+        Handle::LineEnd(_) => return Some(CursorIcon::Crosshair),
+        Handle::Rotate(_) => return None,
     };
     let unit = anchor.unit();
     let angle = unit.y.atan2(unit.x).to_degrees() + rotation;
@@ -288,6 +313,22 @@ mod tests {
 
     fn close(a: Pos2, b: Pos2) -> bool {
         (a - b).length() < 1e-3
+    }
+
+    #[test]
+    fn the_nearer_end_of_a_line_is_grabbed_within_reach() {
+        let ends = [pos2(100.0, 100.0), pos2(104.0, 100.0)];
+        let end = |at| hit_line_end(ends, at, METRICS);
+        assert_eq!(
+            end(pos2(100.0, 103.0)),
+            Some(Handle::LineEnd(LineEnd::Start))
+        );
+        assert_eq!(end(pos2(103.0, 100.0)), Some(Handle::LineEnd(LineEnd::End)));
+        assert_eq!(end(pos2(150.0, 100.0)), None);
+        // Along the line, away from the ends, nothing is grabbed.
+        let long = [pos2(0.0, 0.0), pos2(200.0, 0.0)];
+        assert_eq!(hit_line_end(long, pos2(100.0, 0.0), METRICS), None);
+        assert!(handle_cursor(Handle::LineEnd(LineEnd::End), 0.0).is_some());
     }
 
     fn upright() -> OrientedBox {

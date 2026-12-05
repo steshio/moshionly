@@ -7,7 +7,7 @@ use egui::{
 
 use super::{
     camera::Camera,
-    handles::{Handle, HandleMetrics, handle_cursor, hit_handle},
+    handles::{Handle, HandleMetrics, handle_cursor, hit_handle, hit_line_end},
     overlay::{self, Overlays},
 };
 use crate::{
@@ -284,7 +284,12 @@ impl<'a> Viewport<'a> {
             rotate_zone: theme.size.rotate_zone,
         };
         let selection = self.overlays.and_then(|overlays| overlays.selection);
+        let line = self.overlays.and_then(|overlays| overlays.line);
         let handle_at = |camera: &Camera, screen: Pos2| {
+            if let Some(ends) = line {
+                let on_screen = ends.map(|end| camera.world_to_screen(rect, end));
+                return hit_line_end(on_screen, screen, metrics);
+            }
             let on_screen = selection?.to_screen(camera, rect);
             hit_handle(&on_screen, screen, metrics)
         };

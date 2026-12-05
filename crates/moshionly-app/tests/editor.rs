@@ -673,6 +673,62 @@ fn the_rectangle_tool_draws_and_hands_back_to_select() {
 }
 
 #[test]
+fn the_arrow_tool_draws_an_arrow_whose_ends_can_be_dragged() {
+    use moshionly_app::shell::Tool;
+    use moshionly_core::model::{EndStyle, NodeData};
+
+    let mut harness = harness();
+    // Shift and L is the arrow, as in Figma; L alone is still loop playback.
+    harness.key_press_modifiers(Modifiers::SHIFT, Key::L);
+    harness.run();
+    assert_eq!(harness.state().tool(), Tool::Arrow);
+    assert_eq!(harness.state().shape_tool(), Tool::Arrow);
+
+    let from = screen(&harness, pos2(60.0, 60.0));
+    let to = screen(&harness, pos2(200.0, 160.0));
+    drag(&mut harness, from, to);
+    assert_eq!(harness.state().tool(), Tool::Select);
+    let id = harness
+        .state()
+        .editor()
+        .selection
+        .single()
+        .cloned()
+        .unwrap();
+    let document = harness.state().editor().document().clone();
+    let NodeData::Path(path) = &document.get(&id).unwrap().data else {
+        panic!("an arrow is a path");
+    };
+    assert_eq!(
+        path.stroke.as_ref().unwrap().end_style,
+        EndStyle::TriangleArrow
+    );
+    let ends = harness.state().editor().selected_line().unwrap();
+    assert!((ends.start - pos2(60.0, 60.0)).length() < 1.0, "{ends:?}");
+    assert!((ends.end - pos2(200.0, 160.0)).length() < 1.0, "{ends:?}");
+
+    // Dragging its end moves that end; the start stays.
+    let grab = screen(&harness, ends.end);
+    let drop = screen(&harness, pos2(300.0, 100.0));
+    drag(&mut harness, grab, drop);
+    let moved = harness.state().editor().selected_line().unwrap();
+    assert!((moved.start - ends.start).length() < 0.05, "{moved:?}");
+    // Snapping to the edges of the card may pull it a few pixels.
+    assert!(
+        (moved.end - pos2(300.0, 100.0)).length() < 15.0,
+        "{moved:?}"
+    );
+    assert!(
+        (moved.end - ends.end).length() > 50.0,
+        "it moved: {moved:?}"
+    );
+    assert_eq!(
+        harness.state().editor().undo_label().as_deref(),
+        Some("Undo Move line end")
+    );
+}
+
+#[test]
 fn the_text_tool_places_text_to_type_into() {
     let mut harness = harness();
     harness.key_press(Key::T);
