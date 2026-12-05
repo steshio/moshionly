@@ -465,6 +465,87 @@ fn the_canvas_menu_of_layers_has_an_arrange_list() {
     );
 }
 
+/// The nine commands of the Arrange menu, by the names of their lines.
+const ARRANGE_LINES: [CommandId; 9] = [
+    CommandId::AlignLeft,
+    CommandId::AlignHorizontalCenter,
+    CommandId::AlignRight,
+    CommandId::AlignTop,
+    CommandId::AlignVerticalCenter,
+    CommandId::AlignBottom,
+    CommandId::DistributeHorizontal,
+    CommandId::DistributeVertical,
+    CommandId::TidyUp,
+];
+
+#[test]
+fn the_arrange_list_of_the_canvas_menu_has_rows_of_one_width_that_hold_their_shortcuts() {
+    let mut harness = row(&["r1", "r2", "r3"]);
+    let on_r1 = screen(&harness, pos2(150.0, 150.0));
+    right_click(&mut harness, on_r1);
+    let line = harness.get_by_label("Arrange").rect().center();
+    harness.hover_at(line);
+    harness.run_steps(10);
+    let rows: Vec<egui::Rect> = ARRANGE_LINES
+        .iter()
+        .map(|id| line_near(&harness, id.name(), on_r1).rect())
+        .collect();
+    // Every row starts and ends where the first does, so the hover colour,
+    // the hairlines between the groups and the column of shortcuts all meet
+    // the same edges.
+    for (id, rect) in ARRANGE_LINES.iter().zip(&rows) {
+        assert!(
+            (rect.min.x - rows[0].min.x).abs() < 0.5 && (rect.max.x - rows[0].max.x).abs() < 0.5,
+            "{id:?} is from {} to {}, and {:?} from {} to {}",
+            rect.min.x,
+            rect.max.x,
+            ARRANGE_LINES[0],
+            rows[0].min.x,
+            rows[0].max.x
+        );
+    }
+    // The list is as wide as its longest line asks, with room to spare:
+    // the longest line is 257 points, and a list at the width of the
+    // menu it opens from is 212.
+    assert!(rows[0].width() >= 270.0, "{} points", rows[0].width());
+}
+
+#[test]
+fn every_page_of_the_main_menu_has_rows_of_one_width() {
+    let mut harness = row(&["r1", "r2", "r3"]);
+    let button = harness.get_by_label_contains("Main menu:").rect();
+    click(&mut harness, button.center());
+    let arrange = harness.get_by_label("Arrange").rect().center();
+    harness.hover_at(arrange);
+    harness.run_steps(6);
+    // Where the commands' column starts.
+    let column = line_near(&harness, "Align left", arrange).rect().min.x;
+    for category in moshionly_app::commands::Category::ALL {
+        let heading = harness.get_by_label(category.label()).rect().center();
+        harness.hover_at(heading);
+        harness.run_steps(6);
+        // The lines of the page: buttons in the column, under the bar.
+        let rows: Vec<egui::Rect> = harness
+            .get_all_by_role(egui::accesskit::Role::Button)
+            .map(|node| node.rect())
+            .filter(|rect| {
+                (rect.min.x - column).abs() < 0.5
+                    && rect.min.y > button.max.y
+                    && rect.width() > 100.0
+            })
+            .collect();
+        assert!(rows.len() >= 3, "{category:?} has {} rows", rows.len());
+        for rect in &rows {
+            assert!(
+                (rect.max.x - rows[0].max.x).abs() < 0.5,
+                "a row of {category:?} ends at {}, and another at {}",
+                rect.max.x,
+                rows[0].max.x
+            );
+        }
+    }
+}
+
 #[test]
 fn the_canvas_menu_greys_out_what_one_layer_cannot_do_and_says_why() {
     let mut harness = row(&["r1"]);

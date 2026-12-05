@@ -9,7 +9,7 @@
 use egui::{Align2, Popup, PopupCloseBehavior, Rect, RectAlign, Sense, Ui, Vec2};
 use moshionly_core::NodeType;
 
-use super::Bind;
+use super::{super::arrange_commands::LIST_WIDTH, Bind};
 use crate::{
     commands::CommandId,
     editor::inspect::Inspected,
@@ -34,9 +34,6 @@ const MORE: [CommandId; 3] = [
     CommandId::DistributeVertical,
     CommandId::TidyUp,
 ];
-
-/// The width of the menu under the seventh button.
-const MENU_WIDTH: f32 = 280.0;
 
 /// The row of buttons, when the selection has layers to line up: not when
 /// only scenes are selected, which are not lined up.
@@ -94,11 +91,11 @@ fn more_menu(ui: &mut Ui, bind: &mut Bind<'_>, cell: Rect) {
             child: Align2::RIGHT_TOP,
         })
         .gap(theme.space.xs)
-        .width(MENU_WIDTH)
+        .width(LIST_WIDTH)
         .close_behavior(PopupCloseBehavior::CloseOnClick)
         .show(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(0.0, 1.0);
-            ui.set_min_width(MENU_WIDTH - theme.space.xs * 2.0);
+            ui.set_min_width(LIST_WIDTH - theme.space.xs * 2.0);
             for id in MORE {
                 if command_entry(ui, id, bind.commands, None, None, false).clicked() {
                     chosen = Some(id);

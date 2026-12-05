@@ -22,6 +22,7 @@ use moshionly_core::NodeType;
 
 use super::{
     InspectorTab, Shell,
+    arrange_commands::LIST_WIDTH,
     inspector::add_menu_items,
     parts::{command_entry, command_entry_blocked},
     tool_bar::tool_bar_rect,
@@ -30,7 +31,7 @@ use crate::{
     commands::{CommandId, CommandRegistry},
     editor::actions::{MenuSection, menu_for},
     theme::{Theme, icons},
-    widgets::{MenuItem, menu_at, menu_separator, submenu},
+    widgets::{MenuItem, menu_at, menu_separator, submenu, submenu_of_width},
 };
 
 /// What a right click landed on.
@@ -429,7 +430,7 @@ fn arrange_entry(ui: &mut Ui, inputs: &Inputs<'_>, drawn: &mut Drawn) {
         Some(reason) if !available => line.on_disabled_hover_text(reason),
         _ => line,
     };
-    let rect = submenu(ui, &line, |ui| {
+    let rect = submenu_of_width(ui, &line, LIST_WIDTH, |ui| {
         for (at, group) in ARRANGE_GROUPS.iter().enumerate() {
             if at > 0 {
                 menu_separator(ui);

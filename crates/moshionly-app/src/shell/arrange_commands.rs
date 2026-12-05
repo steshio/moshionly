@@ -37,6 +37,13 @@ pub(super) const ARRANGE_COMMANDS: [CommandId; 9] = [
     CommandId::TidyUp,
 ];
 
+/// How wide a list of the Arrange commands is, frame included. A line is
+/// a name, a gap and a shortcut, and the longest ("Distribute horizontal
+/// spacing" with its shortcut) is about 257 points: wider than a menu
+/// usually is (220), so a list that is only that wide would have lines that
+/// stick out of it while the hairlines and the others stop short.
+pub(super) const LIST_WIDTH: f32 = 280.0;
+
 impl Action {
     /// What `id` does, when it is an Arrange command.
     fn of(id: CommandId) -> Option<Self> {

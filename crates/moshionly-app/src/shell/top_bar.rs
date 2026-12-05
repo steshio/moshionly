@@ -319,8 +319,11 @@ const RECENT_SHOWN: usize = 5;
 
 /// Width of the category column of the main menu.
 const CATEGORY_WIDTH: f32 = 128.0;
-/// Width of the command column of the main menu.
-const COMMAND_WIDTH: f32 = 248.0;
+/// Width of the command column of the main menu: room for its longest
+/// line, a name, a gap and a shortcut ("Switch between Design and Animate",
+/// about 284 points). A line wider than the column sticks out of it, and
+/// the hover colour and hairlines of the others stop short of it.
+const COMMAND_WIDTH: f32 = 288.0;
 
 /// What was chosen in the main menu.
 enum Chosen {
