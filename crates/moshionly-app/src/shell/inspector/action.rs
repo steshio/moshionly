@@ -23,8 +23,21 @@ use crate::{
 };
 
 /// Fields every action has, which the timing and value sections show.
-const COMMON: [&str; 11] = [
-    "id", "parent", "index", "type", "name", "target", "start", "end", "easing", "from", "to",
+const COMMON: [&str; 14] = [
+    "id",
+    "parent",
+    "index",
+    "type",
+    "name",
+    "target",
+    "start",
+    "end",
+    "easing",
+    "from",
+    "to",
+    "repeat",
+    "alternate",
+    "repeat_gap",
 ];
 
 /// The settings of the selected action `node`.

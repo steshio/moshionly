@@ -31,7 +31,7 @@ A document is a flat list of nodes. The tree is assembled from `parent`.
 ```json
 {
   "format": "moshionly",
-  "version": 4,
+  "version": 5,
   "name": "Launch teaser",
   "nodes": [
     { "id": "ab12", "parent": null,   "index": "a0", "type": "artboard", "name": "Scene 1",
@@ -90,6 +90,8 @@ For one property of one layer, animations are sorted by `start` and combined by 
 - **Replacing** (everything else): the value is the resting value until the first animation, and from then on the most recently started animation decides. A missing `from` is the value at the moment the animation starts. A missing `to` is the resting value. If the first animation has a `from`, that value also applies before it starts, which is how "fade in" keeps a layer invisible until its cue.
 
 `scale` values are multipliers of the layer's resting scale. `opacity`, sizes, colours, radii and blur are absolute. The `from` and `to` of `shadow`, `glow`, `noise` and `directional_blur` name only the parts that change; the rest is the value at that moment (for `from`) or at rest (for `to`), and a layer without the effect counts as having an invisible one, so it can fade in.
+
+An action with a length may play more than once: `repeat` (a count, or `"forever"`), `alternate` (every other play backwards, the easing run backwards with it) and `repeat_gap` (a pause in milliseconds) sit on `Timing`, so every property animation, preset, text animation and counter has them, and a file without them plays once. Evaluation maps a time to the matching moment of the first play (`Cycles::moment` in `moshionly-core::model::repeat`) before it works out the progress, so the two combining rules above run unchanged. For additive animations the progress also counts the plays that are over, so a turn of 360 degrees played three times ends at 1080; with `alternate` it does not, and the value stays between the two ends. A repeating action keeps its first `start`: it remains the most recently started animation through all its plays, and a later animation on the same property takes over for good. Text animations lay each letter's share of the time in the frame of the first play, so the whole sequence starts over. Lottie export fits keyframes to the evaluated value as before, and tells the fitter where each play starts and ends.
 
 ### Video and sound
 

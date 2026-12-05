@@ -269,7 +269,9 @@ pub fn duration_of(document: &Document, artboard: &NodeId) -> Option<f64> {
 }
 
 /// The animations of an artboard that are running at `time_ms`: those whose
-/// span from `start` to `end` contains it, in timeline row order.
+/// span from `start` to `end` contains it, in timeline row order. A
+/// repeating animation is running during each of its plays, not in the
+/// pauses between them.
 ///
 /// `show` and `hide` take no time, so they are only listed at exactly their
 /// moment. Animation groups are folders and are never listed.
@@ -281,11 +283,7 @@ pub fn animations_active_at<'a>(
     document
         .walk(artboard, Family::Animation)
         .map(|(_, node)| node)
-        .filter(|node| {
-            node.data
-                .span()
-                .is_some_and(|(start, end)| start <= time_ms && time_ms <= end)
-        })
+        .filter(|node| node.data.runs_at(time_ms))
         .collect()
 }
 
