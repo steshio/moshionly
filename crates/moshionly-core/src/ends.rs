@@ -116,11 +116,11 @@ fn head(style: EndStyle, tip: [f64; 2], out: [f64; 2], width: f64) -> Option<Hea
 
 /// The markers and the shortened path for `path` stroked `width` wide with
 /// `start` and `end` styles, or `None` when there is nothing to add: no
-/// style, no open subpath with two anchors that go somewhere, or a stroke
-/// that cannot be seen.
+/// style, no open subpath with two anchors, or a stroke that cannot be seen.
 ///
-/// Closed subpaths and subpaths that are too short to have a direction are
-/// left as they are.
+/// Closed subpaths and subpaths of a single anchor are left as they are. The
+/// number of markers depends only on the styles and on how many subpaths
+/// are open, never on where the anchors are.
 pub fn resolve(path: &PathData, start: EndStyle, end: EndStyle, width: f64) -> Option<Ends> {
     if (start == EndStyle::None && end == EndStyle::None) || !(width.is_finite() && width > 0.0) {
         return None;
@@ -134,9 +134,11 @@ pub fn resolve(path: &PathData, start: EndStyle, end: EndStyle, width: f64) -> O
                 return subpath.clone();
             }
             let curve = Curve::of(subpath);
-            let (Some(from), Some(to)) = (curve.start_direction(), curve.end_direction()) else {
-                return subpath.clone();
-            };
+            // A path that goes nowhere points to the right, so that the
+            // markers of a line being drawn out from nothing are there from
+            // the first frame and keep their number.
+            let from = curve.start_direction().unwrap_or([1.0, 0.0]);
+            let to = curve.end_direction().unwrap_or([1.0, 0.0]);
             let first = subpath.anchors[0].point;
             let last = subpath.anchors[subpath.anchors.len() - 1].point;
             heads.extend(head(start, first, [-from[0], -from[1]], width));
@@ -413,8 +415,23 @@ mod tests {
         assert!(resolve(&path, EndStyle::None, EndStyle::TriangleArrow, 0.0).is_none());
         let closed = PathData::polygon(&[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]]);
         assert!(resolve(&closed, EndStyle::Circle, EndStyle::Circle, 2.0).is_none());
+        let single = PathData {
+            subpaths: vec![Subpath {
+                anchors: vec![Anchor::corner(5.0, 5.0)],
+                closed: false,
+            }],
+            ..PathData::default()
+        };
+        assert!(resolve(&single, EndStyle::Circle, EndStyle::Circle, 2.0).is_none());
+    }
+
+    #[test]
+    fn a_line_with_no_length_keeps_its_markers() {
+        // So that a line that grows from nothing has them in every frame.
         let dot = line([5.0, 5.0], [5.0, 5.0]);
-        assert!(resolve(&dot, EndStyle::Circle, EndStyle::Circle, 2.0).is_none());
+        let ends = resolve(&dot, EndStyle::Circle, EndStyle::TriangleArrow, 2.0).unwrap();
+        assert_eq!(ends.heads.len(), 2);
+        assert_eq!(ends.shaft.subpaths[0].anchors.len(), 2);
     }
 
     #[test]
