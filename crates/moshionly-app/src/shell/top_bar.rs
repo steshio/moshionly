@@ -440,6 +440,7 @@ fn category_icon(category: Category) -> &'static str {
     match category {
         Category::File => icons::FILE,
         Category::Edit => icons::PEN_NIB,
+        Category::Arrange => icons::ALIGN_LEFT,
         Category::View => icons::EYE,
         Category::Playback => icons::PLAY,
         Category::Tools => icons::CURSOR,

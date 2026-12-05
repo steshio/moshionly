@@ -6,6 +6,7 @@
 //! [`Shell::show`] draws the whole window once per frame and returns the
 //! commands it could not carry out itself.
 
+mod arrange_commands;
 mod canvas_menu;
 mod canvas_panel;
 mod chat_panel;
@@ -305,6 +306,7 @@ impl Shell {
         );
         edit_commands::explain_edit_commands(&mut commands);
         component_commands::explain_component_commands(&mut commands);
+        arrange_commands::explain_arrange_commands(&mut commands);
         let home = projects::HomeState::new(renderer.fonts().clone());
         Self {
             settings,
@@ -1434,6 +1436,11 @@ impl Shell {
         }
         edit_commands::enable_edit_commands(&mut self.commands, &self.editor);
         component_commands::enable_component_commands(&mut self.commands, &self.editor);
+        arrange_commands::enable_arrange_commands(
+            &mut self.commands,
+            &self.editor,
+            self.inspector.tab == InspectorTab::Animate,
+        );
         // Selected actions can be deleted, copied and grouped on their own.
         // Not while the canvas menu is open: its lines are about the layers,
         // and choosing one lets go of the actions first.
@@ -1694,6 +1701,7 @@ impl Shell {
             CommandId::ImportMedia => self.import_media_dialog(),
             other if self.component_command(other) => {}
             other if self.edit_command(ctx, other) => {}
+            other if self.arrange_command(other) => {}
             CommandId::NewProject => self.request(FileAction::New),
             CommandId::GoHome => self.go_home(),
             CommandId::RenameProject => self.start_project_rename(),
@@ -1977,6 +1985,15 @@ fn ends_a_canvas_drag(id: CommandId) -> bool {
             | CommandId::InsertInstance
             | CommandId::GoToMainComponent
             | CommandId::DetachInstance
+            | CommandId::AlignLeft
+            | CommandId::AlignHorizontalCenter
+            | CommandId::AlignRight
+            | CommandId::AlignTop
+            | CommandId::AlignVerticalCenter
+            | CommandId::AlignBottom
+            | CommandId::DistributeHorizontal
+            | CommandId::DistributeVertical
+            | CommandId::TidyUp
             | CommandId::NewProject
             | CommandId::OpenProject
             | CommandId::Save
