@@ -8,6 +8,7 @@
 
 use std::f64::consts::{FRAC_PI_2, PI};
 
+use moshionly_core::ends::Head;
 use moshionly_core::model::PathData;
 use serde_json::Value;
 
@@ -386,6 +387,69 @@ pub(crate) fn pen(data: &PathData) -> Vec<Contour> {
             }
         })
         .collect()
+}
+
+/// The markers of an open stroke as contours: the shapes to fill (polygons
+/// and discs) and the lines to stroke, each in the order of `heads`.
+///
+/// A disc is four curves, so every marker has the same number of points
+/// whatever its size and place and can be keyframed.
+pub(crate) fn heads(heads: &[Head]) -> (Vec<Contour>, Vec<Contour>) {
+    let (mut filled, mut lines) = (Vec::new(), Vec::new());
+    for head in heads {
+        match head {
+            Head::Polygon(points) => {
+                let mut contour = Contour::starting_at(points[0]);
+                for point in &points[1..] {
+                    contour.line_to(*point);
+                }
+                // Not `close`, which would merge a last point that lands on
+                // the first and change the number of points.
+                contour.closed = true;
+                filled.push(contour);
+            }
+            Head::Circle { center, radius } => {
+                let [cx, cy] = *center;
+                let reach = radius * KAPPA;
+                let mut contour = Contour::starting_at([cx + radius, cy]);
+                for (c1, c2, to) in [
+                    (
+                        [cx + radius, cy + reach],
+                        [cx + reach, cy + radius],
+                        [cx, cy + radius],
+                    ),
+                    (
+                        [cx - reach, cy + radius],
+                        [cx - radius, cy + reach],
+                        [cx - radius, cy],
+                    ),
+                    (
+                        [cx - radius, cy - reach],
+                        [cx - reach, cy - radius],
+                        [cx, cy - radius],
+                    ),
+                    (
+                        [cx + reach, cy - radius],
+                        [cx + radius, cy - reach],
+                        [cx + radius, cy],
+                    ),
+                ] {
+                    contour.cubic_to(c1, c2, to);
+                }
+                // The last point is the first again: close merges them.
+                contour.close();
+                filled.push(contour);
+            }
+            Head::Line(points) => {
+                let mut contour = Contour::starting_at(points[0]);
+                for point in &points[1..] {
+                    contour.line_to(*point);
+                }
+                lines.push(contour);
+            }
+        }
+    }
+    (filled, lines)
 }
 
 #[cfg(test)]
