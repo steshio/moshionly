@@ -23,6 +23,11 @@ is its duration in milliseconds.
 component, instance, video. A layer's x and y are its top-left corner inside its parent (artboard or \
 group); rotation and scale turn and size it around its centre. Later siblings are drawn in front \
 of earlier ones.
+- A mask_group shows its layers only where its first child (the one drawn furthest back, \
+lowest index) is opaque; that child is the mask and is not drawn itself. For a reveal, add a \
+move to the mask layer, not to the group: the window slides across layers that stay where they \
+are (a bar that moves from beside a title to over it uncovers the title). A scale or resize on \
+the mask layer grows or shrinks the window. Animations on the masked layers are kept.
 - A component is a group that is reused: every instance of it shows its look and layers, with \
 the animations on those layers, and changes when the component changes. Make one with \
 make_component (a group, or layers to wrap) and place copies with add \
@@ -241,6 +246,7 @@ mod tests {
             "milliseconds",
             "Stagger",
             "make_component",
+            "reveal, add a move to the mask layer",
             "time_offset",
             "detach",
             "use align and distribute",
