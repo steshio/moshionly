@@ -90,6 +90,16 @@ impl Op {
         }
     }
 
+    /// Whether this changes the stops themselves or the kind of paint, and
+    /// not only what one of them is: a step that names a stop by its place
+    /// must be made before any of these.
+    fn reshapes(self) -> bool {
+        matches!(
+            self,
+            Op::Kind(_) | Op::AddStop(_) | Op::RemoveStop(_) | Op::Turn | Op::Flip
+        )
+    }
+
     /// What the undo menu calls the step this starts.
     fn label(self) -> &'static str {
         match self {
@@ -158,7 +168,14 @@ pub(super) struct Outcome {
 
 /// The paint that `steps` make of `paint` together, or `None` when there
 /// are no steps.
+///
+/// What was typed or picked into a stop or the angle comes first, whatever
+/// order the rows pushed their steps in: its field loses focus on the very
+/// click of Flip, + or the bar, and the value was meant for the stops as they
+/// were before that click.
 pub(super) fn outcome(paint: &Paint, size: Size, steps: &[Step]) -> Option<Outcome> {
+    let mut steps = steps.to_vec();
+    steps.sort_by_key(|step| step.op.reshapes());
     let first = steps.iter().find(|step| step.changed).or(steps.first())?;
     Some(Outcome {
         paint: steps
@@ -553,6 +570,36 @@ mod tests {
         assert_eq!(angle(gradient, WIDE), 180.0);
         assert!(out.changed && out.finished);
         assert_eq!(out.label, "Change fill");
+    }
+
+    #[test]
+    fn a_typed_stop_is_made_before_the_steps_that_change_the_stops() {
+        let Paint::Gradient(two) = gradient() else {
+            panic!("a gradient");
+        };
+        // Stops at 0, 50% and 100%.
+        let three = Paint::Gradient(with_stop_added(&two, 0.5).0);
+        let offsets = |paint: &Paint, steps: &[Step]| -> Vec<f64> {
+            let Paint::Gradient(gradient) = outcome(paint, WIDE, steps).unwrap().paint else {
+                panic!("a gradient");
+            };
+            gradient.stops().iter().map(|stop| stop.offset).collect()
+        };
+        // The rows push Flip before the stop rows' steps; the position typed
+        // into stop 3 still goes to stop 3.
+        let typed = Step::once(Op::StopOffset(2, 0.7));
+        assert_eq!(offsets(&three, &[step(Op::Flip), typed]), [0.3, 0.5, 1.0]);
+        // And to the stop it named, not the one that took its place.
+        let typed = Step::once(Op::StopOffset(1, 0.6));
+        assert_eq!(
+            offsets(&three, &[step(Op::AddStop(0.1)), typed]),
+            [0.0, 0.1, 0.6, 1.0]
+        );
+        let typed = Step::once(Op::StopOffset(1, 0.4));
+        assert_eq!(
+            offsets(&three, &[step(Op::RemoveStop(0)), typed]),
+            [0.4, 1.0]
+        );
     }
 
     #[test]

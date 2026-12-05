@@ -1454,6 +1454,25 @@ fn the_plus_and_minus_add_and_remove_a_stop_and_two_stay() {
 }
 
 #[test]
+fn a_position_typed_and_not_entered_goes_to_its_stop_when_flip_is_clicked() {
+    let mut harness = harness_on_the_accent_bar();
+    harness.get_by_label("Add stop").click();
+    harness.run();
+    let last = gradient_of(&harness, "accent").stops()[2].color;
+    // The field loses the keyboard on the very click of Flip.
+    field(&harness, "Gradient stop 3 position").click_accesskit();
+    harness.run();
+    field(&harness, "Gradient stop 3 position").type_text("70");
+    harness.run();
+    harness.get_by_label("Flip colours").click();
+    harness.run();
+    let stops = gradient_of(&harness, "accent").stops().to_vec();
+    let offsets: Vec<f64> = stops.iter().map(|stop| stop.offset).collect();
+    assert_eq!(offsets, [0.3, 0.5, 1.0]);
+    assert_eq!(stops[0].color, last, "and the colours turned");
+}
+
+#[test]
 fn delete_takes_the_selected_stop_away_and_not_the_layer() {
     let mut harness = harness_on_the_accent_bar();
     harness.get_by_label("Add stop").click();
