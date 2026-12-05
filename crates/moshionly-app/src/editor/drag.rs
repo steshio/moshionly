@@ -207,7 +207,7 @@ impl Editor {
 
     /// Starts dragging one end of the selected line. Opens the gesture.
     fn begin_line_end(&mut self, end: LineEnd, world: Pos2) -> Option<Drag> {
-        let line = self.selected_line()?;
+        let line = self.handled_line()?;
         let item = Item::of(&self.document, &line.id)?;
         let (moving, fixed) = match end {
             LineEnd::Start => (line.start, line.end),
@@ -548,6 +548,40 @@ mod tests {
                 .is_none()
         );
         assert!(!editor.in_gesture());
+    }
+
+    #[test]
+    fn a_hidden_line_that_is_selected_has_no_handles_to_drag() {
+        let (mut editor, id) = with_a_line();
+        assert!(editor.handled_line().is_some());
+        editor
+            .apply(
+                "Hide",
+                &[moshionly_core::Edit::set(id.clone(), "hidden", true)],
+            )
+            .unwrap();
+        // It stays selected, and still a line whose length and angle can be
+        // typed, but it draws nothing, so there is nothing to grab.
+        assert!(editor.selected_line().is_some());
+        assert!(editor.handled_line().is_none());
+        for end in [LineEnd::Start, LineEnd::End] {
+            assert!(
+                editor
+                    .begin_handle(Handle::LineEnd(end), pos2(400.0, 300.0))
+                    .is_none()
+            );
+            assert!(!editor.in_gesture());
+        }
+        // Shown again, its ends can be grabbed again.
+        editor
+            .apply("Show", &[moshionly_core::Edit::set(id, "hidden", false)])
+            .unwrap();
+        assert!(editor.handled_line().is_some());
+        assert!(
+            editor
+                .begin_handle(Handle::LineEnd(LineEnd::End), pos2(400.0, 300.0))
+                .is_some()
+        );
     }
 
     #[test]

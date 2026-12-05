@@ -221,7 +221,7 @@ impl Shell {
                 .into_iter()
                 .map(|path| (path.points, path.stops))
                 .collect();
-        } else if let Some(line) = self.editor.selected_line() {
+        } else if let Some(line) = self.editor.handled_line() {
             // A line is held by its two ends, not by a box around them.
             overlays.line = Some([line.start, line.end]);
             overlays.show_size = false;

@@ -21,7 +21,7 @@ use super::Editor;
 use super::create::CreateError;
 use super::describe::next_name;
 use super::inspect::tidy;
-use super::selection::is_held;
+use super::selection::{is_held, is_hidden};
 use super::snap::{SnapTargets, snap_point};
 use super::transform::Item;
 use crate::shell::Tool;
@@ -242,6 +242,16 @@ impl Editor {
             return None;
         }
         self.line_ends(id)
+    }
+
+    /// The line whose ends are drawn and can be dragged: the selected line,
+    /// unless it is hidden. A hidden layer stays selected but draws nothing
+    /// on the canvas, so it has no handles; its length and angle can still
+    /// be typed in the Design panel, which uses
+    /// [`selected_line`](Self::selected_line).
+    pub fn handled_line(&self) -> Option<LineEnds> {
+        self.selected_line()
+            .filter(|line| !is_hidden(&self.document, &line.id))
     }
 
     /// Makes layer `id` a line from `start` to `end` on the canvas.
@@ -512,6 +522,43 @@ mod tests {
         editor.selection.select(NodeId::from("loose"));
         assert!(editor.selected_line().is_none());
         assert!(!editor.set_line_length(10.0).unwrap());
+    }
+
+    /// A line in the demo's card group, which is turned by 30 degrees and
+    /// scaled by 1.5 about its box, selected.
+    fn with_a_line_in_a_turned_group() -> (Editor, NodeId) {
+        let mut editor = editor();
+        let card = NodeId::from("card");
+        editor
+            .apply(
+                "Turn the card",
+                &[Edit::update(
+                    card.clone(),
+                    [("rotation", Value::from(30.0)), ("scale", Value::from(1.5))],
+                )],
+            )
+            .unwrap();
+        let layer = PathLayer {
+            layer: LayerProps::new("Line in the card", 40.0, 60.0, 120.0, 30.0),
+            fill: None,
+            stroke: Some(Stroke::solid(Color::rgb(0, 0, 0), STROKE_WIDTH)),
+            path: line_path([0.0, 0.0], [1.0, 1.0]),
+        };
+        let (id, edits) = build::add_layer(editor.document(), &card, layer).unwrap();
+        editor.apply("Add", &edits).unwrap();
+        editor.selection.select(id.clone());
+        (editor, id)
+    }
+
+    #[test]
+    fn a_line_in_a_hidden_group_shows_no_handles() {
+        let (mut editor, _) = with_a_line_in_a_turned_group();
+        assert!(editor.handled_line().is_some());
+        editor
+            .apply("Hide", &[Edit::set(NodeId::from("card"), "hidden", true)])
+            .unwrap();
+        assert!(editor.selected_line().is_some(), "still selected");
+        assert!(editor.handled_line().is_none());
     }
 
     #[test]

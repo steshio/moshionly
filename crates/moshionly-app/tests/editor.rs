@@ -2103,6 +2103,70 @@ fn the_stroke_of_an_open_path_has_a_start_and_an_end_style_that_can_be_swapped()
     );
 }
 
+#[test]
+fn a_hidden_line_that_is_selected_shows_no_handles_and_cannot_be_dragged() {
+    let mut harness = harness();
+    let id = with_a_selected_line(&mut harness);
+    let shown = harness.state().editor().line_ends(&id).unwrap();
+    harness
+        .state_mut()
+        .editor_mut()
+        .apply(
+            "Hide",
+            &[moshionly_core::Edit::set(id.clone(), "hidden", true)],
+        )
+        .unwrap();
+    harness.run();
+    // It stays selected, and its length and angle can still be typed.
+    assert_eq!(selection(&harness), [id.to_string()]);
+    assert_eq!(
+        field(&harness, "Length").accesskit_node().numeric_value(),
+        Some(100.0)
+    );
+    // But it is not drawn, and its end is no handle: no drag from where the
+    // end was moves it.
+    for grab in [shown.end, shown.start] {
+        let from = screen(&harness, grab);
+        let to = screen(&harness, grab + vec2(90.0, 60.0));
+        harness.hover_at(from);
+        harness.run();
+        assert_eq!(harness.state().editor().line_ends(&id).unwrap(), shown);
+        drag(&mut harness, from, to);
+        assert_eq!(
+            harness.state().editor().line_ends(&id).unwrap(),
+            shown,
+            "the hidden line did not move"
+        );
+        assert_ne!(
+            harness.state().editor().undo_label().as_deref(),
+            Some("Undo Move line end")
+        );
+        // Selecting it again, since the drag may have started a marquee.
+        harness
+            .state_mut()
+            .editor_mut()
+            .selection
+            .select(id.clone());
+        harness.run();
+    }
+    // Shown again, the end is a handle again.
+    harness
+        .state_mut()
+        .editor_mut()
+        .apply(
+            "Show",
+            &[moshionly_core::Edit::set(id.clone(), "hidden", false)],
+        )
+        .unwrap();
+    harness.run();
+    let from = screen(&harness, shown.end);
+    let to = screen(&harness, shown.end + vec2(90.0, 60.0));
+    drag(&mut harness, from, to);
+    let moved = harness.state().editor().line_ends(&id).unwrap();
+    assert!((moved.end - shown.end).length() > 50.0, "{moved:?}");
+    assert_eq!(moved.start, shown.start);
+}
+
 /// The box a layer is drawn in on the canvas, as an upright rectangle.
 fn drawn(harness: &mut Harness<'_, Shell>, id: &str) -> egui::Rect {
     harness
