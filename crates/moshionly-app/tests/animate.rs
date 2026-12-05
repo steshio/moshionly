@@ -1126,7 +1126,10 @@ fn a_repeating_action_shows_its_plays_on_the_timeline() {
     let layout = harness.state().timeline_layout().unwrap();
     let at = layout.bar_rect(row, 3100.0, 3700.0).center();
     click(&mut harness, at);
-    assert_eq!(harness.state().editor().actions(), [dot.clone()]);
+    assert_eq!(
+        harness.state().editor().actions(),
+        std::slice::from_ref(&dot)
+    );
 
     // Dragging the end of the first play changes how long each play lasts.
     let layout = harness.state().timeline_layout().unwrap();
