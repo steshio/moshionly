@@ -2104,6 +2104,50 @@ fn the_stroke_of_an_open_path_has_a_start_and_an_end_style_that_can_be_swapped()
 }
 
 #[test]
+fn the_start_and_end_menus_have_the_whole_width_at_the_narrowest_inspector() {
+    let mut harness = harness();
+    let narrowest = theme::Theme::of_ctx(&harness.ctx).size.panel_min;
+    harness.state_mut().panels_mut().right = narrowest;
+    with_a_selected_line(&mut harness);
+    harness.run();
+    let inspector = {
+        let theme = theme::Theme::of_ctx(&harness.ctx);
+        let shell = harness.state();
+        moshionly_app::shell::ShellLayout::arrange(
+            harness.ctx.content_rect(),
+            &shell.settings().panels,
+            &theme.size,
+            shell.settings().layout,
+        )
+        .right
+    };
+    assert_eq!(inspector.width(), narrowest);
+
+    let position = harness.get_by_label_contains("Stroke position").rect();
+    let start = harness.get_by_label_contains("Start of the line").rect();
+    let end = harness.get_by_label_contains("End of the line").rect();
+    let swap = harness.get_by_label("Swap start and end").rect();
+    // Each menu is as wide as the other menus of the panel, so as much of a
+    // style's name shows as the panel allows.
+    for (name, menu) in [("start", start), ("end", end)] {
+        assert!(
+            (menu.width() - position.width()).abs() < 0.5,
+            "the {name} menu is as wide as the position menu: {menu:?} {position:?}"
+        );
+        assert!(inspector.contains_rect(menu), "{name}: {menu:?}");
+    }
+    // The swap button is in the labels' column, between the two rows, out of
+    // the menus' way.
+    assert!(inspector.contains_rect(swap), "{swap:?} in {inspector:?}");
+    assert!(!swap.intersects(start) && !swap.intersects(end), "{swap:?}");
+    assert!(
+        start.center().y < swap.center().y && swap.center().y < end.center().y,
+        "between the rows: {start:?} {swap:?} {end:?}"
+    );
+    assert!(swap.right() < start.left(), "a gap short of the menus");
+}
+
+#[test]
 fn a_hidden_line_that_is_selected_shows_no_handles_and_cannot_be_dragged() {
     let mut harness = harness();
     let id = with_a_selected_line(&mut harness);

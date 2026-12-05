@@ -3,7 +3,7 @@
 //! Each section shows the properties the selection has. Widgets report what
 //! the person did; the edits are made after each section is drawn.
 
-use egui::Ui;
+use egui::{Rect, Ui, Vec2, pos2};
 use moshionly_core::build::instances_follow_mains;
 use moshionly_core::model::{
     BlendMode, DirectionalBlur, EndStyle, Glow, Gradient, GradientStop, LayerProps, LinearGradient,
@@ -1115,6 +1115,10 @@ fn stroke_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspected<'_>) {
 
 /// The rows for what is drawn at the start and at the end of open paths,
 /// with a button that swaps them.
+///
+/// Both menus have the whole width of the controls, so that as much of a
+/// style's name shows as the panel allows. The swap button is in the
+/// labels' column, between the two rows it exchanges.
 fn end_rows(
     ui: &mut Ui,
     starts: &Shared<EndStyle>,
@@ -1122,41 +1126,49 @@ fn end_rows(
     changes: &mut Vec<StrokeChange>,
 ) {
     let theme = crate::theme::Theme::of(ui);
-    let room = |ui: &Ui| (ui.available_width() - theme.size.control - theme.space.md).max(0.0);
+    let left = ui.next_widget_position().x;
+    let top = ui.next_widget_position().y;
     let mut start = *starts.value();
     property_row(ui, "Start", |ui| {
-        let width = room(ui);
         if Dropdown::new(&mut start, "Start of the line", &END_STYLES)
             .mixed(starts.is_mixed())
-            .width(width)
             .show(ui)
             .changed()
         {
             changes.push(StrokeChange::Start(start));
         }
-        if ui
-            .add(
-                IconButton::new(icons::ARROWS_HORIZONTAL)
-                    .dimmed(true)
-                    .tooltip("Swap start and end"),
-            )
-            .clicked()
-        {
-            changes.push(StrokeChange::Swap);
-        }
     });
     let mut end = *finishes.value();
     property_row(ui, "End", |ui| {
-        let width = room(ui);
         if Dropdown::new(&mut end, "End of the line", &END_STYLES)
             .mixed(finishes.is_mixed())
-            .width(width)
             .show(ui)
             .changed()
         {
             changes.push(StrokeChange::End(end));
         }
     });
+    // The two rows are one block: the button sits at the right edge of the
+    // labels' column, a gap short of the menus, halfway down it.
+    let bottom = ui.min_rect().bottom();
+    let button = Rect::from_center_size(
+        pos2(
+            left + LABEL_WIDTH - theme.space.md - theme.size.control / 2.0,
+            (top + bottom) / 2.0,
+        ),
+        Vec2::splat(theme.size.control),
+    );
+    if ui
+        .put(
+            button,
+            IconButton::new(icons::ARROWS_VERTICAL)
+                .dimmed(true)
+                .tooltip("Swap start and end"),
+        )
+        .clicked()
+    {
+        changes.push(StrokeChange::Swap);
+    }
 }
 
 /// A change to one of the selected layers' effects.

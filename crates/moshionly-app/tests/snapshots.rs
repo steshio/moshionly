@@ -1045,6 +1045,50 @@ fn arrows() {
     }
 }
 
+/// The editor with the inspector at its narrowest and an arrow selected,
+/// with a long name on each end: the Start and End menus show as much of the
+/// style's name as the width allows, and the swap button is not in their way.
+#[test]
+fn narrow_inspector_with_an_arrow() {
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1440.0, 900.0);
+    for variant in Variant::ALL {
+        let mut shell = demo_shell();
+        let editor = shell.editor_mut();
+        let artboard = editor.artboard_at(egui::pos2(100.0, 100.0)).unwrap();
+        let id = editor
+            .add_line(
+                moshionly_app::shell::Tool::Arrow,
+                egui::pos2(120.0, 700.0),
+                egui::pos2(520.0, 560.0),
+                Some(&artboard),
+            )
+            .expect("the arrow is drawn");
+        editor
+            .apply(
+                "Style the arrow",
+                &[moshionly_core::Edit::set(
+                    id.clone(),
+                    "stroke",
+                    serde_json::json!({
+                        "paint": "#0D99FF", "width": 4,
+                        "start_style": "reversed_triangle", "end_style": "triangle_arrow"
+                    }),
+                )],
+            )
+            .expect("the arrow is styled");
+        editor.selection.select(id);
+        let (path, image) = snapshot("narrow-inspector-arrow", size, variant, move |ui| {
+            shell.panels_mut().right = moshionly_app::theme::Theme::of(ui).size.panel_min;
+            shell.show(ui);
+        });
+        assert_rendered(&image, size, variant);
+        println!("wrote {}", path.display());
+    }
+}
+
 /// Made-up video frames, so the snapshot needs no `ffmpeg`: an evening
 /// gradient whose light drifts with the moment of the file.
 struct FakeFrames;
