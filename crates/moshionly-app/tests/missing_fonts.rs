@@ -6,6 +6,7 @@ mod font_support;
 use egui::{Key, Modifiers};
 use egui_kittest::kittest::Queryable as _;
 use font_support::{family_of, font_of, harness, installed, press, undo_label};
+use moshionly_app::commands::CommandId;
 
 #[test]
 fn a_notice_says_which_fonts_are_missing_while_editing() {
@@ -107,4 +108,36 @@ fn the_replace_fonts_dialog_closes_on_cancel_and_escape_and_changes_nothing() {
     assert!(!harness.state().is_replacing_fonts());
     assert_eq!(family_of(&harness, "a"), "Zapfino");
     assert_eq!(undo_label(&harness), None);
+}
+
+#[test]
+fn the_replace_fonts_command_is_there_only_while_fonts_are_missing() {
+    let mut harness = harness(&[("a", "Inter", 400)]);
+    assert!(
+        !harness
+            .state_mut()
+            .commands_mut()
+            .is_enabled(CommandId::ReplaceFonts)
+    );
+
+    let mut harness = font_support::harness(&[("a", "Zapfino", 400)]);
+    assert!(
+        harness
+            .state_mut()
+            .commands_mut()
+            .is_enabled(CommandId::ReplaceFonts)
+    );
+    // The notice is hidden, and the command still finds the dialog: from
+    // the command palette, by name.
+    harness.get_by_label("Hide this").click();
+    harness.run();
+    assert!(harness.query_by_label("Replace fonts…").is_none());
+    harness.state_mut().palette_mut().open();
+    harness.run();
+    harness
+        .get_by_label("Search commands")
+        .type_text("replace fonts");
+    harness.run();
+    press(&mut harness, Key::Enter);
+    assert!(harness.state().is_replacing_fonts());
 }

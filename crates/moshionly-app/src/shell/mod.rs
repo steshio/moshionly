@@ -299,6 +299,10 @@ impl Shell {
             CommandId::ImportMedia,
             Some(crate::media::FFMPEG_NEEDED.to_owned()),
         );
+        commands.set_disabled_reason(
+            CommandId::ReplaceFonts,
+            Some("No fonts are missing from this project.".to_owned()),
+        );
         let home = projects::HomeState::new(renderer.fonts().clone());
         let mut inspector = InspectorState::default();
         inspector.set_recent_fonts(settings.recent_fonts.clone());
@@ -1438,6 +1442,9 @@ impl Shell {
         // Media is read with ffmpeg; without it the command says so.
         self.commands
             .set_enabled(CommandId::ImportMedia, self.media.is_some());
+        let fonts_missing = self.missing_font_count() > 0;
+        self.commands
+            .set_enabled(CommandId::ReplaceFonts, fonts_missing);
         let has_artboards = !self.editor.document().artboards().is_empty();
         self.commands
             .set_enabled(CommandId::SelectAll, has_artboards);
@@ -1674,6 +1681,7 @@ impl Shell {
             }
             CommandId::AskAi => self.show_vibe(),
             CommandId::ConnectAgent => self.connect_open = true,
+            CommandId::ReplaceFonts => self.open_replace_fonts(),
             CommandId::Export => self.open_export_dialog(),
             CommandId::ImportImage => self.import_image_dialog(),
             CommandId::ImportMedia => self.import_media_dialog(),
@@ -1966,6 +1974,7 @@ fn ends_a_canvas_drag(id: CommandId) -> bool {
             | CommandId::ImportImage
             | CommandId::ImportMedia
             | CommandId::Export
+            | CommandId::ReplaceFonts
     ) || Tool::from_command(id).is_some()
 }
 
