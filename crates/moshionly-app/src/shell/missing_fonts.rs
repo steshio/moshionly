@@ -8,7 +8,7 @@
 //! project, as a single undo step.
 
 use egui::{
-    Align, Align2, Context, Id, Layout, Margin, Order, Rect, RichText, ScrollArea, Sense, Ui, Vec2,
+    Align2, Context, Id, Margin, Order, Rect, RichText, ScrollArea, Sense, Ui, UiBuilder, Vec2,
     pos2, vec2,
 };
 use moshionly_render::FontFamily;
@@ -243,86 +243,97 @@ fn dialog_body(
             ui.spacing_mut().item_spacing.y = theme.space.md;
             for (index, row) in dialog.rows.iter().enumerate() {
                 ui.push_id(index, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = theme.space.md;
-                        ui.allocate_ui_with_layout(
-                            vec2(190.0, theme.size.control * 1.6),
-                            Layout::top_down(Align::Min),
-                            |ui| {
-                                ui.spacing_mut().item_spacing.y = 0.0;
-                                ui.add(
-                                    egui::Label::new(
-                                        RichText::new(&row.used.family)
-                                            .font(theme.body_medium())
-                                            .color(c.text),
-                                    )
-                                    .truncate(),
-                                );
-                                ui.label(
-                                    RichText::new(format!(
-                                        "{} · {}",
-                                        fonts::weight_name(row.used.weight),
-                                        layers_in_words(row.used.layers)
-                                    ))
-                                    .font(theme.small())
-                                    .color(c.text_secondary),
-                                );
-                            },
+                    // Every row is laid out in the same three places, so the
+                    // fields line up whichever rows have a weight.
+                    let height = theme.size.control * 1.6;
+                    let (rect, _) =
+                        ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+                    let weight_width = 112.0;
+                    let across = |left: f32, right: f32| {
+                        Rect::from_min_max(
+                            pos2(left, rect.center().y - theme.size.control / 2.0),
+                            pos2(right, rect.center().y + theme.size.control / 2.0),
+                        )
+                    };
+                    let label_rect = Rect::from_min_size(rect.min, vec2(190.0, height));
+                    let weight_rect = across(rect.right() - weight_width, rect.right());
+                    let picker_rect = across(
+                        label_rect.right() + theme.space.md,
+                        weight_rect.left() - theme.space.md,
+                    );
+
+                    ui.scope_builder(UiBuilder::new().max_rect(label_rect), |ui| {
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        ui.add_space(theme.space.xxs);
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(&row.used.family)
+                                    .font(theme.body_medium())
+                                    .color(c.text),
+                            )
+                            .truncate(),
                         );
-                        let weight_width = 112.0;
-                        let picker_width =
-                            (ui.available_width() - weight_width - theme.space.md).max(120.0);
-                        let name = format!(
-                            "Replacement for {}, {}",
-                            row.used.family,
-                            fonts::weight_name(row.used.weight)
+                        ui.label(
+                            RichText::new(format!(
+                                "{} · {}",
+                                fonts::weight_name(row.used.weight),
+                                layers_in_words(row.used.layers)
+                            ))
+                            .font(theme.small())
+                            .color(c.text_secondary),
                         );
-                        let chosen = row.with.as_ref().map_or("", |(family, _)| family.as_str());
-                        ui.allocate_ui(vec2(picker_width, theme.size.control), |ui| {
-                            let lists = FontLists {
-                                installed: &installed,
-                                recent,
-                                in_project: &[],
-                            };
-                            let response = FontPicker::new(&name, chosen, lists)
-                                .placeholder("Choose a font")
-                                .samples(samples, library)
-                                .show(ui);
-                            if let Some(family) = response.chosen {
-                                picked = Some((index, family));
-                            }
-                        });
-                        if let Some((family, weight)) = &row.with {
-                            let mut weights: Vec<u16> = dialog
-                                .families
-                                .iter()
-                                .find(|f| f.name.eq_ignore_ascii_case(family))
-                                .map(|f| f.weights.clone())
-                                .unwrap_or_default();
-                            if !weights.contains(weight) {
-                                weights.push(*weight);
-                                weights.sort_unstable();
-                            }
-                            let names: Vec<String> =
-                                weights.iter().map(|w| fonts::weight_name(*w)).collect();
-                            let options: Vec<(u16, &str)> = weights
-                                .iter()
-                                .copied()
-                                .zip(names.iter().map(String::as_str))
-                                .collect();
-                            let mut value = *weight;
-                            let label =
-                                format!("Weight of the replacement for {}", row.used.family);
-                            ui.allocate_ui(vec2(weight_width, theme.size.control), |ui| {
-                                if Dropdown::new(&mut value, &label, &options)
-                                    .show(ui)
-                                    .changed()
-                                {
-                                    weighed = Some((index, value));
-                                }
-                            });
+                    });
+
+                    let name = format!(
+                        "Replacement for {}, {}",
+                        row.used.family,
+                        fonts::weight_name(row.used.weight)
+                    );
+                    let chosen = row.with.as_ref().map_or("", |(family, _)| family.as_str());
+                    ui.scope_builder(UiBuilder::new().max_rect(picker_rect), |ui| {
+                        let lists = FontLists {
+                            installed: &installed,
+                            recent,
+                            in_project: &[],
+                        };
+                        let response = FontPicker::new(&name, chosen, lists)
+                            .placeholder("Choose a font")
+                            .samples(samples, library)
+                            .show(ui);
+                        if let Some(family) = response.chosen {
+                            picked = Some((index, family));
                         }
                     });
+
+                    if let Some((family, weight)) = &row.with {
+                        let mut weights: Vec<u16> = dialog
+                            .families
+                            .iter()
+                            .find(|f| f.name.eq_ignore_ascii_case(family))
+                            .map(|f| f.weights.clone())
+                            .unwrap_or_default();
+                        if !weights.contains(weight) {
+                            weights.push(*weight);
+                            weights.sort_unstable();
+                        }
+                        let names: Vec<String> =
+                            weights.iter().map(|w| fonts::weight_name(*w)).collect();
+                        let options: Vec<(u16, &str)> = weights
+                            .iter()
+                            .copied()
+                            .zip(names.iter().map(String::as_str))
+                            .collect();
+                        let mut value = *weight;
+                        let label = format!("Weight of the replacement for {}", row.used.family);
+                        ui.scope_builder(UiBuilder::new().max_rect(weight_rect), |ui| {
+                            if Dropdown::new(&mut value, &label, &options)
+                                .show(ui)
+                                .changed()
+                            {
+                                weighed = Some((index, value));
+                            }
+                        });
+                    }
                 });
             }
         });
