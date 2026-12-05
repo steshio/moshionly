@@ -549,9 +549,10 @@ fn the_menu_works_on_the_layer_not_on_actions_selected_in_the_animate_tab() {
     );
     let at = on_card(&harness);
     right_click(&mut harness, at);
-    assert!(
-        harness.state().editor().actions().is_empty(),
-        "the right click is about the layer"
+    assert_eq!(
+        harness.state().editor().actions(),
+        [NodeId::from("cardfade")],
+        "opening the menu changes nothing"
     );
     choose(&mut harness, "Duplicate");
     // The layer was copied, not the action: the scene holds two cards now.
@@ -799,4 +800,79 @@ fn rename_layer_clears_a_layers_search_that_hides_the_row_and_escape_still_desel
     harness.key_press(Key::Escape);
     harness.run_steps(6);
     assert!(selection(&harness).is_empty());
+}
+
+/// The Animate tab with the card selected and one of its actions, as after
+/// a click on its bar on the timeline.
+fn animating_with_an_action_selected() -> Harness<'static, Shell> {
+    let mut harness = harness();
+    harness.key_press(Key::M);
+    harness.run();
+    harness.state_mut().editor_mut().set_playhead(2000.0);
+    {
+        let editor = harness.state_mut().editor_mut();
+        editor.selection.select(NodeId::from("card"));
+        editor.set_actions([NodeId::from("cardfade")]);
+    }
+    harness.run();
+    harness
+}
+
+#[test]
+fn closing_the_menu_keeps_the_actions_selected_in_the_animate_tab() {
+    let action = [NodeId::from("cardfade")];
+    // Escape.
+    let mut harness = animating_with_an_action_selected();
+    let at = on_card(&harness);
+    right_click(&mut harness, at);
+    assert!(listed(&harness, "Cut"));
+    harness.key_press(Key::Escape);
+    harness.run_steps(6);
+    assert!(!listed(&harness, "Cut"), "the menu closed");
+    assert_eq!(harness.state().editor().actions(), action);
+    assert_eq!(selection(&harness), [NodeId::from("card")]);
+
+    // A click elsewhere.
+    let mut harness = animating_with_an_action_selected();
+    let at = on_card(&harness);
+    right_click(&mut harness, at);
+    let elsewhere = on_nothing(&harness);
+    click(&mut harness, elsewhere);
+    assert!(!listed(&harness, "Cut"), "the menu closed");
+    assert_eq!(harness.state().editor().actions(), action);
+    assert_eq!(selection(&harness), [NodeId::from("card")]);
+
+    // A line that works on layers lets go of them.
+    let mut harness = animating_with_an_action_selected();
+    let at = on_card(&harness);
+    right_click(&mut harness, at);
+    choose(&mut harness, "Bring to front");
+    assert!(harness.state().editor().actions().is_empty());
+}
+
+#[test]
+fn the_lines_are_about_the_layer_while_actions_are_still_selected() {
+    let mut harness = harness();
+    harness.key_press(Key::M);
+    harness.run();
+    harness.state_mut().editor_mut().set_playhead(2000.0);
+    {
+        // A layer that is not a group, and its action.
+        let editor = harness.state_mut().editor_mut();
+        editor.selection.select(NodeId::from("dot"));
+        editor.set_actions([NodeId::from("dotin")]);
+    }
+    harness.run();
+    let dot = screen(&harness, pos2(766.0, 666.0));
+    right_click(&mut harness, dot);
+    assert_eq!(selection(&harness), [NodeId::from("dot")]);
+    assert_eq!(
+        harness.state().editor().actions(),
+        [NodeId::from("dotin")],
+        "still selected"
+    );
+    // Selected actions can be grouped and taken apart; the dot cannot.
+    let enabled = |label: &str| !harness.get_by_label(label).accesskit_node().is_disabled();
+    assert!(enabled("Group selection"));
+    assert!(!enabled("Ungroup"), "the dot is not a group");
 }

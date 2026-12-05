@@ -1435,7 +1435,9 @@ impl Shell {
         edit_commands::enable_edit_commands(&mut self.commands, &self.editor);
         component_commands::enable_component_commands(&mut self.commands, &self.editor);
         // Selected actions can be deleted, copied and grouped on their own.
-        if self.on_actions() {
+        // Not while the canvas menu is open: its lines are about the layers,
+        // and choosing one lets go of the actions first.
+        if self.on_actions() && self.canvas_menu.is_none() {
             for id in [
                 CommandId::Delete,
                 CommandId::Duplicate,

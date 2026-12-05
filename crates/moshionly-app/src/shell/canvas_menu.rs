@@ -13,7 +13,9 @@
 //! A right click on a layer that is not selected selects it first; on one
 //! that is selected, the menu works on the whole selection. Escape and a
 //! click elsewhere close the menu and change nothing: Escape does not also
-//! deselect, and the click does not also reach the canvas.
+//! deselect, and the click does not also reach the canvas. Actions selected
+//! in the Animate tab stay selected until a line of the menu is chosen: the
+//! lines work on the layers, and choosing one lets go of the actions.
 
 use egui::{Pos2, Rect, Ui};
 use moshionly_core::NodeType;
@@ -178,14 +180,11 @@ impl Shell {
         let Some(canvas) = self.canvas else {
             return;
         };
-        // The menu is about the layers or the scene, as a click on one is:
-        // it lets go of selected actions, which would otherwise be what
-        // Duplicate, Delete and Group work on in the Animate tab.
-        if target != MenuTarget::Canvas {
-            self.editor.set_actions([]);
-        }
         // The lines are enabled for the selection as it is now, not as it
-        // was when the frame began.
+        // was when the frame began. Actions selected in the Animate tab are
+        // kept until a line is chosen (see `show_canvas_menu`), so that
+        // closing the menu changes nothing; the lines are about the layers
+        // meanwhile (see `Shell::update_commands`).
         self.update_commands();
         self.canvas_menu = Some(CanvasMenu {
             target,
@@ -219,8 +218,9 @@ impl Shell {
     /// an action to add is added here.
     pub(super) fn show_canvas_menu(&mut self, ui: &Ui) -> Option<CommandId> {
         let menu = self.canvas_menu.as_mut()?;
+        let target = menu.target;
         let animating = self.inspector.tab == InspectorTab::Animate;
-        let actions = if animating && menu.target == MenuTarget::Layers {
+        let actions = if animating && target == MenuTarget::Layers {
             menu_for(self.editor.document(), self.editor.selection.ids())
         } else {
             Vec::new()
@@ -239,7 +239,7 @@ impl Shell {
             menu.screen,
             &mut open,
             |ui| {
-                add_entries(ui, entries(menu.target), &inputs, &mut drawn);
+                add_entries(ui, entries(target), &inputs, &mut drawn);
             },
         );
         drawn.rects.extend(rect);
@@ -248,6 +248,13 @@ impl Shell {
         let world = menu.world;
         if drawn.chosen.is_some() || (!open && !fresh) {
             self.canvas_menu = None;
+        }
+        // A line chosen from the menu of layers or of a scene is about
+        // them: it lets go of selected actions, which would otherwise be
+        // what Duplicate, Delete and Group work on in the Animate tab. The
+        // empty canvas's lines are not about either.
+        if drawn.chosen.is_some() && target != MenuTarget::Canvas {
+            self.editor.set_actions([]);
         }
         match drawn.chosen? {
             Chosen::Command(id) => {
