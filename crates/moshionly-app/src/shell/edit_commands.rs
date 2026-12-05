@@ -75,8 +75,9 @@ impl Shell {
     /// Pastes Moshionly layers from `text`. Without `at` they go into the
     /// selected artboard or group, or next to the selected layer, or into
     /// the current artboard. With `at`, a point on the canvas, the layers
-    /// go on top of the scene there (the current one when it is off every
-    /// scene), their middle on that point.
+    /// go on top of the scene there, their middle on that point. Off every
+    /// scene they go into the nearest one, their middle on the nearest
+    /// point of it: layers outside a scene are not drawn.
     fn paste(&mut self, text: Option<&str>, at: Option<Pos2>) {
         let Some(text) = text else {
             return;
@@ -103,12 +104,10 @@ impl Shell {
         }
         let (parent, place, beside_own_main) = match at {
             Some(world) => {
-                let scene = self
-                    .editor
-                    .artboard_at(world)
-                    .or_else(|| self.editor.artboard().cloned());
+                let scene = self.editor.artboard_near(world);
                 if let Some(board) = scene.as_ref().and_then(|id| self.editor.artboard_rect(id)) {
-                    centre_on(&mut nodes, world - board.min.to_vec2());
+                    let middle = world.clamp(board.min, board.max);
+                    centre_on(&mut nodes, middle - board.min.to_vec2());
                 }
                 (scene, Place::Last, false)
             }

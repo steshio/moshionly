@@ -661,3 +661,88 @@ fn a_right_click_inside_a_scene_makes_it_the_current_one() {
     assert_eq!(harness.state().editor().artboard(), Some(&second));
     assert!(listed(&harness, "Select all"));
 }
+
+/// Copies the demo's card with the keyboard.
+fn copy_the_card(harness: &mut Harness<'_, Shell>) {
+    let card = on_card(harness);
+    click(harness, card);
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::C);
+    harness.run();
+    harness.state_mut().editor_mut().selection.clear();
+    harness.run();
+}
+
+/// Whether the middle of the layer `id` is inside the scene it is in.
+fn centred_in_its_scene(harness: &Harness<'_, Shell>, id: &NodeId) -> bool {
+    let document = harness.state().editor().document().clone();
+    let scene = document.get(id).unwrap().parent.clone().unwrap();
+    let rect = harness.state().editor().artboard_rect(&scene).unwrap();
+    let (x, y, width, height) = frame(harness, id);
+    let middle = pos2((x + width / 2.0) as f32, (y + height / 2.0) as f32);
+    egui::Rect::from_min_size(Pos2::ZERO, rect.size()).contains(middle)
+}
+
+#[test]
+fn paste_here_off_every_scene_puts_the_layers_in_the_scene_where_they_are_drawn() {
+    let mut harness = harness();
+    copy_the_card(&mut harness);
+    // Zoomed out, there is grey canvas left of the scene.
+    harness.state_mut().camera_mut().set_zoom(0.3);
+    harness.run();
+    let grey = screen(&harness, pos2(-700.0, 500.0));
+    let canvas = harness.state().canvas_rect().unwrap();
+    assert!(canvas.contains(grey), "{grey:?} is not on the canvas");
+    right_click(&mut harness, grey);
+    choose(&mut harness, "Paste here");
+
+    assert_eq!(undo_label(&harness).as_deref(), Some("Undo Paste here"));
+    let pasted = selection(&harness);
+    assert_eq!(pasted.len(), 1);
+    let document = harness.state().editor().document().clone();
+    assert_eq!(
+        document.get(&pasted[0]).unwrap().parent,
+        Some(NodeId::from("scene"))
+    );
+    assert!(
+        centred_in_its_scene(&harness, &pasted[0]),
+        "the layer is outside the scene, where nothing is drawn: {:?}",
+        frame(&harness, &pasted[0])
+    );
+    // It is at the scene's left edge, level with the pointer.
+    let (x, y, width, height) = frame(&harness, &pasted[0]);
+    assert_eq!((x + width / 2.0, y + height / 2.0), (0.0, 500.0));
+}
+
+#[test]
+fn paste_here_off_every_scene_goes_into_the_nearest_scene() {
+    let (mut harness, first, second) = two_scenes();
+    copy_the_card(&mut harness);
+    // Below the second scene, a long way from the first.
+    let rect = harness.state().editor().artboard_rect(&second).unwrap();
+    let grey = screen(&harness, pos2(rect.center().x, rect.bottom() + 200.0));
+    let canvas = harness.state().canvas_rect().unwrap();
+    assert!(canvas.contains(grey), "{grey:?} is not on the canvas");
+    assert_eq!(
+        harness.state().editor().artboard(),
+        Some(&first),
+        "the first scene is the current one"
+    );
+    right_click(&mut harness, grey);
+    choose(&mut harness, "Paste here");
+
+    let pasted = selection(&harness);
+    assert_eq!(pasted.len(), 1);
+    let document = harness.state().editor().document().clone();
+    assert_eq!(
+        document.get(&pasted[0]).unwrap().parent.as_ref(),
+        Some(&second),
+        "the scene next to the pointer, not the current one"
+    );
+    assert!(centred_in_its_scene(&harness, &pasted[0]));
+    // At the middle of its bottom edge.
+    let (x, y, width, height) = frame(&harness, &pasted[0]);
+    assert_eq!(
+        (x + width / 2.0, y + height / 2.0),
+        (f64::from(rect.width() / 2.0), f64::from(rect.height()))
+    );
+}
