@@ -2167,6 +2167,100 @@ fn a_hidden_line_that_is_selected_shows_no_handles_and_cannot_be_dragged() {
     assert_eq!(moved.start, shown.start);
 }
 
+#[test]
+fn a_drag_that_starts_on_the_end_of_the_selected_arrow_draws_the_next_arrow() {
+    use moshionly_app::shell::Tool;
+    use moshionly_core::NodeType;
+
+    let mut harness = harness();
+    harness.key_press_modifiers(Modifiers::SHIFT, Key::L);
+    harness.run();
+    let from = screen(&harness, pos2(60.0, 60.0));
+    let to = screen(&harness, pos2(200.0, 160.0));
+    drag(&mut harness, from, to);
+    let first = harness
+        .state()
+        .editor()
+        .selection
+        .single()
+        .cloned()
+        .unwrap();
+    let tip = harness.state().editor().selected_line().unwrap().end;
+    assert_eq!(
+        layers_of(&harness, NodeType::Path),
+        std::slice::from_ref(&first)
+    );
+
+    // The arrow is still selected, its end a handle for the select tool. With
+    // the arrow tool armed again, a drag from exactly its tip draws.
+    harness.key_press_modifiers(Modifiers::SHIFT, Key::L);
+    harness.run();
+    assert_eq!(harness.state().tool(), Tool::Arrow);
+    let grab = screen(&harness, tip);
+    let drop = screen(&harness, pos2(300.0, 100.0));
+    drag(&mut harness, grab, drop);
+    let paths = layers_of(&harness, NodeType::Path);
+    assert_eq!(paths.len(), 2, "a second arrow was drawn: {paths:?}");
+    assert_eq!(harness.state().tool(), Tool::Select);
+    let second = harness
+        .state()
+        .editor()
+        .selection
+        .single()
+        .cloned()
+        .unwrap();
+    assert_ne!(second, first);
+    let ends = harness.state().editor().selected_line().unwrap();
+    // It starts at the tip (snapping may move it a few pixels) and ends where
+    // the pointer let go.
+    assert!((ends.start - tip).length() < 8.0, "{ends:?} from {tip:?}");
+    assert!((ends.end - pos2(300.0, 100.0)).length() < 20.0, "{ends:?}");
+    // The first arrow stayed where it was.
+    let kept = harness.state().editor().line_ends(&first).unwrap();
+    assert_eq!(kept.end, tip);
+    assert_eq!(
+        harness.state().editor().undo_label().as_deref(),
+        Some("Undo Add arrow")
+    );
+}
+
+#[test]
+fn the_pen_starts_on_the_end_of_the_selected_arrow_too() {
+    use moshionly_core::NodeType;
+
+    let mut harness = harness();
+    let arrow = with_a_selected_line(&mut harness);
+    let tip = harness.state().editor().line_ends(&arrow).unwrap().end;
+    harness.key_press(Key::P);
+    harness.run();
+    // A drag from the tip puts the first anchor there and pulls its handles
+    // up and down; two clicks more and Enter make the path.
+    let grab = screen(&harness, tip);
+    drag(&mut harness, grab, grab + vec2(0.0, 20.0));
+    for world in [pos2(300.0, 200.0), pos2(400.0, 120.0)] {
+        let at = screen(&harness, world);
+        click(&mut harness, at);
+    }
+    harness.key_press(Key::Enter);
+    harness.run();
+    let paths = layers_of(&harness, NodeType::Path);
+    assert_eq!(paths.len(), 2, "the pen drew a path: {paths:?}");
+    let pen_path = paths.iter().find(|id| **id != arrow).unwrap();
+    let layer = harness
+        .state()
+        .editor()
+        .document()
+        .get(pen_path)
+        .unwrap()
+        .layer()
+        .unwrap()
+        .clone();
+    assert!(
+        (layer.x - f64::from(tip.x)).abs() < 1.0,
+        "it starts at the tip: {layer:?}"
+    );
+}
+
 /// The box a layer is drawn in on the canvas, as an upright rectangle.
 fn drawn(harness: &mut Harness<'_, Shell>, id: &str) -> egui::Rect {
     harness

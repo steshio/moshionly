@@ -47,6 +47,25 @@ pub(super) enum CanvasDrag {
     PenHandles,
 }
 
+/// A drag that began on a handle of the selection (or an end of a selected
+/// line) as the plain drag it is for a drawing tool. Handles belong to the
+/// select tool: with another tool armed, a drag that starts on a handle
+/// draws, like a drag anywhere else.
+fn plain_drag(event: ViewportEvent) -> ViewportEvent {
+    match event {
+        ViewportEvent::HandleDragStarted {
+            world, modifiers, ..
+        } => ViewportEvent::DragStarted { world, modifiers },
+        ViewportEvent::HandleDragged {
+            world, modifiers, ..
+        } => ViewportEvent::Dragged { world, modifiers },
+        ViewportEvent::HandleDragStopped {
+            world, modifiers, ..
+        } => ViewportEvent::DragStopped { world, modifiers },
+        other => other,
+    }
+}
+
 impl Shell {
     /// Draws the canvas and the tool bar over it, and acts on what the
     /// pointer did. Returns the commands of the tool bar's buttons.
@@ -324,7 +343,7 @@ impl Shell {
     /// draws it. Afterwards the select tool comes back.
     fn draw_event(&mut self, tool: Tool, event: ViewportEvent, zoom: f32) {
         let text = tool == Tool::Text;
-        match event {
+        match plain_drag(event) {
             ViewportEvent::Clicked { world, .. } => {
                 let at = click_origin(world);
                 if text {
@@ -403,7 +422,7 @@ impl Shell {
             }
             true
         };
-        match event {
+        match plain_drag(event) {
             ViewportEvent::Clicked { world, .. } => {
                 press(self, world);
             }
