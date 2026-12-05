@@ -157,15 +157,8 @@ pub(super) fn layers_panel(ui: &mut Ui, panel: &mut LayersPanel<'_>) -> LayersOu
                         .ancestors(&row.id)
                         .any(|ancestor| panel.editor.selection.contains(&ancestor.id));
                 let tint = layer_tone(row.node_type).map(|tone| theme.color.tone(tone).text);
-                // The mask of a mask group shows the mask icon in place of
-                // its shape's, so it is clear which layer shapes the others.
-                let icon = if row.is_mask {
-                    icons::MASK_HAPPY
-                } else {
-                    layer_icon(row.node_type)
-                };
                 let mut list_row = ListRow::new(&row.name)
-                    .icon(icon)
+                    .icon(row_icon(row))
                     .tint(tint)
                     .depth(row.depth)
                     .selected(selected)
@@ -322,6 +315,17 @@ pub(super) fn layers_panel(ui: &mut Ui, panel: &mut LayersPanel<'_>) -> LayersOu
         *panel.dragging = None;
     }
     out
+}
+
+/// The icon of a row: its layer type's, except for the mask of a mask
+/// group, which shows the mask icon in place of its shape's so that it is
+/// clear which layer shapes the others.
+fn row_icon(row: &LayerRow) -> &'static str {
+    if row.is_mask {
+        icons::MASK_HAPPY
+    } else {
+        layer_icon(row.node_type)
+    }
 }
 
 /// The panel's header: the Layers and Components tabs, and on the Layers
@@ -631,7 +635,42 @@ fn add_artboard(editor: &mut Editor, out: &mut LayersOutput) {
 
 #[cfg(test)]
 mod tests {
+    use moshionly_core::io;
+
     use super::*;
+
+    #[test]
+    fn the_mask_of_a_mask_group_has_the_mask_icon_and_no_other_row_does() {
+        let document = io::parse(
+            r##"{"format":"moshionly","version":1,"name":"Test","nodes":[
+            {"id":"ab","parent":null,"index":"a0","type":"artboard","name":"Scene"},
+            {"id":"m","parent":"ab","index":"a0","type":"mask_group","name":"Reveal"},
+            {"id":"window","parent":"m","index":"a0","type":"ellipse","name":"Window"},
+            {"id":"photo","parent":"m","index":"a1","type":"rect","name":"Photo"},
+            {"id":"card","parent":"ab","index":"a1","type":"group","name":"Card"},
+            {"id":"bg","parent":"card","index":"a0","type":"ellipse","name":"Background"}
+            ]}"##,
+        )
+        .unwrap();
+        let mut state = TreeState::default();
+        state.set_expanded(&document, &NodeId::from("m"), true);
+        state.set_expanded(&document, &NodeId::from("card"), true);
+        let rows = layer_rows(&document, &state, "");
+        let icon_of = |id: &str| {
+            let row = rows.iter().find(|row| row.id.as_str() == id).unwrap();
+            row_icon(row)
+        };
+        // The mask shows the mask icon, not the circle of its shape.
+        assert_eq!(icon_of("window"), icons::MASK_HAPPY);
+        assert_ne!(icon_of("window"), layer_icon(NodeType::Ellipse));
+        // The mask group's own row, the layer it masks, a plain group and
+        // its first layer, which is no mask, keep their own icons.
+        assert_eq!(icon_of("m"), layer_icon(NodeType::MaskGroup));
+        assert_eq!(icon_of("photo"), layer_icon(NodeType::Rect));
+        assert_eq!(icon_of("card"), layer_icon(NodeType::Group));
+        assert_eq!(icon_of("bg"), layer_icon(NodeType::Ellipse));
+        assert_eq!(icon_of("ab"), layer_icon(NodeType::Artboard));
+    }
 
     #[test]
     fn component_rows_count_their_instances() {
