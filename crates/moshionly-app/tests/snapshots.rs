@@ -957,6 +957,47 @@ fn animate_repeat() {
     }
 }
 
+/// An action with no length cannot repeat: where the Repeat rows would be,
+/// a line says it needs a length. At the narrowest right panel.
+///
+/// Pictures: `animate-repeat-no-length-<variant>.png`.
+#[test]
+fn animate_repeat_without_length() {
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1440.0, 900.0);
+    for variant in Variant::ALL {
+        let mut shell = demo_shell_in(Settings {
+            panels: moshionly_app::shell::PanelSizes {
+                right: Theme::light().size.panel_min,
+                ..moshionly_app::shell::PanelSizes::default()
+            },
+            ..Settings::default()
+        });
+        shell.inspector_mut().tab = InspectorTab::Animate;
+        let editor = shell.editor_mut();
+        editor.selection.select(moshionly_core::NodeId::from("dot"));
+        let pop = moshionly_core::NodeId::from("dotin");
+        editor
+            .apply(
+                "Length",
+                &[moshionly_core::Edit::set(
+                    pop.clone(),
+                    "end",
+                    serde_json::json!(1400),
+                )],
+            )
+            .expect("the length is set");
+        editor.set_actions([pop]);
+        let (path, image) = snapshot("animate-repeat-no-length", size, variant, move |ui| {
+            shell.show(ui);
+        });
+        assert_rendered(&image, size, variant);
+        println!("wrote {}", path.display());
+    }
+}
+
 /// Components: the demo's card made a main component, two instances of it
 /// on a second artboard (one smaller and playing later), the Components
 /// list in the layers panel, and the selected instance's Component section

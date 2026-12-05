@@ -1065,6 +1065,42 @@ fn an_action_is_set_to_repeat_in_the_animate_tab() {
 }
 
 #[test]
+fn an_action_without_length_says_it_needs_one_to_repeat() {
+    let mut harness = demo();
+    let counter = NodeId::from("count");
+    select_action(&mut harness, &counter);
+    let hint = "Give the action a length to repeat it.";
+    assert!(harness.query_by_label("Repeat: Off").is_some());
+    assert!(harness.query_by_label(hint).is_none());
+
+    // Without a length there is nothing to play again: no Repeat rows, and a
+    // line that says what to do.
+    let set_end = |harness: &mut Harness<'_, Shell>, end: f64| {
+        harness
+            .state_mut()
+            .editor_mut()
+            .apply(
+                "Length",
+                &[moshionly_core::Edit::set(
+                    counter.clone(),
+                    "end",
+                    serde_json::json!(end),
+                )],
+            )
+            .expect("the edit applies");
+        harness.run();
+    };
+    set_end(&mut harness, 900.0);
+    assert!(harness.query_by_label("Repeat: Off").is_none());
+    assert!(harness.query_by_label(hint).is_some());
+
+    // With a length again, the row is back.
+    set_end(&mut harness, 1900.0);
+    assert!(harness.query_by_label("Repeat: Off").is_some());
+    assert!(harness.query_by_label(hint).is_none());
+}
+
+#[test]
 fn a_repeating_action_shows_its_plays_on_the_timeline() {
     let mut harness = demo();
     let (dot, fade) = (NodeId::from("dotin"), NodeId::from("cardfade"));

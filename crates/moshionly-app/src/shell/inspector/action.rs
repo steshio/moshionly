@@ -12,7 +12,7 @@ use moshionly_core::schema::{self, FieldInfo};
 use moshionly_core::{Edit, Node, NodeId, NodeType};
 use serde_json::{Value, json};
 
-use super::{Bind, animate::action_name, easing, values};
+use super::{Bind, animate::action_name, component::note, easing, values};
 use crate::{
     editor::actions::retime,
     theme::icons,
@@ -167,11 +167,15 @@ const MOST_PLAYS: f64 = 999.0;
 
 /// How the action repeats: whether, how many times, back and forth, and
 /// the pause between plays. Not for `show` and `hide`, which have no
-/// length to play again.
+/// length to play again; an action with no length says it needs one.
 fn repeat(ui: &mut Ui, bind: &mut Bind<'_>, node: &Node) {
     let Some(timing) = node.data.timing() else {
         return;
     };
+    if timing.duration() <= 0.0 {
+        note(ui, "Give the action a length to repeat it.");
+        return;
+    }
     let id = node.id.clone();
     let mut plays = Plays::of(timing.repeat);
     // A dropdown: three words do not fit side by side in the narrowest panel.
