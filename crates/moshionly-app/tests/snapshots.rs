@@ -1539,6 +1539,16 @@ fn home_card_menu() {
 /// The demo in a window of `size` that takes clicks and keys, as a
 /// person's would, and renders in `variant`.
 fn interactive(size: egui::Vec2, variant: Variant) -> egui_kittest::Harness<'static, Shell> {
+    interactive_shell(size, variant, demo_shell())
+}
+
+/// `shell` in a window of `size` that takes clicks and keys, and renders in
+/// `variant`.
+fn interactive_shell(
+    size: egui::Vec2,
+    variant: Variant,
+    shell: Shell,
+) -> egui_kittest::Harness<'static, Shell> {
     let mut harness = egui_kittest::Harness::builder()
         .with_size(size)
         .with_pixels_per_point(variant.pixels_per_point)
@@ -1554,7 +1564,7 @@ fn interactive(size: egui::Vec2, variant: Variant) -> egui_kittest::Harness<'sta
             |ui, shell: &mut Shell| {
                 shell.show(ui);
             },
-            demo_shell(),
+            shell,
         );
     harness.run();
     harness
@@ -1631,5 +1641,166 @@ fn scene_rename() {
         // The picture is of the field, not of a click that missed.
         harness.get_by_label("Scene name");
         save_render(&mut harness, "scene-rename", variant);
+    }
+}
+
+/// The demo whose headline is set in `family`, a font nobody has here, and
+/// which draws with `fonts`.
+fn demo_with_a_missing_font(fonts: moshionly_render::FontLibrary) -> Shell {
+    demo_with_a_missing_font_in(fonts, Settings::default())
+}
+
+/// [`demo_with_a_missing_font`] with these settings.
+fn demo_with_a_missing_font_in(fonts: moshionly_render::FontLibrary, settings: Settings) -> Shell {
+    let session = moshionly_agent::SessionHandle::open(DEMO).expect("the demo file opens");
+    let renderer = moshionly_render::Renderer::new(fonts, moshionly_render::AssetLoader::default());
+    let mut shell = Shell::headless(settings, session, renderer);
+    // Two fonts a client might send that this computer does not have.
+    for (id, family, weight) in [
+        ("title", "Brand Serif Display", 700),
+        ("raised", "Brand Script", 400),
+    ] {
+        shell
+            .editor_mut()
+            .apply(
+                "Change font",
+                &[moshionly_core::Edit::set(
+                    id,
+                    "font",
+                    serde_json::json!({ "family": family, "weight": weight }),
+                )],
+            )
+            .expect("the font changes");
+    }
+    shell
+}
+
+/// The Font field's picker, open on the demo's headline with the fonts
+/// installed on this computer, each name drawn in its own typeface. What a
+/// computer has differs, and so does the picture; it shows the layout.
+#[test]
+fn font_picker() {
+    use egui_kittest::kittest::Queryable as _;
+    if !can_render() {
+        return;
+    }
+    for (name, typed, arrows) in [("font-picker", "", 0), ("font-picker-search", "mono", 1)] {
+        for variant in Variant::ALL {
+            let mut shell = demo_shell_in_system_fonts();
+            shell
+                .editor_mut()
+                .selection
+                .select(moshionly_core::NodeId::from("title"));
+            // Fonts picked lately, as far as this computer has them.
+            shell.inspector_mut().set_recent_fonts(
+                ["Helvetica Neue", "Georgia", "Menlo"]
+                    .map(String::from)
+                    .to_vec(),
+            );
+            let mut harness = interactive_shell(vec2(1100.0, 760.0), variant, shell);
+            harness.get_by_label("Font: Inter").click();
+            harness.run_steps(6);
+            if !typed.is_empty() {
+                harness.get_by_label("Search fonts").type_text(typed);
+                harness.run_steps(6);
+            }
+            for _ in 0..arrows {
+                harness.key_press(egui::Key::ArrowDown);
+                harness.run_steps(2);
+            }
+            // The names that were on screen have had time to be drawn.
+            harness.run_steps(12);
+            save_render(&mut harness, name, variant);
+        }
+    }
+}
+
+/// The demo with the fonts installed on this computer.
+fn demo_shell_in_system_fonts() -> Shell {
+    let session = moshionly_agent::SessionHandle::open(DEMO).expect("the demo file opens");
+    let renderer = moshionly_render::Renderer::new(
+        moshionly_render::FontLibrary::with_system_fonts(),
+        moshionly_render::AssetLoader::default(),
+    );
+    Shell::headless(Settings::default(), session, renderer)
+}
+
+/// The notice over the canvas when the project uses fonts this computer
+/// lacks, and the dialog it opens, once with one replacement chosen.
+#[test]
+fn missing_fonts() {
+    use egui_kittest::kittest::Queryable as _;
+    if !can_render() {
+        return;
+    }
+    for variant in Variant::ALL {
+        let shell = demo_with_a_missing_font(moshionly_render::FontLibrary::bundled());
+        let mut harness = interactive_shell(vec2(1100.0, 720.0), variant, shell);
+        harness.get_by_label("2 fonts are missing");
+        save_render(&mut harness, "missing-fonts-notice", variant);
+
+        // The notice stays out of the way of a scene's name and of the
+        // tool bar in the floating layout and in the least window, too, and
+        // a message stacks above it.
+        for (name, size, layout) in [
+            (
+                "missing-fonts-notice-floating",
+                vec2(1100.0, 720.0),
+                LayoutStyle::Floating,
+            ),
+            (
+                "missing-fonts-notice-least",
+                vec2(960.0, 600.0),
+                LayoutStyle::Docked,
+            ),
+        ] {
+            let settings = Settings {
+                layout,
+                ..Settings::default()
+            };
+            let shell =
+                demo_with_a_missing_font_in(moshionly_render::FontLibrary::bundled(), settings);
+            let mut other = interactive_shell(size, variant, shell);
+            other
+                .state_mut()
+                .toast(moshionly_app::widgets::Toast::info("Saved to Documents"));
+            other.run_steps(4);
+            save_render(&mut other, name, variant);
+        }
+
+        harness.get_by_label("Replace fonts…").click();
+        harness.run_steps(4);
+        save_render(&mut harness, "replace-fonts", variant);
+
+        harness
+            .get_by_label_contains("Replacement for Brand Serif Display")
+            .click();
+        harness.run_steps(4);
+        harness.get_by_label("Search fonts").type_text("inter");
+        harness.run_steps(4);
+        harness.key_press(egui::Key::Enter);
+        harness.run_steps(4);
+        save_render(&mut harness, "replace-fonts-chosen", variant);
+    }
+}
+
+/// The picker inside the Replace fonts dialog, with the fonts installed on
+/// this computer.
+#[test]
+fn replace_fonts_picker() {
+    use egui_kittest::kittest::Queryable as _;
+    if !can_render() {
+        return;
+    }
+    for variant in Variant::ALL {
+        let shell = demo_with_a_missing_font(moshionly_render::FontLibrary::with_system_fonts());
+        let mut harness = interactive_shell(vec2(1100.0, 900.0), variant, shell);
+        harness.get_by_label("Replace fonts…").click();
+        harness.run_steps(4);
+        harness
+            .get_by_label_contains("Replacement for Brand Script")
+            .click();
+        harness.run_steps(16);
+        save_render(&mut harness, "replace-fonts-picker", variant);
     }
 }
