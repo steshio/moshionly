@@ -792,6 +792,127 @@ mod tests {
 
     use super::*;
 
+    /// A scene with a backdrop, a card group (a sticker, a label, a
+    /// spotlight mask group of a lamp and a floor, and a badge), a reveal
+    /// mask group of a window and a photo, and a caption, back to front.
+    fn masks() -> Document {
+        io::parse(
+            r##"{"format":"moshionly","version":1,"name":"Test","nodes":[
+            {"id":"ab","parent":null,"index":"a0","type":"artboard","width":1000,"height":1000},
+            {"id":"backdrop","parent":"ab","index":"a0","type":"rect"},
+            {"id":"card","parent":"ab","index":"a1","type":"group"},
+            {"id":"sticker","parent":"card","index":"a0","type":"rect"},
+            {"id":"label","parent":"card","index":"a1","type":"ellipse"},
+            {"id":"spotlight","parent":"card","index":"a2","type":"mask_group"},
+            {"id":"lamp","parent":"spotlight","index":"a0","type":"ellipse"},
+            {"id":"floor","parent":"spotlight","index":"a1","type":"rect"},
+            {"id":"badge","parent":"card","index":"a3","type":"rect"},
+            {"id":"reveal","parent":"ab","index":"a2","type":"mask_group"},
+            {"id":"window","parent":"reveal","index":"a0","type":"ellipse"},
+            {"id":"photo","parent":"reveal","index":"a1","type":"rect"},
+            {"id":"caption","parent":"ab","index":"a3","type":"rect"}
+            ]}"##,
+        )
+        .unwrap()
+    }
+
+    fn ids(names: &[&str]) -> Vec<NodeId> {
+        names.iter().map(|name| NodeId::from(*name)).collect()
+    }
+
+    #[test]
+    fn one_selected_layer_takes_the_layers_in_front_of_it_in_its_own_group() {
+        let document = masks();
+        let layers = |selected: &[&str]| mask_layers(&document, &ids(selected));
+        // At the scene, and inside a group, and inside a mask group: what
+        // is in front of it in the same parent, and nothing of other groups.
+        assert_eq!(
+            layers(&["backdrop"]),
+            ids(&["backdrop", "card", "reveal", "caption"])
+        );
+        assert_eq!(layers(&["reveal"]), ids(&["reveal", "caption"]));
+        assert_eq!(
+            layers(&["sticker"]),
+            ids(&["sticker", "label", "spotlight", "badge"])
+        );
+        assert_eq!(layers(&["label"]), ids(&["label", "spotlight", "badge"]));
+        assert_eq!(layers(&["lamp"]), ids(&["lamp", "floor"]));
+        // The front layer of its parent has nothing in front of it.
+        assert_eq!(layers(&["caption"]), ids(&["caption"]));
+        assert_eq!(layers(&["badge"]), ids(&["badge"]));
+        assert_eq!(layers(&["floor"]), ids(&["floor"]));
+    }
+
+    #[test]
+    fn several_selected_layers_are_the_mask_group_without_what_is_in_front() {
+        let document = masks();
+        let layers = |selected: &[&str]| mask_layers(&document, &ids(selected));
+        // Just what was selected, from one parent or from several.
+        assert_eq!(layers(&["label", "badge"]), ids(&["label", "badge"]));
+        assert_eq!(layers(&["label", "caption"]), ids(&["label", "caption"]));
+        // A layer inside a selected group goes with the group, and is no
+        // layer alone: nothing in front of the group is taken.
+        assert_eq!(layers(&["card", "label"]), ids(&["card"]));
+        assert_eq!(layers(&["label", "card"]), ids(&["card"]));
+        assert_eq!(
+            layers(&["card", "sticker", "caption"]),
+            ids(&["card", "caption"])
+        );
+        // A scene is no layer, alone or among layers, and nor is nothing.
+        assert!(layers(&["ab"]).is_empty());
+        assert!(layers(&["ab", "backdrop"]).is_empty());
+        assert!(layers(&["backdrop", "ab"]).is_empty());
+        assert!(layers(&["ghost"]).is_empty());
+        assert!(layers(&[]).is_empty());
+    }
+
+    #[test]
+    fn use_as_mask_runs_for_layers_to_mask_and_says_why_it_cannot_otherwise() {
+        let document = masks();
+        let plan = |selected: &[&str]| mask_plan(&document, &ids(selected));
+        assert_eq!(plan(&["label"]), Ok(ids(&["label", "spotlight", "badge"])));
+        assert_eq!(plan(&["label", "badge"]), Ok(ids(&["label", "badge"])));
+        // A mask group is a layer like another: it is no mask layer.
+        assert_eq!(plan(&["spotlight"]), Ok(ids(&["spotlight", "badge"])));
+        assert_eq!(plan(&["reveal"]), Ok(ids(&["reveal", "caption"])));
+        // Nothing in front: one layer alone says so, nothing else does.
+        assert_eq!(plan(&["badge"]), Err(NOTHING_TO_MASK));
+        assert_eq!(plan(&["floor"]), Err(NOTHING_TO_MASK));
+        assert_eq!(plan(&["card", "label"]), Err(SELECT_A_MASK));
+        assert_eq!(plan(&["ab"]), Err(SELECT_A_MASK));
+        assert_eq!(plan(&[]), Err(SELECT_A_MASK));
+        // A mask is not made a mask again, with the layers it masks or not.
+        assert_eq!(plan(&["window"]), Err(ALREADY_A_MASK));
+        assert_eq!(plan(&["lamp"]), Err(ALREADY_A_MASK));
+        assert_eq!(plan(&["window", "photo"]), Err(A_SELECTED_LAYER_IS_A_MASK));
+        assert_eq!(plan(&["lamp", "caption"]), Err(A_SELECTED_LAYER_IS_A_MASK));
+    }
+
+    #[test]
+    fn remove_mask_finds_the_mask_group_of_a_group_or_of_its_mask() {
+        let document = masks();
+        let groups = |selected: &[&str]| mask_groups(&document, &ids(selected));
+        // The mask group itself, or its mask, wherever it is.
+        assert_eq!(groups(&["reveal"]), ids(&["reveal"]));
+        assert_eq!(groups(&["window"]), ids(&["reveal"]));
+        assert_eq!(groups(&["spotlight"]), ids(&["spotlight"]));
+        assert_eq!(groups(&["lamp"]), ids(&["spotlight"]));
+        // What the mask shows is no mask, nor is a plain group or its first
+        // layer, nor a scene.
+        assert!(groups(&["photo"]).is_empty());
+        assert!(groups(&["floor"]).is_empty());
+        assert!(groups(&["card"]).is_empty());
+        assert!(groups(&["sticker"]).is_empty());
+        assert!(groups(&["ab"]).is_empty());
+        assert!(groups(&[]).is_empty());
+        // A group once, though its mask and the group are both selected;
+        // two groups when two are asked for; the others are let be.
+        assert_eq!(groups(&["window", "photo"]), ids(&["reveal"]));
+        assert_eq!(groups(&["reveal", "window"]), ids(&["reveal"]));
+        assert_eq!(groups(&["window", "lamp"]), ids(&["reveal", "spotlight"]));
+        assert_eq!(groups(&["caption", "reveal"]), ids(&["reveal"]));
+    }
+
     #[test]
     fn selected_layers_move_in_the_stacking_order_as_a_block() {
         let document = io::parse(

@@ -506,3 +506,37 @@ fn a_mask_among_several_selected_layers_stops_use_as_mask_too() {
         [id("window"), id("photo"), id("caption")]
     );
 }
+
+#[test]
+fn one_selected_layer_inside_a_group_masks_only_the_layers_in_front_of_it_there() {
+    let mut harness = nested(&["label"]);
+    let before = on_scene(&harness, "label");
+    run_shortcut(&mut harness, CommandId::UseAsMask);
+
+    let mask = selection(&harness)[0].clone();
+    assert_eq!(
+        document(&harness).get(&mask).unwrap().node_type(),
+        NodeType::MaskGroup
+    );
+    // The mask group is in the card, in front of what is behind the label,
+    // and holds the label and the badge, the one layer in front of it.
+    assert_eq!(layers(&harness, "card"), [id("sticker"), mask.clone()]);
+    assert_eq!(layers(&harness, mask.as_str()), [id("label"), id("badge")]);
+    // What is outside the card is not masked, nor does it move.
+    assert_eq!(
+        layers(&harness, "scene"),
+        [id("backdrop"), id("card"), id("caption")]
+    );
+    assert_eq!(
+        document(&harness).get(&id("card")).unwrap().node_type(),
+        NodeType::Group
+    );
+    assert_eq!(on_scene(&harness, "label"), before);
+
+    assert_eq!(undo_label(&harness).as_deref(), Some("Undo Use as mask"));
+    press(&mut harness, Modifiers::COMMAND, Key::Z);
+    assert_eq!(
+        layers(&harness, "card"),
+        [id("sticker"), id("label"), id("badge")]
+    );
+}
