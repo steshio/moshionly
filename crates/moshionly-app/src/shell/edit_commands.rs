@@ -387,10 +387,10 @@ fn is_group(document: &Document, id: &NodeId) -> bool {
 }
 
 /// The layers a mask group is made of for the selection: the selected
-/// layers that are not inside another selected one, or, for one layer
-/// alone, that layer and the layers in front of it in its parent, which it
-/// will mask, as in Figma. Empty when a scene is selected. The backmost
-/// layer is the mask (see [`build::group`]).
+/// layers that are not inside another selected one, or, when just one layer
+/// is selected, that layer and the layers in front of it in its parent,
+/// which it will mask, as in Figma. Empty when a scene is selected. The
+/// backmost layer is the mask (see [`build::group`]).
 fn mask_layers(document: &Document, selected: &[NodeId]) -> Vec<NodeId> {
     let top: Vec<NodeId> = selected
         .iter()
@@ -406,7 +406,9 @@ fn mask_layers(document: &Document, selected: &[NodeId]) -> Vec<NodeId> {
         return Vec::new();
     }
     match top.as_slice() {
-        [only] => {
+        // A group and a layer inside it are two selected layers, though
+        // `top` keeps one: that is not "one layer alone".
+        [only] if selected.len() == 1 => {
             let siblings = document.siblings(only);
             let at = siblings.iter().position(|sibling| sibling == only);
             at.map_or(top, |at| siblings[at..].to_vec())

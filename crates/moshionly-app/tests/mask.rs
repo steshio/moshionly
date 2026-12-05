@@ -24,6 +24,18 @@ const ROW: &str = r##"{"format":"moshionly","version":4,"name":"Row","nodes":[
     {"id":"slide","parent":"scene","index":"a0","type":"move","target":"photo","start":0,"end":500,"to":{"x":50}}
 ]}"##;
 
+/// A scene with a backdrop, a card group of three layers (a sticker, a
+/// label and a badge) and a caption in front of the card.
+const NESTED: &str = r##"{"format":"moshionly","version":4,"name":"Nested","nodes":[
+    {"id":"scene","parent":null,"index":"a0","type":"artboard","width":1080,"height":1080},
+    {"id":"backdrop","parent":"scene","index":"a0","type":"rect","name":"Backdrop","x":100,"y":100,"width":100,"height":100},
+    {"id":"card","parent":"scene","index":"a1","type":"group","name":"Card","x":300,"y":100,"width":400,"height":100},
+    {"id":"sticker","parent":"card","index":"a0","type":"rect","name":"Sticker","x":0,"y":0,"width":100,"height":100},
+    {"id":"label","parent":"card","index":"a1","type":"ellipse","name":"Label","x":150,"y":0,"width":100,"height":100},
+    {"id":"badge","parent":"card","index":"a2","type":"rect","name":"Badge","x":300,"y":0,"width":100,"height":100},
+    {"id":"caption","parent":"scene","index":"a2","type":"rect","name":"Caption","x":800,"y":100,"width":100,"height":100}
+]}"##;
+
 fn id(text: &str) -> NodeId {
     NodeId::from(text)
 }
@@ -53,6 +65,13 @@ fn harness_of(json: &str) -> Harness<'static, Shell> {
 /// The row of layers, with `ids` selected.
 fn row(ids: &[&str]) -> Harness<'static, Shell> {
     let mut harness = harness_of(ROW);
+    select(&mut harness, ids);
+    harness
+}
+
+/// The scene with the card group, with `ids` selected.
+fn nested(ids: &[&str]) -> Harness<'static, Shell> {
+    let mut harness = harness_of(NESTED);
     select(&mut harness, ids);
     harness
 }
@@ -398,4 +417,21 @@ fn the_canvas_menu_makes_and_removes_masks() {
     harness.run_steps(6);
     assert!(!document(&harness).contains(&group));
     assert_eq!(selection(&harness), [id("window"), id("photo")]);
+}
+
+#[test]
+fn a_group_and_a_layer_inside_it_are_two_layers_and_nothing_in_front_is_masked() {
+    let mut harness = nested(&["card", "label"]);
+    // The group alone would mask the caption in front of it; with its own
+    // layer selected too, that is no longer what is asked for.
+    right_click_row(&mut harness, "Card");
+    assert!(greyed(&harness, "Use as mask"));
+    harness.key_press(Key::Escape);
+    harness.run_steps(4);
+    run_shortcut(&mut harness, CommandId::UseAsMask);
+    assert_eq!(undo_label(&harness), None, "nothing changed");
+    assert_eq!(
+        layers(&harness, "scene"),
+        [id("backdrop"), id("card"), id("caption")]
+    );
 }
