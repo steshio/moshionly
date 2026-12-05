@@ -3,10 +3,16 @@
 
 mod font_support;
 
-use egui::{Key, Modifiers};
+use egui::{Key, Modifiers, Rect, pos2, vec2};
 use egui_kittest::kittest::Queryable as _;
-use font_support::{family_of, font_of, harness, installed, press, undo_label};
-use moshionly_app::commands::CommandId;
+use font_support::{family_of, font_of, harness, harness_in, installed, press, scene, undo_label};
+use moshionly_agent::SessionHandle;
+use moshionly_app::{
+    commands::CommandId,
+    settings::Settings,
+    shell::{LayoutStyle, PanelSizes, ShellLayout},
+    theme::Theme,
+};
 
 #[test]
 fn a_notice_says_which_fonts_are_missing_while_editing() {
@@ -140,4 +146,75 @@ fn the_replace_fonts_command_is_there_only_while_fonts_are_missing() {
     harness.run();
     press(&mut harness, Key::Enter);
     assert!(harness.state().is_replacing_fonts());
+}
+
+/// Where the notice is: the strip's rectangle in the last frame.
+fn notice_rect(harness: &egui_kittest::Harness<'_, moshionly_app::shell::Shell>) -> Rect {
+    harness
+        .ctx
+        .memory(|memory| memory.area_rect(egui::Id::unique("missing-fonts-notice")))
+        .expect("the notice has been drawn")
+}
+
+/// Where the first scene's name is: just above the scene's top left corner,
+/// as far as a name of `reach` points reaches.
+fn scene_name_rect(
+    harness: &egui_kittest::Harness<'_, moshionly_app::shell::Shell>,
+    reach: f32,
+) -> Rect {
+    let shell = harness.state();
+    let canvas = shell.canvas_rect().expect("the canvas has been drawn");
+    let corner = shell.camera().world_to_screen(canvas, pos2(0.0, 0.0));
+    Rect::from_min_max(corner - vec2(0.0, 20.0), corner + vec2(reach, 0.0))
+}
+
+#[test]
+fn the_notice_keeps_clear_of_the_name_of_a_narrow_scene_in_either_layout_and_window() {
+    for style in [LayoutStyle::Docked, LayoutStyle::Floating] {
+        // The window the app opens in, a smaller one, and the least it can be.
+        for window in [vec2(1440.0, 900.0), vec2(1100.0, 720.0), vec2(960.0, 600.0)] {
+            // A scene narrower than the notice, which fitting to the window
+            // puts in the middle of the canvas: its name is where a notice
+            // along the top of the canvas would be.
+            let document = scene(&[("a", "Zapfino", 400)], false, 300);
+            let settings = Settings {
+                layout: style,
+                ..Settings::default()
+            };
+            let harness = harness_in(SessionHandle::from_document(document), settings, window);
+            harness.get_by_label("1 font is missing");
+
+            let notice = notice_rect(&harness);
+            let name = scene_name_rect(&harness, 45.0);
+            let bar = harness.get_by_label("Select").rect().top();
+            let what = format!("{style:?} in {window:?}: notice {notice:?}, name {name:?}");
+            assert!(!notice.intersects(name), "covers the scene's name: {what}");
+            assert!(notice.bottom() <= bar, "covers the tool bar: {what}");
+
+            // And it is inside the part of the canvas the panels leave clear.
+            let area = Rect::from_min_size(egui::Pos2::ZERO, window);
+            let layout =
+                ShellLayout::arrange(area, &PanelSizes::default(), &Theme::light().size, style);
+            assert!(
+                layout.clear.expand(0.5).contains_rect(notice),
+                "outside the clear part {:?}: {what}",
+                layout.clear
+            );
+        }
+    }
+}
+
+#[test]
+fn a_message_stacks_above_the_notice_and_not_over_it() {
+    let mut harness = font_support::harness(&[("a", "Zapfino", 400)]);
+    let notice = notice_rect(&harness);
+    harness
+        .state_mut()
+        .toast(moshionly_app::widgets::Toast::info("Saved to the folder"));
+    harness.run_steps(4);
+    let toast = harness.get_by_label_contains("Saved to the folder").rect();
+    assert!(
+        toast.bottom() <= notice.top() + 0.5,
+        "the message {toast:?} is over the notice {notice:?}"
+    );
 }

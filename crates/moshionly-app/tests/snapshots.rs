@@ -1647,9 +1647,14 @@ fn scene_rename() {
 /// The demo whose headline is set in `family`, a font nobody has here, and
 /// which draws with `fonts`.
 fn demo_with_a_missing_font(fonts: moshionly_render::FontLibrary) -> Shell {
+    demo_with_a_missing_font_in(fonts, Settings::default())
+}
+
+/// [`demo_with_a_missing_font`] with these settings.
+fn demo_with_a_missing_font_in(fonts: moshionly_render::FontLibrary, settings: Settings) -> Shell {
     let session = moshionly_agent::SessionHandle::open(DEMO).expect("the demo file opens");
     let renderer = moshionly_render::Renderer::new(fonts, moshionly_render::AssetLoader::default());
-    let mut shell = Shell::headless(Settings::default(), session, renderer);
+    let mut shell = Shell::headless(settings, session, renderer);
     // Two fonts a client might send that this computer does not have.
     for (id, family, weight) in [
         ("title", "Brand Serif Display", 700),
@@ -1733,6 +1738,35 @@ fn missing_fonts() {
         let mut harness = interactive_shell(vec2(1100.0, 720.0), variant, shell);
         harness.get_by_label("2 fonts are missing");
         save_render(&mut harness, "missing-fonts-notice", variant);
+
+        // The notice stays out of the way of a scene's name and of the
+        // tool bar in the floating layout and in the least window, too, and
+        // a message stacks above it.
+        for (name, size, layout) in [
+            (
+                "missing-fonts-notice-floating",
+                vec2(1100.0, 720.0),
+                LayoutStyle::Floating,
+            ),
+            (
+                "missing-fonts-notice-least",
+                vec2(960.0, 600.0),
+                LayoutStyle::Docked,
+            ),
+        ] {
+            let settings = Settings {
+                layout,
+                ..Settings::default()
+            };
+            let shell =
+                demo_with_a_missing_font_in(moshionly_render::FontLibrary::bundled(), settings);
+            let mut other = interactive_shell(size, variant, shell);
+            other
+                .state_mut()
+                .toast(moshionly_app::widgets::Toast::info("Saved to Documents"));
+            other.run_steps(4);
+            save_render(&mut other, name, variant);
+        }
 
         harness.get_by_label("Replace fonts…").click();
         harness.run_steps(4);

@@ -13,7 +13,7 @@ use egui::{
 };
 use moshionly_render::FontFamily;
 
-use super::Shell;
+use super::{Shell, tool_bar::tool_bar_rect};
 use crate::{
     editor::fonts::{self, FontUse, Replacement},
     theme::{Theme, icons},
@@ -39,6 +39,14 @@ pub(super) fn notice_text(families: usize) -> String {
     } else {
         format!("{families} fonts are missing")
     }
+}
+
+/// Where the notice's bottom middle is: `gap` above the tool bar, which
+/// sits at the bottom of `clear`, the part of the canvas the panels leave
+/// clear.
+fn notice_anchor(clear: Rect, theme: &Theme) -> egui::Pos2 {
+    let bar = tool_bar_rect(clear, theme);
+    pos2(bar.center().x, bar.top() - theme.space.md)
 }
 
 /// One missing font in the dialog, and what takes its place.
@@ -121,28 +129,33 @@ impl Shell {
         self.replace_fonts.is_some()
     }
 
-    /// A strip over the top of the canvas, between the panels, while the
-    /// project uses fonts this computer lacks. It has the way to the
-    /// Replace fonts dialog, and can be hidden until the fonts that are
-    /// missing change.
-    pub(super) fn fonts_notice(&mut self, ctx: &Context, clear: Rect) {
+    /// A strip over the bottom of the canvas, just above the tool bar and
+    /// between the panels, while the project uses fonts this computer
+    /// lacks. It has the way to the Replace fonts dialog, and can be hidden
+    /// until the fonts that are missing change. Returns where it is, when
+    /// it shows, for the toasts to stack above.
+    ///
+    /// It is down there, not along the top, because a scene's name sits
+    /// above the scene's top left corner: a strip over the top of the canvas
+    /// covers the name of any scene that is narrow or near the middle.
+    pub(super) fn fonts_notice(&mut self, ctx: &Context, clear: Rect) -> Option<Rect> {
         let families = fonts::families_used(&self.missing_fonts());
         if families.is_empty() {
             self.fonts_notice_hidden.clear();
-            return;
+            return None;
         }
         if self.fonts_notice_hidden == families {
-            return;
+            return None;
         }
         let theme = Theme::of_ctx(ctx);
         let c = &theme.color;
         let (mut replace, mut hide) = (false, false);
         let text = notice_text(families.len());
         let names = families.join(", ");
-        egui::Area::new(Id::unique("missing-fonts-notice"))
+        let shown = egui::Area::new(Id::unique("missing-fonts-notice"))
             .order(Order::Foreground)
-            .pivot(Align2::CENTER_TOP)
-            .fixed_pos(pos2(clear.center().x, clear.top() + theme.space.lg))
+            .pivot(Align2::CENTER_BOTTOM)
+            .fixed_pos(notice_anchor(clear, theme))
             .show(ctx, |ui| {
                 let frame = popup_frame(ui).inner_margin(Margin::symmetric(
                     theme.space.md as i8,
@@ -171,7 +184,9 @@ impl Shell {
             self.open_replace_fonts();
         } else if hide {
             self.fonts_notice_hidden = families;
+            return None;
         }
+        Some(shown.response.rect)
     }
 
     /// Draws the Replace fonts dialog, when it is open.

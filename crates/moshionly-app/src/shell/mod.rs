@@ -755,17 +755,21 @@ impl Shell {
 
         self.splitters(ui, window, &layout);
 
-        // Toasts stack upwards from just above the tool bar. Messages from
-        // the engine name layers by id, for agents; people read names.
-        let toast_anchor = tool_bar::tool_bar_rect(layout.clear, theme).center_top()
-            - egui::vec2(0.0, theme.space.lg);
+        // Toasts stack upwards from just above the tool bar, or above the
+        // missing fonts notice when that sits there. Messages from the
+        // engine name layers by id, for agents; people read names.
+        let notice = self.fonts_notice(&ctx, layout.clear);
+        let bar = tool_bar::tool_bar_rect(layout.clear, theme);
+        let toast_anchor = egui::pos2(
+            bar.center().x,
+            notice.map_or(bar.top(), |notice| notice.top()) - theme.space.lg,
+        );
         let document = self.editor.document();
         self.toasts
             .reword_new(|text| crate::editor::describe::readable(document, text));
         self.toasts.show(&ctx, toast_anchor);
 
         requested.extend(self.palette.show(&ctx, &self.commands));
-        self.fonts_notice(&ctx, layout.clear);
         self.connect_dialog(&ctx);
         self.export_dialog(&ctx);
         self.replace_fonts_dialog(&ctx);

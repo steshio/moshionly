@@ -21,6 +21,11 @@ pub fn project(layers: &[(&str, &str, u16)]) -> SessionHandle {
 /// The project's document: the scene, the text layers, and with `rect` a
 /// 200 by 100 rectangle named "box" at the bottom of the scene.
 pub fn document(layers: &[(&str, &str, u16)], rect: bool) -> moshionly_core::Document {
+    scene(layers, rect, 800)
+}
+
+/// Like [`document`], with a scene `width` wide.
+pub fn scene(layers: &[(&str, &str, u16)], rect: bool, width: u32) -> moshionly_core::Document {
     let mut nodes: Vec<String> = layers
         .iter()
         .enumerate()
@@ -42,7 +47,7 @@ pub fn document(layers: &[(&str, &str, u16)], rect: bool) -> moshionly_core::Doc
     io::parse(&format!(
         r##"{{"format":"moshionly","version":1,"name":"Fonts","nodes":[
         {{"id":"board","parent":null,"index":"a0","type":"artboard","name":"Scene",
-         "width":800,"height":600,"fill":"#FFFFFF"}},{}]}}"##,
+         "width":{width},"height":600,"fill":"#FFFFFF"}},{}]}}"##,
         nodes.join(",")
     ))
     .expect("the project parses")
@@ -61,10 +66,19 @@ pub fn harness_with_box(layers: &[(&str, &str, u16)]) -> Harness<'static, Shell>
 
 /// The editor on `session`, in a 1440 by 900 window.
 pub fn harness_on(session: SessionHandle) -> Harness<'static, Shell> {
+    harness_in(session, Settings::default(), vec2(1440.0, 900.0))
+}
+
+/// The editor on `session` with `settings`, in a window of `size`.
+pub fn harness_in(
+    session: SessionHandle,
+    settings: Settings,
+    size: egui::Vec2,
+) -> Harness<'static, Shell> {
     let renderer = Renderer::new(FontLibrary::bundled(), AssetLoader::default());
-    let shell = Shell::headless(Settings::default(), session, renderer);
+    let shell = Shell::headless(settings, session, renderer);
     let mut harness = Harness::builder()
-        .with_size(vec2(1440.0, 900.0))
+        .with_size(size)
         .with_step_dt(1.0 / 60.0)
         .with_context_setup(theme::install)
         .build_ui_state(
