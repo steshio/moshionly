@@ -9,6 +9,7 @@ use super::{Bind, numeric};
 use crate::{
     editor::{
         assets::is_data_uri,
+        fonts::weight_name,
         inspect::{Inspected, image_of, set_all, text_of, tidy},
     },
     theme::{Theme, icons},
@@ -42,23 +43,6 @@ const FITS: [(ImageFit, &str); 3] = [
     (ImageFit::Contain, "Fit"),
     (ImageFit::Stretch, "Stretch"),
 ];
-
-/// Names of the common weights, for the weight menu.
-fn weight_name(weight: u16) -> String {
-    let name = match weight {
-        100 => "Thin",
-        200 => "Extra light",
-        300 => "Light",
-        400 => "Regular",
-        500 => "Medium",
-        600 => "Semibold",
-        700 => "Bold",
-        800 => "Extra bold",
-        900 => "Black",
-        _ => return weight.to_string(),
-    };
-    format!("{name} · {weight}")
-}
 
 /// A value as the document's JSON.
 fn value_of<T: serde::Serialize>(value: &T) -> Value {
@@ -429,9 +413,7 @@ mod tests {
     }
 
     #[test]
-    fn weights_and_sources_have_readable_names() {
-        assert_eq!(weight_name(700), "Bold · 700");
-        assert_eq!(weight_name(450), "450");
+    fn sources_have_readable_names() {
         assert_eq!(source_name("assets/hero.png"), "hero.png");
         assert_eq!(source_name("data:image/png;base64,AAAA"), "Embedded image");
         assert_eq!(value_of(&TextAlign::Center), json!("center"));
