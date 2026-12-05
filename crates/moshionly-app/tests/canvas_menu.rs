@@ -209,6 +209,29 @@ fn lines_that_cannot_run_are_greyed_out_and_say_why() {
             .is_some(),
         "the reason shows"
     );
+
+    // A layer that is not a group cannot be taken apart: that is an Edit
+    // command, and it says why too.
+    let mut harness = self::harness();
+    harness
+        .state_mut()
+        .editor_mut()
+        .selection
+        .select(NodeId::from("dot"));
+    harness.run();
+    let dot = screen(&harness, pos2(766.0, 666.0));
+    right_click(&mut harness, dot);
+    assert_eq!(selection(&harness), [NodeId::from("dot")]);
+    assert!(!enabled(&harness, "Ungroup"));
+    let line = harness.get_by_label("Ungroup").rect().center();
+    harness.hover_at(line);
+    harness.run_steps(40);
+    assert!(
+        harness
+            .query_by_label("Select a group to take apart.")
+            .is_some(),
+        "the reason shows"
+    );
 }
 
 #[test]
