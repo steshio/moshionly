@@ -100,6 +100,17 @@ const fn ctrl_alt(logical_key: Key) -> Option<KeyboardShortcut> {
     ))
 }
 
+/// Control and Command (⌃⌘) on a Mac, Ctrl and Alt elsewhere, where the
+/// command key is Ctrl.
+const fn ctrl_cmd(logical_key: Key) -> Option<KeyboardShortcut> {
+    let modifiers = if cfg!(target_os = "macos") {
+        Modifiers::CTRL.plus(Modifiers::COMMAND)
+    } else {
+        Modifiers::COMMAND.plus(Modifiers::ALT)
+    };
+    Some(KeyboardShortcut::new(modifiers, logical_key))
+}
+
 const fn cmd_shift(logical_key: Key) -> Option<KeyboardShortcut> {
     Some(KeyboardShortcut::new(
         Modifiers::COMMAND.plus(Modifiers::SHIFT),
@@ -169,6 +180,8 @@ commands! {
     Deselect: Edit, "Deselect", None, key(Key::Escape);
     Group: Edit, "Group selection", Some(icons::FOLDER_SIMPLE), cmd(Key::G);
     Ungroup: Edit, "Ungroup", None, cmd_shift(Key::G);
+    UseAsMask: Edit, "Use as mask", Some(icons::MASK_HAPPY), ctrl_cmd(Key::M);
+    RemoveMask: Edit, "Remove mask", None, None;
     BringToFront: Edit, "Bring to front", Some(icons::STACK), cmd_alt(Key::CloseBracket);
     BringForward: Edit, "Bring forward", None, cmd(Key::CloseBracket);
     SendBackward: Edit, "Send backward", None, cmd(Key::OpenBracket);

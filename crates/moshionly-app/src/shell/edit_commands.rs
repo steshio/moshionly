@@ -1,5 +1,5 @@
 //! The Edit commands that work on the selected layers: copy, cut, paste,
-//! duplicate, group, ungroup and the stacking order.
+//! duplicate, group, ungroup, masks and the stacking order.
 
 use egui::{Context, Pos2};
 use moshionly_core::build::{self, GroupKind, Place, Reorder};
@@ -9,7 +9,7 @@ use moshionly_core::{Document, Edit, Family, Node, NodeId, NodeType};
 use super::{LayersTab, Shell, files::sentence};
 use crate::{
     commands::{CommandId, CommandRegistry},
-    editor::{Editor, assets, clipboard, describe::display_name},
+    editor::{Editor, assets, clipboard, describe::display_name, tree::is_mask},
     key::Key,
     widgets::Toast,
 };
@@ -48,6 +48,8 @@ impl Shell {
             CommandId::Duplicate => self.duplicate(),
             CommandId::Group => self.group(),
             CommandId::Ungroup => self.ungroup(),
+            CommandId::UseAsMask => self.use_as_mask(),
+            CommandId::RemoveMask => self.remove_mask(),
             CommandId::BringToFront => self.reorder(Reorder::ToFront),
             CommandId::BringForward => self.reorder(Reorder::Forward),
             CommandId::SendBackward => self.reorder(Reorder::Backward),
@@ -224,17 +226,34 @@ impl Shell {
     /// Puts the selected layers in a new group and selects it.
     fn group(&mut self) {
         let ids = self.editor.selection.ids().to_vec();
+        self.make_group(&ids, GroupKind::Group, "Group");
+    }
+
+    /// Makes the selection a mask group and selects it: the backmost layer
+    /// is the mask, and shows the others only where it is opaque.
+    fn use_as_mask(&mut self) {
+        let document = std::sync::Arc::clone(self.editor.document());
+        let ids = mask_layers(&document, self.editor.selection.ids());
+        // A mask with nothing to mask is not a mask; the command is greyed
+        // out then, and this keeps a stray call from making one.
+        if ids.len() > 1 {
+            self.make_group(&ids, GroupKind::Mask, "Use as mask");
+        }
+    }
+
+    /// Wraps `ids` in a new group of `kind` as one undo step, and selects it.
+    fn make_group(&mut self, ids: &[NodeId], kind: GroupKind, summary: &str) {
         // Text that hugs its words is given the box it is drawn in first,
         // in the same step, so that the group is made around the words.
-        let settle = self.editor.settle_edits(&ids, false);
+        let settle = self.editor.settle_edits(ids, false);
         let mut working = (**self.editor.document()).clone();
         if let Err(error) = working.apply(&settle) {
             self.toasts.push(Toast::error(error.problem.to_string()));
             return;
         }
-        match build::group(&working, &ids, GroupKind::Group) {
+        match build::group(&working, ids, kind) {
             Ok((group, edits)) => {
-                if self.apply_or_toast("Group", &[settle, edits].concat()) {
+                if self.apply_or_toast(summary, &[settle, edits].concat()) {
                     self.editor.selection.select(group);
                 }
             }
@@ -255,10 +274,25 @@ impl Shell {
             .filter(|id| is_group(&document, id))
             .cloned()
             .collect();
+        self.dissolve(&groups, "Ungroup");
+    }
+
+    /// Turns the mask groups of the selection back into plain layers, and
+    /// selects them: a selected mask group, or the group of a selected mask.
+    fn remove_mask(&mut self) {
+        let document = std::sync::Arc::clone(self.editor.document());
+        let groups = mask_groups(&document, self.editor.selection.ids());
+        self.dissolve(&groups, "Remove mask");
+    }
+
+    /// Takes `groups` apart in one undo step called `summary` and selects
+    /// what was in them.
+    fn dissolve(&mut self, groups: &[NodeId], summary: &str) {
+        let document = std::sync::Arc::clone(self.editor.document());
         let mut working = (*document).clone();
         let mut edits = Vec::new();
         let mut freed = Vec::new();
-        for group in &groups {
+        for group in groups {
             freed.extend(working.children(group, Family::Layer).iter().cloned());
             match build::ungroup(&working, group) {
                 Ok(more) => {
@@ -271,7 +305,7 @@ impl Shell {
                     .push(Toast::warning(sentence(&error.to_string()))),
             }
         }
-        if self.apply_or_toast("Ungroup", &edits) {
+        if self.apply_or_toast(summary, &edits) {
             // A group freed from a selected group may itself have been
             // dissolved: select only what is left.
             let document = std::sync::Arc::clone(self.editor.document());
@@ -343,6 +377,59 @@ fn is_group(document: &Document, id: &NodeId) -> bool {
     document
         .get(id)
         .is_some_and(|node| matches!(node.node_type(), NodeType::Group | NodeType::MaskGroup))
+}
+
+/// The layers a mask group is made of for the selection: the selected
+/// layers that are not inside another selected one, or, for one layer
+/// alone, that layer and the layers in front of it in its parent, which it
+/// will mask, as in Figma. Empty when a scene is selected. The backmost
+/// layer is the mask (see [`build::group`]).
+fn mask_layers(document: &Document, selected: &[NodeId]) -> Vec<NodeId> {
+    let top: Vec<NodeId> = selected
+        .iter()
+        .filter(|id| !selected.iter().any(|other| document.is_ancestor(other, id)))
+        .cloned()
+        .collect();
+    let scene = |id: &NodeId| {
+        document
+            .get(id)
+            .is_none_or(|node| node.node_type() == NodeType::Artboard)
+    };
+    if top.iter().any(scene) {
+        return Vec::new();
+    }
+    match top.as_slice() {
+        [only] => {
+            let siblings = document.siblings(only);
+            let at = siblings.iter().position(|sibling| sibling == only);
+            at.map_or(top, |at| siblings[at..].to_vec())
+        }
+        _ => top,
+    }
+}
+
+/// The mask groups Remove mask takes apart for the selection: the selected
+/// mask groups, and the group of each selected mask layer.
+fn mask_groups(document: &Document, selected: &[NodeId]) -> Vec<NodeId> {
+    let mut groups: Vec<NodeId> = Vec::new();
+    for id in selected {
+        let group = if document
+            .get(id)
+            .is_some_and(|node| node.node_type() == NodeType::MaskGroup)
+        {
+            Some(id)
+        } else if is_mask(document, id) {
+            document.get(id).and_then(|node| node.parent.as_ref())
+        } else {
+            None
+        };
+        if let Some(group) = group
+            && !groups.contains(group)
+        {
+            groups.push(group.clone());
+        }
+    }
+    groups
 }
 
 /// What is said when Paste or Paste here finds nothing to paste.
@@ -571,7 +658,29 @@ pub(super) fn enable_edit_commands(registry: &mut CommandRegistry, editor: &Edit
         CommandId::Ungroup,
         ids.iter().any(|id| is_group(document, id)),
     );
+    let masked = mask_layers(document, ids);
+    registry.set_enabled(CommandId::UseAsMask, masked.len() > 1);
+    // One layer with nothing in front of it has nothing to mask: say so,
+    // rather than the general advice.
+    let lonely = ids.len() == 1 && masked.len() == 1;
+    let reason = if lonely {
+        NOTHING_TO_MASK
+    } else {
+        SELECT_A_MASK
+    };
+    registry.set_disabled_reason(CommandId::UseAsMask, Some(reason.to_owned()));
+    registry.set_enabled(
+        CommandId::RemoveMask,
+        !mask_groups(document, ids).is_empty(),
+    );
 }
+
+/// Why Use as mask cannot run for a selection of no use to it.
+const SELECT_A_MASK: &str = "Select the shape to use as the mask and the layers it should mask.";
+
+/// Why Use as mask cannot run for one layer that nothing is in front of.
+const NOTHING_TO_MASK: &str =
+    "Nothing is in front of this layer to mask. Select it with the layers it should mask.";
 
 /// Names the commands that switch something after what they do to the
 /// selection now: "Hide layer" or "Show layer", "Lock scene", "Rename
@@ -627,6 +736,11 @@ pub(super) fn explain_edit_commands(registry: &mut CommandRegistry) {
         (CommandId::Delete, "Select something to delete."),
         (CommandId::Group, "Select layers to put in a group."),
         (CommandId::Ungroup, "Select a group to take apart."),
+        (CommandId::UseAsMask, SELECT_A_MASK),
+        (
+            CommandId::RemoveMask,
+            "Select a mask, or the group it is in, to remove it.",
+        ),
         (CommandId::BringToFront, "Select a layer to move."),
         (CommandId::BringForward, "Select a layer to move."),
         (CommandId::SendBackward, "Select a layer to move."),

@@ -230,7 +230,13 @@ pub(super) fn layers_panel(ui: &mut Ui, panel: &mut LayersPanel<'_>) -> LayersOu
                 }
 
                 context_menu(&shown.response, |ui| {
-                    for id in [CommandId::Duplicate, CommandId::Group, CommandId::Ungroup] {
+                    for id in [
+                        CommandId::Duplicate,
+                        CommandId::Group,
+                        CommandId::Ungroup,
+                        CommandId::UseAsMask,
+                        CommandId::RemoveMask,
+                    ] {
                         if command_item(ui, id, panel.registry, None) {
                             out.commands.push(id);
                         }

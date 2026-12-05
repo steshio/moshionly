@@ -1978,6 +1978,8 @@ fn ends_a_canvas_drag(id: CommandId) -> bool {
             | CommandId::Delete
             | CommandId::Group
             | CommandId::Ungroup
+            | CommandId::UseAsMask
+            | CommandId::RemoveMask
             | CommandId::BringToFront
             | CommandId::BringForward
             | CommandId::SendBackward
