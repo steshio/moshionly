@@ -294,10 +294,12 @@ impl Shell {
             Some(crate::media::FFMPEG_NEEDED.to_owned()),
         );
         let home = projects::HomeState::new(renderer.fonts().clone());
+        let mut inspector = InspectorState::default();
+        inspector.set_recent_fonts(settings.recent_fonts.clone());
         Self {
             settings,
             commands,
-            inspector: InspectorState::default(),
+            inspector,
             toasts: Toasts::default(),
             palette: Palette::default(),
             playback: Playback::new(),
@@ -701,6 +703,13 @@ impl Shell {
         }
         if let Some(message) = inspected.info {
             self.toasts.push(Toast::info(message));
+        }
+        if let Some(family) = &inspected.chose_font
+            && self.settings.remember_font(family)
+        {
+            self.inspector
+                .set_recent_fonts(self.settings.recent_fonts.clone());
+            self.settings_changed = true;
         }
         if inspected.replace_image {
             self.replace_image_dialog();

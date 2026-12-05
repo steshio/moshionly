@@ -19,19 +19,20 @@ mod values;
 use std::sync::Arc;
 
 use egui::{RichText, ScrollArea, Ui};
-use moshionly_core::{Document, Edit};
+use moshionly_core::{Document, Edit, NodeId};
+use serde_json::json;
 
 use crate::{
     commands::CommandId,
     editor::{
         Editor,
         describe::{display_name, type_label},
-        inspect::{Inspected, Shared},
+        inspect::{Inspected, Shared, set_all},
     },
     theme::{Theme, icons},
     widgets::{
-        ColorResponse, NumericField, NumericResponse, Segment, WhenNarrow, divider, empty_state,
-        padded, section_header, segmented_segments_with,
+        ColorResponse, FontSamples, NumericField, NumericResponse, Segment, WhenNarrow, divider,
+        empty_state, padded, section_header, segmented_segments_with,
     },
 };
 
@@ -97,6 +98,14 @@ pub struct InspectorState {
     began: Option<Arc<Document>>,
     /// The font families the renderer can draw, looked up once.
     families: Vec<moshionly_render::FontFamily>,
+    /// The pictures of font names the font picker shows.
+    samples: FontSamples,
+    /// Fonts chosen lately, the latest first.
+    recent_fonts: Vec<String>,
+    /// The font picker is showing a family on these layers, as an undo
+    /// step that is still open: Enter or a click closes it as one step,
+    /// Escape puts the layers back.
+    font_preview: Option<Vec<NodeId>>,
     /// Milliseconds between actions added to several layers at once, and
     /// between actions spaced out one after another.
     stagger: f64,
@@ -106,6 +115,43 @@ impl InspectorState {
     /// Milliseconds between actions spaced out one after another.
     pub fn stagger(&self) -> f64 {
         self.stagger
+    }
+
+    /// The pictures of font names, for other font pickers to share.
+    pub fn samples_mut(&mut self) -> &mut FontSamples {
+        &mut self.samples
+    }
+
+    /// Sets the fonts chosen lately, the latest first.
+    pub fn set_recent_fonts(&mut self, recent: Vec<String>) {
+        self.recent_fonts = recent;
+    }
+
+    /// The fonts chosen lately, the latest first.
+    pub fn recent_fonts(&self) -> &[String] {
+        &self.recent_fonts
+    }
+
+    /// The families the font picker lists, instead of the ones the renderer
+    /// can draw: for a window that lists fonts another way, and for tests.
+    pub fn set_families(&mut self, families: Vec<moshionly_render::FontFamily>) {
+        self.families = families;
+    }
+
+    /// The families `fonts` can draw, looked up the first time and kept.
+    pub fn families(
+        &mut self,
+        fonts: &moshionly_render::FontLibrary,
+    ) -> &[moshionly_render::FontFamily] {
+        if self.families.is_empty() {
+            self.families = fonts.families();
+        }
+        &self.families
+    }
+
+    /// Whether a font picker holds an undo step open to show a family.
+    pub fn is_previewing_font(&self) -> bool {
+        self.font_preview.is_some()
     }
 }
 
@@ -118,6 +164,9 @@ impl Default for InspectorState {
             editing: None,
             began: None,
             families: Vec::new(),
+            samples: FontSamples::new(),
+            recent_fonts: Vec::new(),
+            font_preview: None,
             stagger: 100.0,
         }
     }
@@ -181,6 +230,9 @@ pub(super) struct InspectorOutput {
     /// Commands asked for with the inspector's buttons, such as going to
     /// the main component of the selected instance.
     pub commands: Vec<crate::commands::CommandId>,
+    /// A font family was picked: the window remembers it among the recent
+    /// ones.
+    pub chose_font: Option<String>,
 }
 
 /// The inspector's view of the editor for one frame.
@@ -246,6 +298,44 @@ impl Bind<'_> {
         self.continuous(response.changed, response.finished, summary, edits);
     }
 
+    /// Shows `family` on the layers while the arrow keys move through the
+    /// font picker. The first time opens an undo step that the choice
+    /// closes ([`choose_font`](Self::choose_font)) or that is given up
+    /// ([`cancel_font_preview`](Self::cancel_font_preview)); nothing is
+    /// recorded in between.
+    fn preview_font(&mut self, ids: &[NodeId], family: &str) {
+        if self.state.font_preview.is_none() {
+            // An edit begun in a field ends here, as its own step.
+            finish_edit(self.state, self.editor);
+            self.editor.begin_gesture("Change font");
+            self.state.font_preview = Some(ids.to_vec());
+        }
+        self.apply(
+            "Change font",
+            &set_all(ids, "font", json!({ "family": family })),
+        );
+    }
+
+    /// Sets `family` on the layers as one undo step: the one a preview
+    /// opened, or a new one.
+    fn choose_font(&mut self, ids: &[NodeId], family: &str) {
+        let previewing = self.state.font_preview.take().is_some() && self.editor.in_gesture();
+        self.apply(
+            "Change font",
+            &set_all(ids, "font", json!({ "family": family })),
+        );
+        if previewing {
+            self.editor.commit_gesture();
+        }
+        self.out.chose_font = Some(family.to_owned());
+    }
+
+    /// Puts the layers back as they were before the font picker showed
+    /// other families on them.
+    fn cancel_font_preview(&mut self) {
+        give_up_font_preview(self.state, self.editor);
+    }
+
     /// Applies edits as one undo step, keeping the reason when they are
     /// refused.
     fn apply(&mut self, summary: &str, edits: &[Edit]) {
@@ -281,6 +371,16 @@ fn numeric(
 /// changed under it (the field that began it now edits other layers, or is
 /// gone), in which case its step is closed here.
 fn end_stale_edit(state: &mut InspectorState, editor: &mut Editor, canvas_gesture: bool) {
+    if let Some(previewed) = &state.font_preview {
+        if !editor.in_gesture() || canvas_gesture {
+            // Something else closed the picker's step.
+            state.font_preview = None;
+        } else if previewed.as_slice() != editor.selection.ids() {
+            // Other layers are selected: the family shown on the old ones
+            // was only a preview.
+            give_up_font_preview(state, editor);
+        }
+    }
     let Some(began) = &state.editing else {
         return;
     };
@@ -299,11 +399,22 @@ fn end_stale_edit(state: &mut InspectorState, editor: &mut Editor, canvas_gestur
 /// still held. Called as the inspector goes out of view, so that the step
 /// does not stay open under the chat.
 pub(super) fn finish_edit(state: &mut InspectorState, editor: &mut Editor) {
+    give_up_font_preview(state, editor);
     if state.editing.take().is_some() {
         state.began = None;
         if editor.in_gesture() {
             editor.commit_gesture();
         }
+    }
+}
+
+/// Puts the layers back as they were before the font picker began showing
+/// families on them, when it did.
+fn give_up_font_preview(state: &mut InspectorState, editor: &mut Editor) {
+    if state.font_preview.take().is_some() && editor.in_gesture() {
+        // Nothing to say if the step was already gone: the layers are as
+        // they were either way.
+        let _ = editor.cancel_gesture();
     }
 }
 
@@ -548,6 +659,75 @@ mod tests {
         assert!(state.editing.is_none() && state.began.is_none());
         assert!(!editor.in_gesture());
         assert_eq!(editor.undo_label().as_deref(), Some("Undo Change opacity"));
+    }
+
+    /// An editor with a text layer, set in Inter, selected and with Lora
+    /// shown on it as the font picker's preview.
+    fn previewing() -> (Editor, InspectorState) {
+        let mut editor = editor();
+        let mut state = InspectorState::default();
+        let text = moshionly_core::build::default_layer(moshionly_core::NodeType::Text).unwrap();
+        let (text_id, edits) =
+            moshionly_core::build::add_layer(editor.document(), &id("ab"), text).unwrap();
+        editor.apply("Add text", &edits).unwrap();
+        editor.selection.select(text_id.clone());
+        let mut out = InspectorOutput::default();
+        Bind {
+            editor: &mut editor,
+            state: &mut state,
+            out: &mut out,
+        }
+        .preview_font(&[text_id], "Lora");
+        (editor, state)
+    }
+
+    fn text_family(editor: &Editor) -> String {
+        let id = editor.selection.ids()[0].clone();
+        match &editor.document().get(&id).unwrap().data {
+            moshionly_core::model::NodeData::Text(text) => text.font.family.clone(),
+            _ => panic!("not text"),
+        }
+    }
+
+    #[test]
+    fn a_font_shown_by_the_picker_is_put_back_when_other_layers_are_selected() {
+        let (mut editor, mut state) = previewing();
+        assert_eq!(text_family(&editor), "Lora");
+        assert!(state.is_previewing_font() && editor.in_gesture());
+        // The same selection: the preview goes on.
+        end_stale_edit(&mut state, &mut editor, false);
+        assert!(state.is_previewing_font());
+        // Another layer selected: what was shown on the first one is undone.
+        let first = editor.selection.ids()[0].clone();
+        editor.selection.select(id("card"));
+        end_stale_edit(&mut state, &mut editor, false);
+        assert!(!state.is_previewing_font() && !editor.in_gesture());
+        editor.selection.select(first);
+        assert_eq!(text_family(&editor), "Inter");
+    }
+
+    #[test]
+    fn a_font_shown_by_the_picker_is_put_back_when_the_inspector_goes_out_of_view() {
+        let (mut editor, mut state) = previewing();
+        finish_edit(&mut state, &mut editor);
+        assert!(!state.is_previewing_font() && !editor.in_gesture());
+        assert_eq!(text_family(&editor), "Inter");
+    }
+
+    #[test]
+    fn a_preview_whose_step_was_closed_elsewhere_is_forgotten_and_not_undone() {
+        let (mut editor, mut state) = previewing();
+        // Something else closed the step: an undo, or the canvas starting a
+        // gesture of its own.
+        editor.begin_gesture("Move");
+        end_stale_edit(&mut state, &mut editor, true);
+        assert!(!state.is_previewing_font());
+        assert!(editor.in_gesture(), "the canvas's step stays open");
+        assert_eq!(
+            text_family(&editor),
+            "Lora",
+            "it is not undone behind its back"
+        );
     }
 
     #[test]
