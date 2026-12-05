@@ -157,8 +157,15 @@ pub(super) fn layers_panel(ui: &mut Ui, panel: &mut LayersPanel<'_>) -> LayersOu
                         .ancestors(&row.id)
                         .any(|ancestor| panel.editor.selection.contains(&ancestor.id));
                 let tint = layer_tone(row.node_type).map(|tone| theme.color.tone(tone).text);
+                // The mask of a mask group shows the mask icon in place of
+                // its shape's, so it is clear which layer shapes the others.
+                let icon = if row.is_mask {
+                    icons::MASK_HAPPY
+                } else {
+                    layer_icon(row.node_type)
+                };
                 let mut list_row = ListRow::new(&row.name)
-                    .icon(layer_icon(row.node_type))
+                    .icon(icon)
                     .tint(tint)
                     .depth(row.depth)
                     .selected(selected)
