@@ -1507,6 +1507,73 @@ fn delete_takes_the_selected_stop_away_and_not_the_layer() {
     );
 }
 
+/// Whether the layer `id` is still in the document.
+fn has_layer(harness: &Harness<'_, Shell>, id: &str) -> bool {
+    let document = harness.state().editor().document().clone();
+    document.get(&NodeId::from(id)).is_some()
+}
+
+#[test]
+fn delete_takes_the_stop_just_added_away_and_not_the_layer() {
+    // Added with a click on the bar, or with the plus: the new stop is the
+    // selected one, and Delete is for it before any click on its marker.
+    for add in ["bar", "plus"] {
+        let mut harness = harness_on_the_accent_bar();
+        match add {
+            "bar" => {
+                let at = on_the_bar(&harness, 0.5);
+                click(&mut harness, at);
+            }
+            _ => {
+                harness.get_by_label("Add stop").click();
+                harness.run();
+            }
+        }
+        assert_eq!(gradient_of(&harness, "accent").stops().len(), 3, "{add}");
+        harness.key_press(Key::Delete);
+        harness.run();
+        assert_eq!(gradient_of(&harness, "accent").stops().len(), 2, "{add}");
+        assert!(has_layer(&harness, "accent"), "{add}: the layer stays");
+        // The bar keeps the key while it is the thing being edited: with
+        // two stops there is nothing to take, and the layer still stays.
+        harness.key_press(Key::Delete);
+        harness.run();
+        assert!(has_layer(&harness, "accent"), "{add}: still there");
+    }
+}
+
+#[test]
+fn delete_keeps_going_to_the_bar_after_it_took_the_last_stop_away() {
+    let mut harness = harness_on_the_accent_bar();
+    harness.get_by_label("Add stop").click();
+    harness.run();
+    // The last marker goes: the selection moves to the one before it.
+    harness.get_by_label("Gradient bar stop 3").click();
+    harness.run();
+    harness.key_press(Key::Delete);
+    harness.run();
+    assert_eq!(gradient_of(&harness, "accent").stops().len(), 2);
+    harness.key_press(Key::Delete);
+    harness.run();
+    assert!(has_layer(&harness, "accent"));
+}
+
+#[test]
+fn delete_goes_to_the_bar_after_the_minus_button_took_a_stop_away() {
+    let mut harness = harness_on_the_accent_bar();
+    for _ in 0..2 {
+        harness.get_by_label("Add stop").click();
+        harness.run();
+    }
+    assert_eq!(gradient_of(&harness, "accent").stops().len(), 4);
+    harness.get_by_label("Remove stop").click();
+    harness.run();
+    harness.key_press(Key::Delete);
+    harness.run();
+    assert_eq!(gradient_of(&harness, "accent").stops().len(), 2);
+    assert!(has_layer(&harness, "accent"));
+}
+
 #[test]
 fn dragging_a_marker_moves_its_stop_as_one_step_and_not_past_its_neighbour() {
     let mut harness = harness_on_the_accent_bar();

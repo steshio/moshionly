@@ -42,6 +42,19 @@ const PAINT_KINDS: [(PaintKind, &str); 3] = [
 const MARKER: f32 = 12.0;
 const STRIP: f32 = 12.0;
 
+/// The id of the marker of stop `at` on the bar `bar_id`.
+fn marker_id(bar_id: egui::Id, at: usize) -> egui::Id {
+    bar_id.with(("stop", at))
+}
+
+/// Gives the keyboard to the marker of stop `at`, so that Delete is for the
+/// stop. Called for the stop a click selected, which may not have a marker
+/// until the next frame: egui keeps a request for one frame.
+fn focus_marker(ui: &Ui, bar_id: egui::Id, at: usize) {
+    ui.ctx()
+        .memory_mut(|memory| memory.request_focus(marker_id(bar_id, at)));
+}
+
 /// One thing the person did to a paint.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Op {
@@ -275,10 +288,13 @@ fn gradient_rows(ui: &mut Ui, name: &str, gradient: &Gradient, size: Size, steps
         if add.clicked() {
             let offset = widest_gap(stops);
             selected = with_stop_added(gradient, offset).1;
+            focus_marker(ui, bar_id, selected);
             steps.push(Step::once(Op::AddStop(offset)));
         }
         if remove.clicked() {
             steps.push(Step::once(Op::RemoveStop(selected)));
+            selected = selected.min(stops.len().saturating_sub(2));
+            focus_marker(ui, bar_id, selected);
         }
     });
 
@@ -416,8 +432,10 @@ fn paint_colors(ui: &Ui, strip: Rect, stops: &[GradientStop]) {
 /// The bar of a gradient's stops, `width` wide: its colours, with a marker
 /// under each stop. A click on the colours adds a stop there, in the colour
 /// the gradient has at that point. A marker is selected by a click and moved
-/// by dragging it; Delete takes the selected stop away. `selected` is the
-/// marker selected. Returns what was done, if anything.
+/// by dragging it; Delete takes the selected stop away, so a stop selected
+/// any other way (a click on the colours, the buttons) gives its marker the
+/// keyboard. `selected` is the marker selected. Returns what was done, if
+/// anything.
 fn gradient_bar(
     ui: &mut Ui,
     id: egui::Id,
@@ -436,6 +454,9 @@ fn gradient_bar(
     );
     let at = |x: f32| f64::from(((x - strip.left()) / strip.width()).clamp(0.0, 1.0));
     let mut step = None;
+    // The marker to give the keyboard to once the markers are done: they
+    // would take it back from one that was asked for before them.
+    let mut refocus = None;
 
     paint_colors(ui, strip, stops);
     let adder = ui.interact(strip, id.with("strip"), Sense::click());
@@ -445,6 +466,7 @@ fn gradient_bar(
     {
         let offset = at(pointer.x);
         *selected = with_stop_added(gradient, offset).1;
+        refocus = Some(*selected);
         step = Some(Step::once(Op::AddStop(offset)));
     }
 
@@ -458,7 +480,7 @@ fn gradient_bar(
             pos2(x - MARKER / 2.0 - 2.0, strip.bottom()),
             pos2(x + MARKER / 2.0 + 2.0, row.bottom()),
         );
-        let response = ui.interact(hit, id.with(("stop", n)), Sense::click_and_drag());
+        let response = ui.interact(hit, marker_id(id, n), Sense::click_and_drag());
         response.widget_info(|| {
             WidgetInfo::labeled(
                 egui::Role::Button,
@@ -502,8 +524,13 @@ fn gradient_bar(
             });
             if pressed && stops.len() > 2 {
                 step = Some(Step::once(Op::RemoveStop(n)));
+                // The selection moves to the stop that is left at its place.
+                refocus = Some(n.min(stops.len() - 2));
             }
         }
+    }
+    if let Some(at) = refocus {
+        focus_marker(ui, id, at);
     }
     step
 }
