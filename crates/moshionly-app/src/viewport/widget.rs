@@ -9,6 +9,7 @@ use super::{
     camera::Camera,
     handles::{Handle, HandleMetrics, handle_cursor, hit_handle},
     overlay::{self, Overlays},
+    rulers::{self, GuideAxis, Rulers},
 };
 use crate::{
     key::Key,
@@ -152,6 +153,49 @@ pub enum ViewportEvent {
         /// The modifier keys held.
         modifiers: Modifiers,
     },
+    /// A drag began on a guide, or on a ruler to pull a new guide out of it.
+    /// Later movement of the same drag is reported as
+    /// [`GuideDragged`](Self::GuideDragged) and
+    /// [`GuideDragStopped`](Self::GuideDragStopped).
+    GuideDragStarted {
+        /// The index of the guide in [`Rulers::guides`], or `None` for a
+        /// new one pulled out of a ruler.
+        guide: Option<usize>,
+        /// Which way the guide runs.
+        axis: GuideAxis,
+        /// Where the button went down.
+        world: Pos2,
+        /// The modifier keys held.
+        modifiers: Modifiers,
+    },
+    /// The pointer moved while dragging a guide. Sent every frame of the
+    /// drag.
+    GuideDragged {
+        /// Where the pointer is.
+        world: Pos2,
+        /// The modifier keys held now.
+        modifiers: Modifiers,
+        /// The pointer is on a ruler or off the canvas: letting go there
+        /// takes the guide off.
+        off: bool,
+    },
+    /// The guide was let go.
+    GuideDragStopped {
+        /// Where the button was released.
+        world: Pos2,
+        /// The modifier keys held.
+        modifiers: Modifiers,
+        /// The pointer is on a ruler or off the canvas: the guide is taken
+        /// off.
+        off: bool,
+    },
+    /// A click on a guide. It is not reported as a click on the canvas.
+    GuideClicked {
+        /// The index of the guide in [`Rulers::guides`].
+        guide: usize,
+        /// The modifier keys held.
+        modifiers: Modifiers,
+    },
 }
 
 /// What [`Viewport::show`] reports back.
@@ -184,6 +228,7 @@ pub struct Viewport<'a> {
     camera: &'a mut Camera,
     artboards: &'a [Artboard<'a>],
     overlays: Option<&'a Overlays>,
+    rulers: Option<&'a Rulers<'a>>,
     cursor: Option<CursorIcon>,
     keys: bool,
     rename: Option<(Key, &'a mut NameEdit)>,
@@ -196,6 +241,8 @@ enum Gesture {
     Pan,
     /// A drag on a handle of the selection box.
     Handle(Handle),
+    /// A drag on a guide, reported as events.
+    Guide(GuideAxis),
     /// A drag on the content, reported as events.
     Content,
     /// A drag that means nothing (the secondary button).
@@ -209,10 +256,19 @@ impl<'a> Viewport<'a> {
             camera,
             artboards: &[],
             overlays: None,
+            rulers: None,
             cursor: None,
             keys: true,
             rename: None,
         }
+    }
+
+    /// The rulers along the edges and the guide lines over the artboards.
+    /// Pulling a guide out of a ruler, grabbing one and clicking one are
+    /// reported as events.
+    pub fn rulers(mut self, rulers: &'a Rulers<'a>) -> Self {
+        self.rulers = Some(rulers);
+        self
     }
 
     /// Shows a field in place of the name of the artboard `key`, editing
@@ -262,8 +318,17 @@ impl<'a> Viewport<'a> {
         // Space types a space while a field has the keyboard.
         let space_down = space_down && self.keys;
 
+        let rulers = self.rulers;
+        let inside_strips = |pointer: Option<Pos2>| {
+            rulers.zip(pointer).is_some_and(|(rulers, at)| {
+                rulers.visible
+                    && (rulers.top_strip(theme).contains(at)
+                        || rulers.left_strip(theme).contains(at))
+            })
+        };
+
         // Scrolling pans, pinching and ⌘-scrolling zoom.
-        if response.hovered() {
+        if response.hovered() || inside_strips(ui.input(|i| i.pointer.hover_pos())) {
             let (zoom, scroll, pointer) = ui.input(|i| {
                 (
                     i.zoom_delta(),
@@ -289,6 +354,18 @@ impl<'a> Viewport<'a> {
             hit_handle(&on_screen, screen, metrics)
         };
 
+        // The guide line under a screen position, by its index.
+        let guides = rulers.map_or(&[][..], |rulers| rulers.guides);
+        let guide_at = |camera: &Camera, screen: Pos2| {
+            rulers.and_then(|rulers| rulers.guide_at(theme, camera, rect, screen))
+        };
+        // Whether letting a guide go with the pointer here takes it off.
+        let takes_off = |screen: Option<Pos2>| {
+            rulers
+                .zip(screen)
+                .is_some_and(|(rulers, at)| rulers.takes_off(theme, at))
+        };
+
         // Drags: decide once, at the start, what the drag is.
         let gesture_id = id.with("gesture");
         if response.drag_started() {
@@ -303,6 +380,8 @@ impl<'a> Viewport<'a> {
                 Gesture::Ignored
             } else if let Some(handle) = handle_at(camera, origin) {
                 Gesture::Handle(handle)
+            } else if let Some(guide) = guide_at(camera, origin) {
+                Gesture::Guide(guides[guide].axis)
             } else {
                 Gesture::Content
             };
@@ -315,6 +394,12 @@ impl<'a> Viewport<'a> {
                     .pan(response.total_drag_delta().unwrap_or_default() - response.drag_delta()),
                 Gesture::Handle(handle) => events.push(ViewportEvent::HandleDragStarted {
                     handle,
+                    world,
+                    modifiers,
+                }),
+                Gesture::Guide(axis) => events.push(ViewportEvent::GuideDragStarted {
+                    guide: guide_at(camera, origin),
+                    axis,
                     world,
                     modifiers,
                 }),
@@ -339,6 +424,13 @@ impl<'a> Viewport<'a> {
                         modifiers,
                     });
                 }
+                Some(Gesture::Guide(_)) if travelled => {
+                    events.push(ViewportEvent::GuideDragged {
+                        world: pointer_world(camera),
+                        modifiers,
+                        off: takes_off(pointer_screen),
+                    });
+                }
                 Some(Gesture::Content) if travelled => events.push(ViewportEvent::Dragged {
                     world: pointer_world(camera),
                     modifiers,
@@ -353,6 +445,11 @@ impl<'a> Viewport<'a> {
                     world: pointer_world(camera),
                     modifiers,
                 }),
+                Some(Gesture::Guide(_)) => events.push(ViewportEvent::GuideDragStopped {
+                    world: pointer_world(camera),
+                    modifiers,
+                    off: takes_off(pointer_screen),
+                }),
                 Some(Gesture::Content) => events.push(ViewportEvent::DragStopped {
                     world: pointer_world(camera),
                     modifiers,
@@ -366,10 +463,15 @@ impl<'a> Viewport<'a> {
         // Clicks. Holding Space means "about to pan", not "click".
         if let Some(screen) = response.interact_pointer_pos() {
             let world = camera.screen_to_world(rect, screen);
+            // A click on a guide is about the guide, not what is under it.
+            let on_guide = guide_at(camera, screen);
             if response.clicked() && !space_down {
-                events.push(ViewportEvent::Clicked { world, modifiers });
+                match on_guide {
+                    Some(guide) => events.push(ViewportEvent::GuideClicked { guide, modifiers }),
+                    None => events.push(ViewportEvent::Clicked { world, modifiers }),
+                }
             }
-            if response.double_clicked() && !space_down {
+            if response.double_clicked() && !space_down && on_guide.is_none() {
                 events.push(ViewportEvent::DoubleClicked { world, modifiers });
             }
             if response.secondary_clicked() {
@@ -425,13 +527,29 @@ impl<'a> Viewport<'a> {
                 ui, rect, screen, artboard, camera, modifiers, editing,
             ));
         }
+        if let Some(rulers) = rulers {
+            rulers::paint_guides(ui, rect, camera, rulers);
+        }
         if let Some(overlays) = self.overlays {
             overlay::paint(ui, rect, camera, overlays);
         }
+        if let Some(rulers) = rulers {
+            rulers::paint_strips(ui, rect, camera, rulers);
+            events.extend(ruler_events(ui, rect, camera, rulers, modifiers));
+        }
 
         // Pointer shape.
+        let hovered_guide = response
+            .hover_pos()
+            .filter(|_| response.hovered() && !space_down && gesture.is_none())
+            .and_then(|screen| guide_at(camera, screen))
+            .map(|guide| guides[guide].axis);
         if panning {
             ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+        } else if let Some(Gesture::Guide(axis)) = gesture.filter(|_| response.dragged()) {
+            ui.ctx().set_cursor_icon(guide_cursor(axis));
+        } else if let Some(axis) = hovered_guide.filter(|_| handle.is_none()) {
+            ui.ctx().set_cursor_icon(guide_cursor(axis));
         } else if let Some(handle) = handle {
             let rotation = selection.map_or(0.0, |s| s.rotation);
             match handle_cursor(handle, rotation) {
@@ -460,6 +578,97 @@ impl<'a> Viewport<'a> {
             handle,
         }
     }
+}
+
+/// The pointer shape over a guide: it moves across its own direction.
+fn guide_cursor(axis: GuideAxis) -> CursorIcon {
+    match axis {
+        GuideAxis::Vertical => CursorIcon::ResizeHorizontal,
+        GuideAxis::Horizontal => CursorIcon::ResizeVertical,
+    }
+}
+
+/// The two rulers as widgets: a drag that starts on one pulls a new guide
+/// out of it, a horizontal one from the ruler along the top and a vertical
+/// one from the ruler down the side. Reports it as events, and does the same
+/// for nothing else. The rulers take every press on them, so a click on a
+/// ruler does not reach the canvas under it.
+fn ruler_events(
+    ui: &mut Ui,
+    viewport: Rect,
+    camera: &Camera,
+    rulers: &Rulers<'_>,
+    modifiers: Modifiers,
+) -> Vec<ViewportEvent> {
+    let theme = Theme::of(ui);
+    let mut events = Vec::new();
+    if !rulers.visible {
+        return events;
+    }
+    for (name, label, strip, axis) in [
+        (
+            "top",
+            "Ruler along the top",
+            rulers.top_strip(theme),
+            GuideAxis::Horizontal,
+        ),
+        (
+            "left",
+            "Ruler down the left side",
+            rulers.left_strip(theme),
+            GuideAxis::Vertical,
+        ),
+    ] {
+        let strip = strip.intersect(viewport);
+        if !strip.is_positive() {
+            continue;
+        }
+        let id = ui.make_persistent_id(("canvas-ruler", name));
+        let response = ui.interact(strip, id, Sense::click_and_drag());
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+        if !rulers.editable {
+            continue;
+        }
+        let world_at = |screen: Pos2| camera.screen_to_world(viewport, screen);
+        let off = |screen: Pos2| rulers.takes_off(theme, screen);
+        if response.drag_started() {
+            let origin = ui
+                .input(|i| i.pointer.press_origin())
+                .or(response.interact_pointer_pos())
+                .unwrap_or(strip.center());
+            events.push(ViewportEvent::GuideDragStarted {
+                guide: None,
+                axis,
+                world: world_at(origin),
+                modifiers,
+            });
+        }
+        if response.dragged() {
+            ui.ctx().set_cursor_icon(guide_cursor(axis));
+            if let Some(screen) = response.interact_pointer_pos()
+                && has_travelled(ui, id)
+            {
+                events.push(ViewportEvent::GuideDragged {
+                    world: world_at(screen),
+                    modifiers,
+                    off: off(screen),
+                });
+            }
+        }
+        if response.drag_stopped() {
+            forget_travel(ui, id);
+            let screen = response
+                .interact_pointer_pos()
+                .or(ui.input(|i| i.pointer.latest_pos()))
+                .unwrap_or(strip.center());
+            events.push(ViewportEvent::GuideDragStopped {
+                world: world_at(screen),
+                modifiers,
+                off: off(screen),
+            });
+        }
+    }
+    events
 }
 
 /// There is no system pointer for "rotate", so a small badge beside the

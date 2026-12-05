@@ -14,6 +14,9 @@
 //!   guides, measurements and a path being drawn with the pen.
 //! - [`hit_handle`] finds the [`Handle`] of a selection box under the
 //!   pointer, for rotated boxes too.
+//! - [`Rulers`] are the numbered strips along the top and left edges, and
+//!   the [`GuideLine`]s pulled out of them; the viewport reports pulling
+//!   one out, moving it and clicking it as events.
 //!
 //! Hit testing of handles lives here. Hit testing of layers belongs to the
 //! engine, which knows their shapes.
@@ -21,9 +24,11 @@
 mod camera;
 mod handles;
 mod overlay;
+mod rulers;
 mod widget;
 
 pub use camera::{Camera, MAX_ZOOM, MIN_ZOOM, ZOOM_STOPS, next_zoom_stop, previous_zoom_stop};
 pub use handles::{Anchor, Handle, HandleMetrics, OrientedBox, handle_cursor, hit_handle};
 pub use overlay::{Measurement, Overlays, PenOverlay};
+pub use rulers::{GUIDE_OVERHANG, GUIDE_REACH, GuideAxis, GuideLine, Rulers, Ticks, ticks};
 pub use widget::{Artboard, Viewport, ViewportEvent, ViewportOutput};

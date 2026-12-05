@@ -17,10 +17,11 @@ use crate::{
         motion::MoveDrag,
         pen::{Pen, PenPress},
         selection,
+        view::union_of,
     },
     key::Key,
     theme::Theme,
-    viewport::{Artboard, Overlays, Viewport, ViewportEvent},
+    viewport::{Artboard, Overlays, Rulers, Viewport, ViewportEvent},
     widgets::Toast,
 };
 
@@ -104,11 +105,27 @@ impl Shell {
         let overlays = self.overlays();
         let tool = self.editor.tool;
         let keys = self.keyboard(ui.ctx()).is_editor();
+        let rulers = Rulers {
+            area: clear,
+            visible: self.settings.view.rulers,
+            origin: self
+                .editor
+                .artboard()
+                .and_then(|id| self.editor.artboard_rect(id))
+                .map_or(Pos2::ZERO, |rect| rect.min),
+            extent: overlays
+                .selection
+                .map(|selection| selection.bounds())
+                .or_else(|| union_of(overlays.outlines.iter().copied())),
+            guides: &[],
+            editable: false,
+        };
         let renaming = &mut self.scene_rename;
         let (viewport, picked) = parts::panel(ui, "canvas", canvas, c.canvas, |ui| {
             let mut viewport = Viewport::new(&mut self.camera)
                 .artboards(&artboards)
                 .overlays(&overlays)
+                .rulers(&rulers)
                 .cursor(tool_cursor(tool))
                 .keys(keys);
             if let Some((id, name)) = renaming.as_mut() {
@@ -313,6 +330,10 @@ impl Shell {
             ViewportEvent::DragStopped { .. } | ViewportEvent::HandleDragStopped { .. } => {
                 self.stop_drag();
             }
+            ViewportEvent::GuideDragStarted { .. }
+            | ViewportEvent::GuideDragged { .. }
+            | ViewportEvent::GuideDragStopped { .. }
+            | ViewportEvent::GuideClicked { .. } => {}
         }
     }
 

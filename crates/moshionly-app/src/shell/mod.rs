@@ -618,6 +618,7 @@ impl Shell {
             system_theme_hint: (!theme::system_theme_known(&ctx))
                 .then_some(theme::SYSTEM_THEME_UNKNOWN),
             layout: self.settings.layout,
+            rulers: self.settings.view.rulers,
             commands: &self.commands,
             leading_inset: self.title_inset.filter(|_| !fullscreen).unwrap_or(0.0),
             drags_window: self.title_inset.is_some(),
@@ -1600,6 +1601,7 @@ impl Shell {
             CommandId::ThemeDark => self.set_theme(ctx, ThemeMode::Dark),
             CommandId::LayoutFloating => self.set_layout(LayoutStyle::Floating),
             CommandId::LayoutDocked => self.set_layout(LayoutStyle::Docked),
+            CommandId::ShowRulers => self.set_rulers(!self.settings.view.rulers),
             CommandId::CommandPalette => self.palette.toggle(),
             CommandId::Undo => self.undo_or_redo(true),
             CommandId::Redo => self.undo_or_redo(false),
@@ -1859,11 +1861,17 @@ impl Shell {
             .filter(|rect| rect.width() > 8.0 && rect.height() > 8.0)
             .unwrap_or(canvas);
         let margin = theme.space.lg;
+        // The rulers cover the edges of the canvas.
+        let ruler = if self.settings.view.rulers {
+            theme.size.canvas_ruler
+        } else {
+            0.0
+        };
         // The scene's name is drawn in the 20 points above it.
-        let top = theme.space.xxxl;
+        let top = theme.space.xxxl + ruler;
         let bottom = theme.size.tool_bar + theme.size.tool_bar_inset + theme.space.md;
         let area = Rect::from_min_max(
-            pos2(clear.left() + margin, clear.top() + top),
+            pos2(clear.left() + margin + ruler, clear.top() + top),
             pos2(
                 clear.right() - margin,
                 (clear.bottom() - bottom).max(clear.top() + margin),
@@ -1880,6 +1888,14 @@ impl Shell {
     /// True once, after panel sizes or the layout changed, so they can be saved.
     pub fn take_settings_changed(&mut self) -> bool {
         std::mem::take(&mut self.settings_changed)
+    }
+
+    /// Shows or hides the rulers, and remembers it.
+    fn set_rulers(&mut self, shown: bool) {
+        if self.settings.view.rulers != shown {
+            self.settings.view.rulers = shown;
+            self.settings_changed = true;
+        }
     }
 
     fn set_layout(&mut self, style: LayoutStyle) {

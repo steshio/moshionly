@@ -518,6 +518,38 @@ fn shell_floating() {
     }
 }
 
+/// The editor with rulers along the top and left of the canvas, docked and
+/// floating, with a layer selected so that its extent is marked on them.
+#[test]
+fn rulers() {
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1440.0, 900.0);
+    for (name, layout) in [
+        ("rulers", LayoutStyle::Docked),
+        ("rulers-floating", LayoutStyle::Floating),
+    ] {
+        for variant in Variant::ALL {
+            let mut settings = Settings {
+                layout,
+                ..Settings::default()
+            };
+            settings.view.rulers = true;
+            let mut shell = demo_shell_in(settings);
+            shell
+                .editor_mut()
+                .selection
+                .select(moshionly_core::NodeId::from("title"));
+            let (path, image) = snapshot(name, size, variant, move |ui| {
+                shell.show(ui);
+            });
+            assert_rendered(&image, size, variant);
+            println!("wrote {}", path.display());
+        }
+    }
+}
+
 /// The corners of the floating panels, on the pixels of the whole window:
 /// where the curve cuts a corner off the picture shows the canvas, or the
 /// canvas darkened by the panel's shadow, and a little further in it shows

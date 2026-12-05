@@ -143,6 +143,9 @@ pub struct Palette {
     pub marquee_fill: Color32,
     /// Snapping guides on the canvas and in the timeline.
     pub guide: Color32,
+    /// Guide lines pulled out of the rulers, kept apart from the pink of
+    /// the snapping guides and the blue of the selection.
+    pub ruler_guide: Color32,
     /// Distance measurements on the canvas.
     pub measure: Color32,
     /// The fill of selection handles.
@@ -246,8 +249,10 @@ pub struct Size {
     pub splitter_grab: f32,
     /// Height of the timeline header (transport and ruler).
     pub timeline_header: f32,
-    /// Height of the tick band at the top of the ruler.
+    /// Height of the tick band at the top of the timeline's ruler.
     pub ruler_ticks: f32,
+    /// Thickness of the rulers along the canvas's edges.
+    pub canvas_ruler: f32,
     /// Vertical pitch of timeline rows.
     pub timeline_row: f32,
     /// Height of an action bar.
@@ -336,6 +341,7 @@ pub(super) const SIZE: Size = Size {
     splitter_grab: 7.0,
     timeline_header: 44.0,
     ruler_ticks: 12.0,
+    canvas_ruler: 20.0,
     timeline_row: 26.0,
     timeline_bar: 20.0,
     timeline_labels: 248.0,
@@ -394,6 +400,7 @@ pub(super) const LIGHT_PALETTE: Palette = Palette {
     scrim: rgba(0x101014, 96),
     marquee_fill: rgba(0x0D99FF, 28),
     guide: rgb(0xF0447C),
+    ruler_guide: rgb(0x08A8C0),
     measure: rgb(0xF2742B),
     handle_fill: rgb(0xFFFFFF),
     timeline_outside: rgb(0xF5F5F7),
@@ -492,6 +499,7 @@ pub(super) const DARK_PALETTE: Palette = Palette {
     scrim: rgba(0x000000, 140),
     marquee_fill: rgba(0x0D99FF, 40),
     guide: rgb(0xFF5C93),
+    ruler_guide: rgb(0x3CD6EA),
     measure: rgb(0xFF8E4A),
     handle_fill: rgb(0xFFFFFF),
     timeline_outside: rgb(0x242427),

@@ -36,6 +36,8 @@ pub struct Settings {
     pub layout: LayoutStyle,
     /// The sizes of the resizable panels.
     pub panels: PanelSizes,
+    /// What the canvas shows besides the design.
+    pub view: ViewSettings,
     /// Projects opened or saved lately, the most recent first.
     pub recent: Vec<PathBuf>,
     /// Whether agents outside the app may connect.
@@ -51,11 +53,21 @@ impl Default for Settings {
             theme: ThemeMode::default(),
             layout: LayoutStyle::default(),
             panels: PanelSizes::default(),
+            view: ViewSettings::default(),
             recent: Vec::new(),
             agents: AgentSettings::default(),
             export: ExportChoices::default(),
         }
     }
+}
+
+/// What the canvas shows besides the design, and keeps between runs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ViewSettings {
+    /// Rulers along the top and left edges of the canvas. Off unless turned
+    /// on.
+    pub rulers: bool,
 }
 
 /// Whether agents outside the app (Claude Code, Cursor, the Figma plugin)
@@ -154,6 +166,7 @@ mod tests {
                 timeline: 320.0,
                 chat_open: true,
             },
+            view: ViewSettings { rulers: true },
             recent: vec![PathBuf::from("/projects/teaser.moshi")],
             agents: AgentSettings { serve: false },
             export: ExportChoices {
@@ -163,6 +176,21 @@ mod tests {
         };
         settings.save(&mut storage);
         assert_eq!(Settings::load(Some(&storage)), settings);
+    }
+
+    #[test]
+    fn rulers_are_off_until_turned_on_and_stay_as_left() {
+        assert!(!Settings::default().view.rulers);
+        // Settings saved before there were rulers have none.
+        assert!(!loaded("(theme: Dark)").view.rulers);
+        let mut storage = MemoryStorage::default();
+        let mut settings = Settings::default();
+        settings.view.rulers = true;
+        settings.save(&mut storage);
+        assert!(Settings::load(Some(&storage)).view.rulers);
+        settings.view.rulers = false;
+        settings.save(&mut storage);
+        assert!(!Settings::load(Some(&storage)).view.rulers);
     }
 
     #[test]
