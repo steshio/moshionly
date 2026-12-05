@@ -353,10 +353,17 @@ fn participants<'a>(
     ids: &'a [NodeId],
     what: Arrange,
 ) -> Result<Vec<Part<'a>>, BuildError> {
-    let ids = in_tree_order(document, top_level(document, ids));
     if ids.is_empty() {
         return Err(BuildError::Empty);
     }
+    // Putting several in order looks at the whole document, which one
+    // layer does not need: this is asked of every frame by the menus.
+    let top = top_level(document, ids);
+    let ids = if top.len() > 1 {
+        in_tree_order(document, top)
+    } else {
+        top
+    };
     let mut scenes = HashSet::new();
     let mut parts = Vec::with_capacity(ids.len());
     for id in ids {

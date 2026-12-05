@@ -132,13 +132,20 @@ pub(super) fn enable_arrange_commands(
     let some_locked = ids
         .iter()
         .any(|id| crate::editor::selection::is_held(document, id));
+    // The three rules are asked once each, not once for each command.
+    let verdicts = [Arrange::Align, Arrange::Distribute, Arrange::TidyUp]
+        .map(|what| (what, build::check_arrange(document, ids, what)));
     for id in ARRANGE_COMMANDS {
         let Some(action) = Action::of(id) else {
             continue;
         };
-        let verdict = build::check_arrange(document, ids, action.arrange());
+        let verdict = &verdicts
+            .iter()
+            .find(|(what, _)| *what == action.arrange())
+            .expect("every rule was asked")
+            .1;
         registry.set_enabled(id, verdict.is_ok());
-        let reason = match &verdict {
+        let reason = match verdict {
             Ok(()) => default_reason(action),
             Err(error) => reason(action, error, some_locked),
         };
