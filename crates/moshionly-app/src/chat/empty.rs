@@ -242,8 +242,17 @@ const TEXT_LEFT: f32 = 34.0;
 /// The space at the right of a row, and between its parts.
 const ROW_PAD: f32 = 10.0;
 const ROW_GAP: f32 = 8.0;
-/// The Sign in button.
-const SIGN_IN: Vec2 = Vec2::new(64.0, 22.0);
+/// The Sign in button of a row.
+fn sign_in_button() -> TextButton<'static> {
+    TextButton::new("Sign in").kind(ButtonKind::Secondary)
+}
+
+/// The size the Sign in button is drawn at. The room reserved for it is
+/// exactly this, so the button lines up with the words it sits beside or
+/// under, and with the right end of the row's hairlines.
+fn sign_in_size(ui: &Ui) -> Vec2 {
+    sign_in_button().natural_size(ui)
+}
 /// A row with everything on one line.
 const LINE_H: f32 = 36.0;
 /// Space above and below the words of a stacked row.
@@ -273,9 +282,9 @@ fn signs_in(row: &catalog::NotReady) -> bool {
 }
 
 /// What the button takes of a row's width beside the words.
-fn button_room(row: &catalog::NotReady) -> f32 {
+fn button_room(row: &catalog::NotReady, sign_in: Vec2) -> f32 {
     if signs_in(row) {
-        ROW_GAP + SIGN_IN.x
+        ROW_GAP + sign_in.x
     } else {
         0.0
     }
@@ -288,6 +297,7 @@ fn button_room(row: &catalog::NotReady) -> f32 {
 fn lay_out<'a>(ui: &Ui, rows: &'a [catalog::NotReady], width: f32) -> Vec<Laid<'a>> {
     let theme = Theme::of(ui);
     let c = &theme.color;
+    let sign_in = sign_in_size(ui);
     let widths: Vec<(f32, f32)> = rows
         .iter()
         .map(|row| {
@@ -297,7 +307,7 @@ fn lay_out<'a>(ui: &Ui, rows: &'a [catalog::NotReady], width: f32) -> Vec<Laid<'
         })
         .collect();
     let on_a_line = rows.iter().zip(&widths).all(|(row, (name, reason))| {
-        TEXT_LEFT + name + ROW_GAP + reason + button_room(row) + ROW_PAD <= width
+        TEXT_LEFT + name + ROW_GAP + reason + button_room(row, sign_in) + ROW_PAD <= width
     });
     rows.iter()
         .zip(widths)
@@ -309,16 +319,23 @@ fn lay_out<'a>(ui: &Ui, rows: &'a [catalog::NotReady], width: f32) -> Vec<Laid<'
                     height: LINE_H,
                 };
             }
-            let beside = TEXT_LEFT + name + button_room(row) + ROW_PAD <= width;
+            let beside = TEXT_LEFT + name + button_room(row, sign_in) + ROW_PAD <= width;
             let below = signs_in(row) && !beside;
-            let room = width - TEXT_LEFT - ROW_PAD - if below { 0.0 } else { button_room(row) };
+            let room = width
+                - TEXT_LEFT
+                - ROW_PAD
+                - if below {
+                    0.0
+                } else {
+                    button_room(row, sign_in)
+                };
             let reason = paint::wrapped(ui, row.reason, theme.small(), c.text_secondary, room, 2);
             let words = STACK_PAD + name_height(theme) + reason.size().y;
             if below {
                 Laid {
                     row,
                     shape: Shape::Tall(reason),
-                    height: words + ROW_GAP + SIGN_IN.y + STACK_PAD,
+                    height: words + ROW_GAP + sign_in.y + STACK_PAD,
                 }
             } else {
                 Laid {
@@ -338,7 +355,9 @@ fn paint_row(ui: &Ui, rect: Rect, row: &Laid<'_>) -> Option<Rect> {
     let c = &theme.color;
     let right = rect.right() - ROW_PAD;
     let left = rect.left() + TEXT_LEFT;
-    let centred = |top: f32| Rect::from_min_size(pos2(right - SIGN_IN.x, top), SIGN_IN);
+    let sign_in = sign_in_size(ui);
+    // The button's right edge is the right end of the row's hairlines.
+    let at_right = |top: f32| Rect::from_min_size(pos2(right - sign_in.x, top), sign_in);
     let tile_at = |y: f32| {
         let (provider, name) = (&row.row.provider, &row.row.name);
         tile(ui, pos2(rect.left() + 18.0, y), 16.0, provider, name);
@@ -346,7 +365,7 @@ fn paint_row(ui: &Ui, rect: Rect, row: &Laid<'_>) -> Option<Rect> {
     match &row.shape {
         Shape::Line => {
             tile_at(rect.center().y);
-            let reason_right = right - button_room(row.row);
+            let reason_right = right - button_room(row.row, sign_in);
             let reason = paint::line(ui, row.row.reason, theme.small(), c.text_secondary);
             let reason_left = reason_right - reason.size().x;
             let line = |from: f32, to: f32| {
@@ -367,12 +386,18 @@ fn paint_row(ui: &Ui, rect: Rect, row: &Laid<'_>) -> Option<Rect> {
                 c.text,
             );
             row.signs_in()
-                .then(|| centred(rect.center().y - SIGN_IN.y / 2.0))
+                .then(|| at_right(rect.center().y - sign_in.y / 2.0))
         }
         Shape::Stack(reason) | Shape::Tall(reason) => {
             let name_h = name_height(theme);
             let below = matches!(row.shape, Shape::Tall(_));
-            let room = right - left - if below { 0.0 } else { button_room(row.row) };
+            let room = right
+                - left
+                - if below {
+                    0.0
+                } else {
+                    button_room(row.row, sign_in)
+                };
             let name_top = rect.top() + STACK_PAD;
             tile_at(name_top + name_h / 2.0);
             paint::text_in(
@@ -393,9 +418,10 @@ fn paint_row(ui: &Ui, rect: Rect, row: &Laid<'_>) -> Option<Rect> {
             );
             row.signs_in().then(|| {
                 if below {
-                    Rect::from_min_size(pos2(left, words_bottom + ROW_GAP), SIGN_IN)
+                    // Under the words, from their left edge.
+                    Rect::from_min_size(pos2(left, words_bottom + ROW_GAP), sign_in)
                 } else {
-                    centred(rect.center().y - SIGN_IN.y / 2.0)
+                    at_right(rect.center().y - sign_in.y / 2.0)
                 }
             })
         }
@@ -438,12 +464,7 @@ fn not_ready_list(ui: &mut Ui, rows: &[catalog::NotReady], actions: &mut Vec<Pan
         );
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, label.as_str()));
         if let Some(button) = paint_row(ui, rect, row)
-            && place(
-                ui,
-                button,
-                TextButton::new("Sign in").kind(ButtonKind::Secondary),
-            )
-            .clicked()
+            && place(ui, button, sign_in_button()).clicked()
         {
             actions.push(PanelAction::OpenSettings(Some(row.row.provider.clone())));
         }
@@ -622,6 +643,137 @@ mod tests {
         shapes
     }
 
+    /// The size of the Sign in button.
+    fn sign_in_size_for_test() -> Vec2 {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let mut size = Vec2::ZERO;
+        let output = ctx.run_ui(egui::RawInput::default(), |ui| size = sign_in_size(ui));
+        output.drop_without_applying_deltas();
+        size
+    }
+
+    /// A row of the list as it is drawn: how it is laid out, the boxes of its
+    /// text, the room `paint_row` reserves for its Sign in button and the
+    /// button's box as the real widget draws it there.
+    struct Drawn {
+        shape: &'static str,
+        text: Vec<Rect>,
+        reserved: Option<Rect>,
+        button: Option<Rect>,
+    }
+
+    /// The boxes of all text in `shapes`.
+    fn text_boxes(shape: &egui::Shape, boxes: &mut Vec<Rect>) {
+        match shape {
+            egui::Shape::Text(text) => boxes.push(text.visual_bounding_rect()),
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| text_boxes(shape, boxes)),
+            _ => {}
+        }
+    }
+
+    /// Draws each row of the list in a list `width` wide, at the top left.
+    fn drawn(width: f32) -> Vec<Drawn> {
+        let rows = rows();
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        (0..rows.len())
+            .map(|index| {
+                let mut reserved = None;
+                let mut shape = "";
+                // The row's text and the button are drawn in separate frames,
+                // so the button's label is not counted among the words.
+                let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    let laid = lay_out(ui, &rows, width);
+                    let row = &laid[index];
+                    shape = match row.shape {
+                        Shape::Line => "line",
+                        Shape::Stack(_) => "stack",
+                        Shape::Tall(_) => "tall",
+                    };
+                    let rect = Rect::from_min_size(pos2(0.0, 0.0), Vec2::new(width, row.height));
+                    reserved = paint_row(ui, rect, row);
+                });
+                let mut text = Vec::new();
+                for clipped in &output.shapes {
+                    text_boxes(&clipped.shape, &mut text);
+                }
+                output.drop_without_applying_deltas();
+                // Where the button's box is drawn, which is not always the
+                // whole room it was given.
+                let mut button = None;
+                if let Some(reserved) = reserved {
+                    let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                        place(
+                            ui,
+                            reserved,
+                            TextButton::new("Sign in").kind(ButtonKind::Secondary),
+                        );
+                    });
+                    button = output
+                        .shapes
+                        .iter()
+                        .find_map(|clipped| match &clipped.shape {
+                            egui::Shape::Rect(rect) => Some(rect.rect),
+                            _ => None,
+                        });
+                    output.drop_without_applying_deltas();
+                }
+                Drawn {
+                    shape,
+                    text,
+                    reserved,
+                    button,
+                }
+            })
+            .collect()
+    }
+
+    /// The widths of the list inside the panel at its narrowest, its default
+    /// and a wide one: 200, 320 and 480 points less a gutter of 16 each side.
+    const PANEL_LISTS: [f32; 3] = [168.0, 288.0, 448.0];
+
+    #[test]
+    fn the_sign_in_button_lines_up_with_the_words_and_the_hairlines_it_sits_by() {
+        let mut checked = 0;
+        for width in PANEL_LISTS.into_iter().chain([152.0, 200.0, 272.0, 432.0]) {
+            for row in drawn(width) {
+                let Some(button) = row.button else { continue };
+                checked += 1;
+                let reserved = row.reserved.unwrap();
+                // The button fills the room kept for it, so it is not a few
+                // points inside it.
+                assert!(
+                    (button.width() - reserved.width()).abs() < 0.01,
+                    "{width}: the button {button:?} is narrower than its room {reserved:?}"
+                );
+                if row.shape == "tall" {
+                    // Under the words, from the left edge of the name.
+                    let words_left = row
+                        .text
+                        .iter()
+                        .map(|text| text.left())
+                        .filter(|left| *left > TEXT_LEFT - 4.0)
+                        .fold(f32::INFINITY, f32::min);
+                    assert!(
+                        (button.left() - words_left).abs() < 0.5,
+                        "{width}: the button starts at {} and the words at {words_left}",
+                        button.left()
+                    );
+                } else {
+                    // At the right, where the row's hairlines end.
+                    assert!(
+                        (button.right() - (width - ROW_PAD)).abs() < 0.01,
+                        "{width}: the button ends at {} and the hairlines at {}",
+                        button.right(),
+                        width - ROW_PAD
+                    );
+                }
+            }
+        }
+        assert!(checked >= 14, "{checked} buttons checked");
+    }
+
     #[test]
     fn a_list_wide_enough_keeps_each_row_on_one_line() {
         // The list inside a panel 480 points wide.
@@ -644,7 +796,10 @@ mod tests {
         let shapes: Vec<_> = rows.iter().map(|(shape, _)| *shape).collect();
         assert_eq!(shapes, ["tall", "tall", "stack", "stack", "stack"]);
         // A row with the button below is taller by the button and its gap.
-        assert!(rows[0].1 >= rows[2].1 + SIGN_IN.y, "{rows:?}");
+        assert!(
+            rows[0].1 >= rows[2].1 + sign_in_size_for_test().y,
+            "{rows:?}"
+        );
     }
 
     #[test]
