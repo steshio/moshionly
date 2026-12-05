@@ -711,8 +711,7 @@ const A_SELECTED_LAYER_IS_A_MASK: &str =
     "One of the selected layers is already a mask. Use Remove mask to take it off.";
 
 /// Why Use as mask cannot run for one layer that nothing is in front of.
-const NOTHING_TO_MASK: &str =
-    "Nothing is in front of this layer to mask. Select it with the layers it should mask.";
+const NOTHING_TO_MASK: &str = "Nothing is in front of this layer. The layer furthest back becomes the mask, so select it with the layers in front of it, or send it backward first.";
 
 /// Names the commands that switch something after what they do to the
 /// selection now: "Hide layer" or "Show layer", "Lock scene", "Rename

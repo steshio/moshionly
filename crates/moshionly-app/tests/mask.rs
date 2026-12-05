@@ -257,7 +257,7 @@ fn a_layer_with_nothing_in_front_of_it_cannot_be_a_mask_and_says_why() {
     assert!(
         harness
             .query_by_label(
-                "Nothing is in front of this layer to mask. Select it with the layers it should mask."
+                "Nothing is in front of this layer. The layer furthest back becomes the mask, so select it with the layers in front of it, or send it backward first."
             )
             .is_some(),
         "the reason shows"
