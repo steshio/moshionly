@@ -102,9 +102,11 @@ pub struct InspectorState {
     samples: FontSamples,
     /// Fonts chosen lately, the latest first.
     recent_fonts: Vec<String>,
-    /// The font picker is showing a family on these layers, as an undo
-    /// step that is still open: Enter or a click closes it as one step,
-    /// Escape puts the layers back.
+    /// The font picker is showing a family on the text among these layers,
+    /// as an undo step that is still open: Enter or a click closes it as
+    /// one step, Escape puts the layers back. They are the layers that
+    /// were selected, text or not, so that the selection can be compared
+    /// with them as it is.
     font_preview: Option<Vec<NodeId>>,
     /// Milliseconds between actions added to several layers at once, and
     /// between actions spaced out one after another.
@@ -308,7 +310,9 @@ impl Bind<'_> {
             // An edit begun in a field ends here, as its own step.
             finish_edit(self.state, self.editor);
             self.editor.begin_gesture("Change font");
-            self.state.font_preview = Some(ids.to_vec());
+            // The whole selection, not just the text in it (`ids`): that is
+            // what `end_stale_edit` compares with the selection later.
+            self.state.font_preview = Some(self.editor.selection.ids().to_vec());
         }
         self.apply(
             "Change font",
@@ -703,6 +707,36 @@ mod tests {
         end_stale_edit(&mut state, &mut editor, false);
         assert!(!state.is_previewing_font() && !editor.in_gesture());
         editor.selection.select(first);
+        assert_eq!(text_family(&editor), "Inter");
+    }
+
+    #[test]
+    fn a_font_shown_by_the_picker_stays_while_the_selection_holds_other_layers_too() {
+        // Text and a layer that is not text selected together: the picker
+        // shows the family on the text only, and the selection is the same
+        // one from frame to frame.
+        let mut editor = editor();
+        let mut state = InspectorState::default();
+        let text = moshionly_core::build::default_layer(moshionly_core::NodeType::Text).unwrap();
+        let (text_id, edits) =
+            moshionly_core::build::add_layer(editor.document(), &id("ab"), text).unwrap();
+        editor.apply("Add text", &edits).unwrap();
+        editor.selection.set([text_id.clone(), id("loose")]);
+        let mut out = InspectorOutput::default();
+        Bind {
+            editor: &mut editor,
+            state: &mut state,
+            out: &mut out,
+        }
+        .preview_font(std::slice::from_ref(&text_id), "Lora");
+        end_stale_edit(&mut state, &mut editor, false);
+        assert!(state.is_previewing_font() && editor.in_gesture());
+        assert_eq!(text_family(&editor), "Lora");
+        // Selecting something else still puts it back.
+        editor.selection.select(id("card"));
+        end_stale_edit(&mut state, &mut editor, false);
+        assert!(!state.is_previewing_font() && !editor.in_gesture());
+        editor.selection.select(text_id);
         assert_eq!(text_family(&editor), "Inter");
     }
 

@@ -15,7 +15,13 @@ use moshionly_render::{AssetLoader, FontFamily, FontLibrary, Renderer};
 /// A project with one 800 by 600 scene and a text layer for each of
 /// `layers`: its id, its font family and its weight.
 pub fn project(layers: &[(&str, &str, u16)]) -> SessionHandle {
-    let nodes: Vec<String> = layers
+    SessionHandle::from_document(document(layers, false))
+}
+
+/// The project's document: the scene, the text layers, and with `rect` a
+/// 200 by 100 rectangle named "box" at the bottom of the scene.
+pub fn document(layers: &[(&str, &str, u16)], rect: bool) -> moshionly_core::Document {
+    let mut nodes: Vec<String> = layers
         .iter()
         .enumerate()
         .map(|(n, (id, family, weight))| {
@@ -26,20 +32,37 @@ pub fn project(layers: &[(&str, &str, u16)]) -> SessionHandle {
             )
         })
         .collect();
-    let document = io::parse(&format!(
+    if rect {
+        nodes.push(
+            r##"{"id":"box","parent":"board","index":"z0","type":"rect","name":"box",
+            "x":300,"y":460,"width":200,"height":100,"fill":"#336699"}"##
+                .to_owned(),
+        );
+    }
+    io::parse(&format!(
         r##"{{"format":"moshionly","version":1,"name":"Fonts","nodes":[
         {{"id":"board","parent":null,"index":"a0","type":"artboard","name":"Scene",
          "width":800,"height":600,"fill":"#FFFFFF"}},{}]}}"##,
         nodes.join(",")
     ))
-    .expect("the project parses");
-    SessionHandle::from_document(document)
+    .expect("the project parses")
 }
 
 /// The editor on `layers`, in a 1440 by 900 window.
 pub fn harness(layers: &[(&str, &str, u16)]) -> Harness<'static, Shell> {
+    harness_on(project(layers))
+}
+
+/// The editor on `layers` and a rectangle named "box" (see [`document`]),
+/// in a 1440 by 900 window.
+pub fn harness_with_box(layers: &[(&str, &str, u16)]) -> Harness<'static, Shell> {
+    harness_on(SessionHandle::from_document(document(layers, true)))
+}
+
+/// The editor on `session`, in a 1440 by 900 window.
+pub fn harness_on(session: SessionHandle) -> Harness<'static, Shell> {
     let renderer = Renderer::new(FontLibrary::bundled(), AssetLoader::default());
-    let shell = Shell::headless(Settings::default(), project(layers), renderer);
+    let shell = Shell::headless(Settings::default(), session, renderer);
     let mut harness = Harness::builder()
         .with_size(vec2(1440.0, 900.0))
         .with_step_dt(1.0 / 60.0)

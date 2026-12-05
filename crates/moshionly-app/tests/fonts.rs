@@ -7,7 +7,8 @@ mod font_support;
 use egui::{Key, Modifiers};
 use egui_kittest::kittest::Queryable as _;
 use font_support::{
-    family_of, font_of, harness, open_font_field, press, rows, select, steps, undo_label,
+    family_of, font_of, harness, harness_with_box, open_font_field, press, rows, select, steps,
+    undo_label,
 };
 
 #[test]
@@ -181,4 +182,57 @@ fn the_names_are_drawn_in_their_own_typeface() {
     harness.run_steps(6);
     let pictures = harness.state_mut().inspector_mut().samples_mut().len();
     assert!(pictures >= 1, "the name of Inter was drawn from a picture");
+}
+
+#[test]
+fn the_font_stays_shown_while_a_text_layer_and_another_kind_of_layer_are_selected() {
+    // The Text section is there for a selection that holds text and a
+    // rectangle too, and its font is shown on the text.
+    let mut harness = harness_with_box(&[("a", "Inter", 400)]);
+    select(
+        &mut harness,
+        &["a", "box"],
+        &["Inter", "Lora", "Space Mono"],
+    );
+    open_font_field(&mut harness, "Inter");
+
+    press(&mut harness, Key::ArrowDown);
+    assert_eq!(family_of(&harness, "a"), "Lora");
+    // Frames later nothing has put it back: it is a preview until Enter
+    // or Escape.
+    harness.run_steps(6);
+    assert_eq!(family_of(&harness, "a"), "Lora");
+    assert!(harness.state_mut().inspector_mut().is_previewing_font());
+    assert!(harness.state().editor().in_gesture());
+    harness.get_by_label("Search fonts");
+    press(&mut harness, Key::ArrowDown);
+    assert_eq!(family_of(&harness, "a"), "Space Mono");
+    assert_eq!(steps(&harness), 0);
+
+    // Enter keeps one step for it.
+    press(&mut harness, Key::Enter);
+    assert_eq!(family_of(&harness, "a"), "Space Mono");
+    assert_eq!(undo_label(&harness).as_deref(), Some("Undo Change font"));
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    harness.run();
+    assert_eq!(family_of(&harness, "a"), "Inter");
+    assert_eq!(undo_label(&harness), None);
+}
+
+#[test]
+fn escape_puts_the_text_back_when_another_kind_of_layer_is_selected_with_it() {
+    let mut harness = harness_with_box(&[("a", "Inter", 400)]);
+    select(
+        &mut harness,
+        &["a", "box"],
+        &["Inter", "Lora", "Space Mono"],
+    );
+    open_font_field(&mut harness, "Inter");
+    press(&mut harness, Key::ArrowDown);
+    harness.run_steps(4);
+    assert_eq!(family_of(&harness, "a"), "Lora");
+    press(&mut harness, Key::Escape);
+    assert_eq!(family_of(&harness, "a"), "Inter");
+    assert_eq!(undo_label(&harness), None);
+    assert!(!harness.state().editor().in_gesture());
 }
