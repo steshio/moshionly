@@ -2046,6 +2046,7 @@ fn tool_cursor(tool: Tool) -> CursorIcon {
 
 #[cfg(test)]
 mod tests {
+    use egui::vec2;
     use moshionly_render::AssetLoader;
 
     use super::*;
@@ -2068,6 +2069,40 @@ mod tests {
             .data
             .span()
             .unwrap()
+    }
+
+    #[test]
+    fn zoom_to_fit_with_rulers_on_keeps_the_content_clear_of_the_strips() {
+        let canvas = Rect::from_min_size(pos2(0.0, 0.0), vec2(1400.0, 900.0));
+        let ruler = Theme::light().size.canvas_ruler;
+        // A wide scene fills the room from side to side and a tall one from
+        // top to bottom, so each shows where its edge may start.
+        let wide = Rect::from_min_size(pos2(0.0, 0.0), vec2(4000.0, 100.0));
+        let tall = Rect::from_min_size(pos2(0.0, 0.0), vec2(100.0, 4000.0));
+        let corner = |rulers: bool, world: Rect| {
+            let mut shell = demo_shell();
+            shell.settings.view.rulers = rulers;
+            shell.fit(canvas, world);
+            shell.camera.world_to_screen(canvas, world.min)
+        };
+        let (on, off) = (corner(true, wide), corner(false, wide));
+        assert!(
+            on.x >= canvas.left() + ruler,
+            "{on:?} is under the left ruler"
+        );
+        assert!(
+            (on.x - off.x - ruler).abs() < 0.01,
+            "{on:?} against {off:?}"
+        );
+        let (on, off) = (corner(true, tall), corner(false, tall));
+        assert!(
+            on.y >= canvas.top() + ruler,
+            "{on:?} is under the top ruler"
+        );
+        assert!(
+            (on.y - off.y - ruler).abs() < 0.01,
+            "{on:?} against {off:?}"
+        );
     }
 
     #[test]

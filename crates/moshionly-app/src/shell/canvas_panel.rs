@@ -51,7 +51,26 @@ pub(super) enum CanvasDrag {
     Guide(GuideDrag),
 }
 
+/// The part of the canvas the rulers mark: the box around the selection,
+/// or, while animating (when the selection has no handles), around its
+/// outlines.
+fn ruler_extent(overlays: &Overlays) -> Option<Rect> {
+    overlays
+        .selection
+        .map(|selection| selection.bounds())
+        .or_else(|| union_of(overlays.outlines.iter().copied()))
+}
+
 impl Shell {
+    /// The world point the rulers count from: the top-left corner of the
+    /// scene being worked on.
+    fn ruler_origin(&self) -> Pos2 {
+        self.editor
+            .artboard()
+            .and_then(|id| self.editor.artboard_rect(id))
+            .map_or(Pos2::ZERO, |rect| rect.min)
+    }
+
     /// Draws the canvas and the tool bar over it, and acts on what the
     /// pointer did. Returns the commands of the tool bar's buttons.
     pub(super) fn canvas_panel(
@@ -134,15 +153,8 @@ impl Shell {
         let rulers = Rulers {
             area: clear,
             visible: self.settings.view.rulers,
-            origin: self
-                .editor
-                .artboard()
-                .and_then(|id| self.editor.artboard_rect(id))
-                .map_or(Pos2::ZERO, |rect| rect.min),
-            extent: overlays
-                .selection
-                .map(|selection| selection.bounds())
-                .or_else(|| union_of(overlays.outlines.iter().copied())),
+            origin: self.ruler_origin(),
+            extent: ruler_extent(&overlays),
             guides: &lines,
             editable,
         };
@@ -947,4 +959,79 @@ fn paint_color(paint: &Paint) -> Color32 {
             .map_or(moshionly_core::Color::WHITE, |stop| stop.color),
     };
     Color32::from_rgba_unmultiplied(color.r, color.g, color.b, color.a)
+}
+
+#[cfg(test)]
+mod tests {
+    use egui::pos2;
+    use moshionly_agent::SessionHandle;
+    use moshionly_render::{AssetLoader, FontLibrary, Renderer};
+
+    use super::*;
+    use crate::settings::Settings;
+
+    /// A scene at 0,0 and one far away at 4000,-200, the far one holding
+    /// two layers.
+    fn shell() -> Shell {
+        let document = moshionly_core::io::parse(
+            r##"{"format":"moshionly","version":5,"name":"Rulers","nodes":[
+            {"id":"home","parent":null,"index":"a0","type":"artboard","width":800,"height":600},
+            {"id":"far","parent":null,"index":"a1","type":"artboard","x":4000,"y":-200,
+             "width":800,"height":600},
+            {"id":"one","parent":"far","index":"a0","type":"rect","x":10,"y":20,
+             "width":100,"height":50},
+            {"id":"two","parent":"far","index":"a1","type":"rect","x":300,"y":200,
+             "width":40,"height":40}
+            ]}"##,
+        )
+        .unwrap();
+        let renderer = Renderer::new(FontLibrary::bundled(), AssetLoader::default());
+        let mut shell = Shell::headless(
+            Settings::default(),
+            SessionHandle::from_document(document),
+            renderer,
+        );
+        shell.editor_mut().set_artboard(Some(NodeId::from("far")));
+        shell
+    }
+
+    fn extent(shell: &mut Shell) -> Option<Rect> {
+        ruler_extent(&shell.overlays())
+    }
+
+    #[test]
+    fn the_rulers_count_from_the_corner_of_the_scene_being_worked_on() {
+        let mut shell = shell();
+        assert_eq!(shell.ruler_origin(), pos2(4000.0, -200.0));
+        shell.editor_mut().set_artboard(Some(NodeId::from("home")));
+        assert_eq!(shell.ruler_origin(), pos2(0.0, 0.0));
+        shell.editor_mut().set_artboard(None);
+        assert_eq!(shell.ruler_origin(), Pos2::ZERO, "no scene, no offset");
+    }
+
+    #[test]
+    fn the_rulers_mark_the_selection_whether_it_is_one_layer_several_or_a_scene() {
+        let mut shell = shell();
+        assert_eq!(extent(&mut shell), None, "nothing selected, nothing marked");
+
+        shell.editor_mut().selection.select(NodeId::from("one"));
+        let one = Rect::from_min_max(pos2(4010.0, -180.0), pos2(4110.0, -130.0));
+        assert_eq!(extent(&mut shell), Some(one));
+
+        shell
+            .editor_mut()
+            .selection
+            .set(vec![NodeId::from("one"), NodeId::from("two")]);
+        let both = Rect::from_min_max(pos2(4010.0, -180.0), pos2(4340.0, 40.0));
+        assert_eq!(extent(&mut shell), Some(both));
+        // Animating draws the layers' outlines instead of one box with
+        // handles, and the rulers mark the same part.
+        shell.editor_mut().set_animating(true);
+        assert_eq!(extent(&mut shell), Some(both));
+        shell.editor_mut().set_animating(false);
+
+        shell.editor_mut().selection.select(NodeId::from("far"));
+        let scene = Rect::from_min_max(pos2(4000.0, -200.0), pos2(4800.0, 400.0));
+        assert_eq!(extent(&mut shell), Some(scene));
+    }
 }
