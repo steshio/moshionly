@@ -1603,6 +1603,22 @@ fn dragging_a_marker_moves_its_stop_as_one_step_and_not_past_its_neighbour() {
 }
 
 #[test]
+fn a_marker_held_off_centre_moves_by_the_distance_dragged() {
+    let mut harness = harness_on_the_accent_bar();
+    harness.get_by_label("Add stop").click();
+    harness.run();
+    let width = harness.get_by_label("Gradient bar").rect().width();
+    let marker = harness.get_by_label("Gradient bar stop 2").rect().center();
+    // Held 5 points right of its middle and pulled 20 further right: the
+    // stop does not jump to the pointer first.
+    let from = marker + vec2(5.0, 0.0);
+    drag(&mut harness, from, from + vec2(20.0, 0.0));
+    let offset = gradient_of(&harness, "accent").stops()[1].offset;
+    let expected = 0.5 + f64::from(20.0 / width);
+    assert!((offset - expected).abs() < 0.005, "{offset} not {expected}");
+}
+
+#[test]
 fn rotating_and_flipping_turn_the_gradient_and_its_colours() {
     let mut harness = harness_on_the_accent_bar();
     let first = gradient_of(&harness, "accent").stops()[0].color;

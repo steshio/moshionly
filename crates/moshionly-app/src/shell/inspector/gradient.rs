@@ -492,11 +492,22 @@ fn gradient_bar(
             *selected = n;
             response.request_focus();
         }
+        // Where on the marker it was held: the stop follows the pointer from
+        // there, and does not jump to put its middle under it.
+        let grab_id = marker_id(id, n).with("grab");
+        if response.drag_started() {
+            let held = ui
+                .input(|input| input.pointer.press_origin())
+                .or(response.interact_pointer_pos());
+            let grab = held.map_or(0.0, |held| held.x - x);
+            ui.data_mut(|data| data.insert_temp(grab_id, grab));
+        }
         if response.dragged()
             && let Some(pointer) = response.interact_pointer_pos()
         {
+            let grab = ui.data(|data| data.get_temp::<f32>(grab_id)).unwrap_or(0.0);
             step = Some(Step {
-                op: Op::StopOffset(n, at(pointer.x)),
+                op: Op::StopOffset(n, at(pointer.x - grab)),
                 changed: true,
                 finished: false,
             });
