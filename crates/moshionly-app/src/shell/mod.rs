@@ -1980,6 +1980,8 @@ fn ends_a_canvas_drag(id: CommandId) -> bool {
             | CommandId::Redo
             | CommandId::Cut
             | CommandId::Paste
+            | CommandId::PasteActions
+            | CommandId::PasteEasing
             | CommandId::Duplicate
             | CommandId::Delete
             | CommandId::Group
@@ -2551,6 +2553,38 @@ mod tests {
             "{:?}",
             actions_on(&shell, "dot")
         );
+    }
+
+    #[test]
+    fn pasting_actions_or_easing_ends_a_drag_on_the_timeline() {
+        let ctx = Context::default();
+        for (copy, paste) in [
+            (CommandId::CopyActions, CommandId::PasteActions),
+            (CommandId::CopyEasing, CommandId::PasteEasing),
+        ] {
+            let mut shell = demo_shell();
+            click_bars(&mut shell, &["dotin"]);
+            assert!(shell.run(&ctx, copy));
+            click_bars(&mut shell, &["cardfade"]);
+            shell.timeline_event(TimelineEvent::BarMoved {
+                key: Key::new("cardfade"),
+                start: 100.0,
+                end: 600.0,
+            });
+            assert!(shell.editor().in_gesture());
+            assert!(shell.run(&ctx, paste));
+            assert!(!shell.editor().in_gesture(), "{paste:?}");
+            shell.timeline_event(TimelineEvent::EditFinished);
+            // The paste is a step of its own: one undo leaves the move.
+            let label = shell.editor().undo_label();
+            assert!(label.as_deref().unwrap().starts_with("Undo Paste"));
+            shell.editor_mut().undo().unwrap();
+            assert_eq!(span(&shell, "cardfade"), (100.0, 600.0), "{paste:?}");
+            assert_eq!(
+                shell.editor().undo_label().as_deref(),
+                Some("Undo Move action")
+            );
+        }
     }
 
     #[test]
