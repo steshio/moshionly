@@ -41,6 +41,42 @@ fn created_id(result: &Value, temp: &str) -> String {
 }
 
 #[test]
+fn an_arrow_is_a_path_of_two_anchors_with_an_end_style_as_the_guide_shows() {
+    let tools = demo_tools();
+    let result = apply(
+        &tools,
+        json!([
+            { "op": "add", "temp_id": "arrow", "parent": "scene",
+              "node": { "type": "path", "x": 100, "y": 200, "width": 300, "height": 1,
+                        "path": { "subpaths": [{ "anchors": [{ "point": [0, 0] }, { "point": [1, 0] }] }] },
+                        "stroke": { "width": 4, "end_style": "triangle_arrow" } } },
+        ]),
+    );
+    assert_eq!(result["applied"], 1, "{result}");
+    let arrow = created_id(&result, "arrow");
+    assert_eq!(
+        field(&tools, &arrow, "stroke")["end_style"],
+        "triangle_arrow"
+    );
+    // The end can be changed afterwards, and a name that is not one is refused
+    // with the ones that are.
+    apply(
+        &tools,
+        json!([{ "op": "update", "id": arrow, "set": { "stroke": { "start_style": "circle" } } }]),
+    );
+    assert_eq!(field(&tools, &arrow, "stroke")["start_style"], "circle");
+    assert_eq!(
+        field(&tools, &arrow, "stroke")["end_style"],
+        "triangle_arrow"
+    );
+    let error = refused(
+        &tools,
+        json!([{ "op": "update", "id": arrow, "set": { "stroke": { "end_style": "arrowhead" } } }]),
+    );
+    assert!(error.to_string().contains("triangle_arrow"), "{error}");
+}
+
+#[test]
 fn a_layer_and_its_animation_are_added_through_a_temp_id() {
     let tools = demo_tools();
     let result = apply(

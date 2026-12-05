@@ -39,6 +39,14 @@ outside its clip. An audio item is a timeline row with the same fields and no ta
 with \"parent\" set to the artboard. Bring a file in with import_media, which gives its \
 duration; keep end - start within the duration minus trim_start. Sound goes into mp4, webm and \
 prores exports, and reading video and sound needs ffmpeg on the person's machine.
+- A line or an arrow is a path layer of two anchors with no fill. The anchors are fractions of \
+the layer's box, so a flat arrow 300 px long is add {\"type\":\"path\",\"x\":100,\"y\":200,\"width\":300,\
+\"height\":1,\"path\":{\"subpaths\":[{\"anchors\":[{\"point\":[0,0]},{\"point\":[1,0]}]}]},\
+\"stroke\":{\"width\":4,\"end_style\":\"triangle_arrow\"}}; a slanted one has points [0,0] and [1,1] \
+in a box as wide and as high as the line is. The stroke's start_style and end_style (none, \
+line_arrow, triangle_arrow, reversed_triangle, circle, square, diamond) put an arrowhead or a \
+marker on each end of an open path, four times the stroke's width and in its colour. \
+Lottie draws them as small shapes.
 - Effects are optional fields of any layer but an artboard: blur, shadow, glow (a soft halo \
 behind it: color, radius, spread), noise (film grain: amount 0 to 1, size of a grain, and \
 animated, which makes the grain change every frame unless false) and directional_blur (a smear \
@@ -243,6 +251,8 @@ mod tests {
             "glow",
             "noise",
             "directional_blur",
+            "end_style",
+            "triangle_arrow",
             "Be brief",
         ] {
             assert!(GUIDE.contains(topic), "the guide does not mention {topic}");

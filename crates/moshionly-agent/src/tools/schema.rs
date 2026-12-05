@@ -383,6 +383,14 @@ mod tests {
     }
 
     #[test]
+    fn the_schema_says_how_to_end_a_line_with_an_arrow() {
+        let text = call_text(&demo_tools(), "get_schema", json!({ "type": "path" }));
+        for expected in ["start_style", "end_style", "triangle_arrow", "line_arrow"] {
+            assert!(text.contains(expected), "no {expected} in:\n{text}");
+        }
+    }
+
+    #[test]
     fn the_formal_schema_is_available() {
         let schema = call(
             &demo_tools(),
