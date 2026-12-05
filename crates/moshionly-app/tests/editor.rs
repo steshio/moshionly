@@ -1371,6 +1371,13 @@ fn harness_on_the_accent_bar() -> Harness<'static, Shell> {
     harness
 }
 
+/// `width` and `height` of a layer, as the document has them.
+fn size_of(harness: &Harness<'_, Shell>, id: &str) -> (f64, f64) {
+    let document = harness.state().editor().document().clone();
+    let layer = document.get(&NodeId::from(id)).unwrap().layer().unwrap();
+    (layer.width, layer.height)
+}
+
 /// The point at `offset` (0 to 1) along the gradient bar, on screen.
 fn on_the_bar(harness: &Harness<'_, Shell>, offset: f32) -> Pos2 {
     let bar = harness.get_by_label("Gradient bar").rect();
@@ -1596,6 +1603,89 @@ fn changing_the_kind_keeps_the_colours_and_the_direction() {
     let (start, end) = gradient_line(&gradient_of(&harness, "accent"));
     assert!((start[0] - 0.5).abs() < 1e-3 && (end[0] - 0.5).abs() < 1e-3);
     assert!(start[1] < end[1]);
+}
+
+/// Where the demo's accent bar has the end of its gradient on screen: the
+/// bar is 600 wide at the card's origin, and its gradient runs along the
+/// middle of it.
+fn accent_end(harness: &Harness<'_, Shell>, offset: f32) -> Pos2 {
+    screen(harness, pos2(240.0 + 600.0 * offset, 346.0))
+}
+
+#[test]
+fn dragging_a_gradients_end_on_the_canvas_changes_the_gradient_not_the_layer() {
+    let mut harness = harness_on_the_accent_bar();
+    let width = size_of(&harness, "accent").0;
+    // The end sits on the bar's right edge, where the box would resize.
+    let (from, to) = (accent_end(&harness, 1.0), accent_end(&harness, 0.5));
+    drag(&mut harness, from, to);
+    let (start, end) = gradient_line(&gradient_of(&harness, "accent"));
+    assert_eq!(start, [0.0, 0.5]);
+    assert!(
+        (end[0] - 0.5).abs() < 0.02 && (end[1] - 0.5).abs() < 0.1,
+        "{end:?}"
+    );
+    assert_eq!(
+        size_of(&harness, "accent").0,
+        width,
+        "the layer did not resize"
+    );
+    // One undo step for the whole drag.
+    assert_eq!(
+        harness.state().editor().undo_label().as_deref(),
+        Some("Undo Change fill")
+    );
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    harness.run();
+    assert_eq!(
+        gradient_line(&gradient_of(&harness, "accent")),
+        ([0.0, 0.5], [1.0, 0.5])
+    );
+    // The field shows the new direction while it is dragged, and again after.
+    assert_eq!(
+        field(&harness, "Gradient angle")
+            .accesskit_node()
+            .numeric_value(),
+        Some(0.0)
+    );
+}
+
+#[test]
+fn shift_holds_a_dragged_gradient_to_45_degrees() {
+    let mut harness = harness_on_the_accent_bar();
+    let from = accent_end(&harness, 1.0);
+    // Pulled out to a slant of about 40° from the start.
+    let to = accent_end(&harness, 0.0) + vec2(60.0, 50.0);
+    harness.event(egui::Event::ModifiersChanged(Modifiers::SHIFT));
+    drag(&mut harness, from, to);
+    harness.event(egui::Event::ModifiersChanged(Modifiers::NONE));
+    harness.run();
+    let gradient = gradient_of(&harness, "accent");
+    let angle = moshionly_app::editor::gradient::angle(&gradient, (600.0, 12.0));
+    assert!((angle - 45.0).abs() < 0.5, "{angle}");
+    // Without Shift the same drag keeps the slant it was given.
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    harness.run();
+    drag(&mut harness, from, to);
+    let gradient = gradient_of(&harness, "accent");
+    let angle = moshionly_app::editor::gradient::angle(&gradient, (600.0, 12.0));
+    assert!((angle - 45.0).abs() > 2.0, "{angle}");
+}
+
+#[test]
+fn the_gradients_handles_go_when_its_section_is_closed() {
+    let mut harness = harness_on_the_accent_bar();
+    harness.state_mut().inspector_mut().set_fill_open(false);
+    harness.run();
+    let width = size_of(&harness, "accent").0;
+    // The same drag now takes hold of the box's edge and resizes the bar.
+    let (from, to) = (accent_end(&harness, 1.0), accent_end(&harness, 0.5));
+    drag(&mut harness, from, to);
+    assert_eq!(
+        gradient_line(&gradient_of(&harness, "accent")),
+        ([0.0, 0.5], [1.0, 0.5])
+    );
+    assert!(size_of(&harness, "accent").0 < width);
 }
 
 #[test]

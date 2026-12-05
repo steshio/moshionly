@@ -9,11 +9,17 @@
 //!
 //! Angles are in degrees, clockwise from pointing right, as in a document.
 
-use moshionly_core::Color;
+use egui::{Color32, Pos2, vec2};
 use moshionly_core::model::{Gradient, GradientStop, LinearGradient, Paint, RadialGradient};
+use moshionly_core::{Color, EditError, Node, NodeId, NodeType, schema};
 
-use super::{inspect::tidy, transform::normal_angle};
-use crate::viewport::GradientHandle;
+use super::{
+    Editor,
+    inspect::{Shared, set_all, shared, tidy},
+    selection,
+    transform::normal_angle,
+};
+use crate::viewport::{GradientHandle, GradientHandles, OrientedBox};
 
 /// The width and height of a layer's box, in pixels.
 pub type Size = (f64, f64);
@@ -400,8 +406,183 @@ pub fn dragged(
     }
 }
 
+/// Points round the ellipse of a radial gradient, as points of the unit
+/// square, `count` of them.
+pub fn ellipse_points(gradient: &RadialGradient, size: Size, count: usize) -> Vec<[f64; 2]> {
+    let (sin, cos) = gradient.rotation.to_radians().sin_cos();
+    let (across, down) = (gradient.radius[0] * size.0, gradient.radius[1] * size.1);
+    (0..count)
+        .map(|n| {
+            let (s, c) = (std::f64::consts::TAU * n as f64 / count as f64).sin_cos();
+            let (x, y) = (across * c, down * s);
+            let [dx, dy] = unit((x * cos - y * sin, x * sin + y * cos), size);
+            [gradient.center[0] + dx, gradient.center[1] + dy]
+        })
+        .collect()
+}
+
+/// Whether the node has a fill that a gradient can be: any layer that has
+/// one, but not a scene, whose background is not edited here.
+fn has_fill(node: &Node) -> bool {
+    node.node_type() != NodeType::Artboard
+        && schema::field_names(node.node_type())
+            .iter()
+            .any(|name| name == "fill")
+}
+
+/// A drag of one of a gradient's handles on the canvas, as it began.
+#[derive(Clone, Debug)]
+pub struct GradientDrag {
+    /// The layers that have the gradient.
+    ids: Vec<NodeId>,
+    /// The handle being dragged.
+    handle: GradientHandle,
+    /// The gradient before the drag.
+    gradient: Gradient,
+    /// The box the gradient is in, on the canvas, before the drag.
+    frame: OrientedBox,
+}
+
+/// The first stop's colour as the canvas paints it, and the last's.
+fn shown(color: Color) -> Color32 {
+    Color32::from_rgba_unmultiplied(color.r, color.g, color.b, color.a)
+}
+
+impl Editor {
+    /// The gradient that all the selected layers that have a fill have, and
+    /// which layers those are, when they share one and none is locked.
+    fn shared_gradient(&self) -> Option<(Vec<NodeId>, Gradient)> {
+        let document = &self.document;
+        let ids: Vec<NodeId> = self
+            .selection
+            .ids()
+            .iter()
+            .filter(|id| document.get(id).is_some_and(has_fill))
+            .cloned()
+            .collect();
+        if ids.iter().any(|id| selection::is_held(document, id)) {
+            return None;
+        }
+        let fills = shared(
+            ids.iter()
+                .map(|id| document.get(id).and_then(|node| node.data.fill().cloned())),
+        );
+        let Some(Shared::Same(Some(Paint::Gradient(gradient)))) = fills else {
+            return None;
+        };
+        Some((ids, gradient))
+    }
+
+    /// The layer whose box the gradient's handles are drawn on: the first
+    /// of `ids` that is drawn, and its box on the canvas.
+    fn gradient_frame(&mut self, ids: &[NodeId]) -> Option<OrientedBox> {
+        let id = ids
+            .iter()
+            .find(|id| !selection::is_hidden(&self.document, id))?;
+        self.box_of(id)
+    }
+
+    /// The handles of the gradient the selected layers share, to draw on the
+    /// canvas and to drag, or `None` when they do not share one or the
+    /// canvas shows the playhead's moment rather than the design at rest.
+    pub fn gradient_handles(&mut self) -> Option<GradientHandles> {
+        if self.is_animating() {
+            return None;
+        }
+        let (ids, gradient) = self.shared_gradient()?;
+        let frame = self.gradient_frame(&ids)?;
+        let size = (f64::from(frame.size.x), f64::from(frame.size.y));
+        let world = |point: [f64; 2]| {
+            frame.point(vec2(
+                2.0 * point[0] as f32 - 1.0,
+                2.0 * point[1] as f32 - 1.0,
+            ))
+        };
+        let stops = gradient.stops();
+        let (first, last) = (stops.first()?.color, stops.last()?.color);
+        let points = handle_points(&gradient, size);
+        let colored: Vec<(GradientHandle, Pos2, Color32)> = points
+            .iter()
+            .map(|(handle, at)| {
+                let color = match handle {
+                    GradientHandle::Start | GradientHandle::Center => first,
+                    _ => last,
+                };
+                (*handle, world(*at), shown(color))
+            })
+            .collect();
+        let (lines, ellipse) = match &gradient {
+            Gradient::LinearGradient(_) => (vec![[colored[0].1, colored[1].1]], Vec::new()),
+            Gradient::RadialGradient(radial) => (
+                vec![[colored[0].1, colored[1].1], [colored[0].1, colored[2].1]],
+                ellipse_points(radial, size, 64)
+                    .into_iter()
+                    .map(world)
+                    .collect(),
+            ),
+        };
+        Some(GradientHandles {
+            points: colored,
+            lines,
+            ellipse,
+        })
+    }
+
+    /// Starts dragging `handle` of the selected layers' gradient. Opens the
+    /// gesture, so the drag is one undo step.
+    pub fn begin_gradient_drag(&mut self, handle: GradientHandle) -> Option<GradientDrag> {
+        let (ids, gradient) = self.shared_gradient()?;
+        let frame = self.gradient_frame(&ids)?;
+        self.begin_gesture("Change fill");
+        Some(GradientDrag {
+            ids,
+            handle,
+            gradient,
+            frame,
+        })
+    }
+
+    /// Applies one step of a drag with the pointer at `world`. With `snap`
+    /// (Shift) a line, or the turn of an ellipse, goes to the nearest
+    /// multiple of 45°. Each step is worked out from where the drag began,
+    /// so a drag never drifts.
+    pub fn drag_gradient(
+        &mut self,
+        drag: &GradientDrag,
+        world: Pos2,
+        snap: bool,
+    ) -> Result<(), EditError> {
+        let size = drag.frame.size;
+        let local = drag.frame.to_local(world);
+        let to = (
+            f64::from(local.x + size.x / 2.0),
+            f64::from(local.y + size.y / 2.0),
+        );
+        let gradient = dragged(
+            &drag.gradient,
+            drag.handle,
+            to,
+            (f64::from(size.x), f64::from(size.y)),
+            snap,
+        );
+        let value = serde_json::to_value(Paint::Gradient(gradient)).unwrap_or_default();
+        self.apply("Change fill", &set_all(&drag.ids, "fill", value))
+            .map(|_| ())
+    }
+
+    /// Ends a drag: whatever it changed is one undo step.
+    pub fn end_gradient_drag(&mut self) {
+        self.commit_gesture();
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use egui::pos2;
+    use moshionly_agent::{Session, SessionHandle};
+    use moshionly_core::io;
+    use moshionly_render::{AssetLoader, FontLibrary, Renderer};
+
     use super::*;
 
     const BLACK: Color = Color::BLACK;
@@ -743,5 +924,204 @@ mod tests {
         let blue = with_stop_color(&gradient, 1, Color::rgb(0, 0, 255));
         assert_eq!(blue.stops()[1].color, Color::rgb(0, 0, 255));
         assert_eq!(blue.stops()[0].color, BLACK);
+    }
+
+    /// A wide rect, the same turned a quarter, a solid one, a round one with
+    /// a radial gradient and a locked one with a gradient.
+    fn editor() -> Editor {
+        let linear = r##"{"type":"linear_gradient","stops":[{"offset":0,"color":"#000000"},{"offset":1,"color":"#FFFFFF"}]}"##;
+        let radial = r##"{"type":"radial_gradient","stops":[{"offset":0,"color":"#FFFFFF"},{"offset":1,"color":"#000000"}]}"##;
+        let document = io::parse(&format!(
+            r##"{{"format":"moshionly","version":1,"name":"Test","nodes":[
+            {{"id":"ab","parent":null,"index":"a0","type":"artboard","width":1000,"height":1000,"fill":"#FFFFFF"}},
+            {{"id":"wide","parent":"ab","index":"a0","type":"rect","x":100,"y":200,"width":200,"height":100,"fill":{linear}}},
+            {{"id":"turned","parent":"ab","index":"a1","type":"rect","x":600,"y":600,"width":200,"height":100,"rotation":90,"fill":{linear}}},
+            {{"id":"flat","parent":"ab","index":"a2","type":"rect","x":0,"y":0,"width":50,"height":50,"fill":"#FF0000"}},
+            {{"id":"round","parent":"ab","index":"a3","type":"ellipse","x":400,"y":0,"width":100,"height":100,"fill":{radial}}},
+            {{"id":"held","parent":"ab","index":"a4","type":"rect","x":0,"y":500,"width":50,"height":50,"locked":true,"fill":{linear}}}
+            ]}}"##
+        ))
+        .unwrap();
+        Editor::new(
+            SessionHandle::new(Session::new(document)),
+            Renderer::new(FontLibrary::bundled(), AssetLoader::default()),
+        )
+    }
+
+    fn id(text: &str) -> NodeId {
+        NodeId::from(text)
+    }
+
+    fn gradient_of(editor: &Editor, name: &str) -> Gradient {
+        match editor
+            .document()
+            .get(&id(name))
+            .and_then(|node| node.data.fill().cloned())
+        {
+            Some(Paint::Gradient(gradient)) => gradient,
+            other => panic!("{name} has a gradient, not {other:?}"),
+        }
+    }
+
+    fn near(a: Pos2, b: Pos2) -> bool {
+        (a - b).length() < 0.05
+    }
+
+    #[test]
+    fn a_linear_gradient_has_a_handle_at_each_end_on_the_canvas() {
+        let mut editor = editor();
+        assert!(editor.gradient_handles().is_none(), "nothing is selected");
+        editor.selection.select(id("wide"));
+        let handles = editor.gradient_handles().unwrap();
+        let [(start, at_start, _), (end, at_end, _)] = handles.points[..] else {
+            panic!("two points: {:?}", handles.points);
+        };
+        assert_eq!((start, end), (GradientHandle::Start, GradientHandle::End));
+        // The middle of the top edge and of the bottom edge of the box.
+        assert!(near(at_start, pos2(200.0, 200.0)), "{at_start:?}");
+        assert!(near(at_end, pos2(200.0, 300.0)), "{at_end:?}");
+        assert_eq!(handles.lines, [[at_start, at_end]]);
+        // Their colours are the first and the last stop's.
+        assert_eq!(handles.points[0].2, Color32::BLACK);
+        assert_eq!(handles.points[1].2, Color32::WHITE);
+        // On a turned layer they turn with it.
+        editor.selection.select(id("turned"));
+        let handles = editor.gradient_handles().unwrap();
+        assert!(near(handles.points[0].1, pos2(750.0, 650.0)));
+        assert!(near(handles.points[1].1, pos2(650.0, 650.0)));
+    }
+
+    #[test]
+    fn a_radial_gradient_has_a_centre_two_radii_and_an_ellipse() {
+        let mut editor = editor();
+        editor.selection.select(id("round"));
+        let handles = editor.gradient_handles().unwrap();
+        let kinds: Vec<_> = handles.points.iter().map(|(handle, ..)| *handle).collect();
+        assert_eq!(
+            kinds,
+            [
+                GradientHandle::Center,
+                GradientHandle::RadiusX,
+                GradientHandle::RadiusY
+            ]
+        );
+        assert!(near(handles.points[0].1, pos2(450.0, 50.0)));
+        assert!(near(handles.points[1].1, pos2(500.0, 50.0)));
+        assert!(near(handles.points[2].1, pos2(450.0, 100.0)));
+        assert_eq!(handles.lines.len(), 2);
+        // The ellipse touches the box: its top is the top of the box.
+        assert!(handles.ellipse.len() >= 16);
+        assert!(handles.ellipse.iter().all(|p| p.x >= 399.9 && p.x <= 500.1));
+        assert!(handles.ellipse.iter().any(|p| near(*p, pos2(450.0, 100.0))));
+    }
+
+    #[test]
+    fn only_a_gradient_that_the_selection_shares_has_handles() {
+        let mut editor = editor();
+        editor.selection.select(id("flat"));
+        assert!(editor.gradient_handles().is_none(), "a colour has none");
+        editor.selection.select(id("held"));
+        assert!(
+            editor.gradient_handles().is_none(),
+            "a locked layer is left alone"
+        );
+        editor.selection.set([id("wide"), id("turned")]);
+        assert!(editor.gradient_handles().is_some(), "the same gradient");
+        editor.selection.set([id("wide"), id("round")]);
+        assert!(editor.gradient_handles().is_none(), "different gradients");
+        editor.selection.set([id("wide"), id("flat")]);
+        assert!(
+            editor.gradient_handles().is_none(),
+            "a colour and a gradient"
+        );
+        editor.selection.select(id("ab"));
+        assert!(editor.gradient_handles().is_none(), "a scene's background");
+        // The playhead's moment is not the design at rest.
+        editor.selection.select(id("wide"));
+        editor.set_animating(true);
+        assert!(editor.gradient_handles().is_none());
+    }
+
+    #[test]
+    fn a_handle_dragged_is_one_undo_step() {
+        let mut editor = editor();
+        editor.selection.select(id("wide"));
+        let drag = editor.begin_gradient_drag(GradientHandle::End).unwrap();
+        for to in [pos2(210.0, 280.0), pos2(250.0, 260.0), pos2(300.0, 250.0)] {
+            editor.drag_gradient(&drag, to, false).unwrap();
+        }
+        editor.end_gradient_drag();
+        // The middle of the box's right edge.
+        let Gradient::LinearGradient(line) = gradient_of(&editor, "wide") else {
+            panic!("a linear gradient");
+        };
+        assert_eq!((line.start, line.end), ([0.5, 0.0], [1.0, 0.5]));
+        assert_eq!(editor.undo_label().as_deref(), Some("Undo Change fill"));
+        editor.undo().unwrap();
+        let Gradient::LinearGradient(line) = gradient_of(&editor, "wide") else {
+            panic!("a linear gradient");
+        };
+        assert_eq!((line.start, line.end), ([0.5, 0.0], [0.5, 1.0]));
+        assert_eq!(editor.undo_label(), None, "one step, not three");
+    }
+
+    #[test]
+    fn a_handle_pressed_and_let_go_without_moving_leaves_no_step() {
+        let mut editor = editor();
+        editor.selection.select(id("wide"));
+        editor.begin_gradient_drag(GradientHandle::Start).unwrap();
+        editor.end_gradient_drag();
+        assert_eq!(editor.undo_label(), None);
+    }
+
+    #[test]
+    fn dragging_on_a_turned_layer_follows_the_layer() {
+        let mut editor = editor();
+        editor.selection.select(id("turned"));
+        let drag = editor.begin_gradient_drag(GradientHandle::End).unwrap();
+        // Straight below the layer's centre is, in the layer's own terms, along
+        // its box to the right: a quarter turn changes which way is which.
+        editor
+            .drag_gradient(&drag, pos2(700.0, 700.0), false)
+            .unwrap();
+        editor.end_gradient_drag();
+        let Gradient::LinearGradient(line) = gradient_of(&editor, "turned") else {
+            panic!("a linear gradient");
+        };
+        assert_eq!(line.end, [0.75, 0.5]);
+        assert_eq!(line.start, [0.5, 0.0]);
+    }
+
+    #[test]
+    fn layers_that_share_a_gradient_are_dragged_together() {
+        let mut editor = editor();
+        editor.selection.set([id("wide"), id("turned")]);
+        let drag = editor.begin_gradient_drag(GradientHandle::Start).unwrap();
+        // The handle is on the first layer's box: its top-left corner.
+        editor
+            .drag_gradient(&drag, pos2(100.0, 200.0), false)
+            .unwrap();
+        editor.end_gradient_drag();
+        for name in ["wide", "turned"] {
+            let Gradient::LinearGradient(line) = gradient_of(&editor, name) else {
+                panic!("a linear gradient");
+            };
+            assert_eq!(line.start, [0.0, 0.0], "{name}");
+        }
+        assert_eq!(editor.undo_label().as_deref(), Some("Undo Change fill"));
+        editor.undo().unwrap();
+        assert_eq!(editor.undo_label(), None, "both in one step");
+    }
+
+    #[test]
+    fn a_stop_dragged_on_a_layer_is_not_a_handle_it_has() {
+        let mut editor = editor();
+        editor.selection.select(id("round"));
+        let drag = editor.begin_gradient_drag(GradientHandle::End).unwrap();
+        editor
+            .drag_gradient(&drag, pos2(450.0, 80.0), false)
+            .unwrap();
+        editor.end_gradient_drag();
+        assert_eq!(editor.undo_label(), None, "the gradient has no such handle");
     }
 }

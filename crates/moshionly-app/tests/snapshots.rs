@@ -26,7 +26,10 @@ use moshionly_app::{
     shell::{InspectorTab, LayersTab, LayoutStyle, Shell},
     theme::{Theme, icons},
     timeline::{Timeline, TimelineState},
-    viewport::{Artboard, Camera, Measurement, OrientedBox, Overlays, PenOverlay, Viewport},
+    viewport::{
+        Artboard, Camera, GradientHandle, GradientHandles, Measurement, OrientedBox, Overlays,
+        PenOverlay, Viewport,
+    },
     widgets::*,
 };
 
@@ -1198,6 +1201,22 @@ fn viewport() {
                     closing: false,
                 }),
                 editing: None,
+                gradient: Some(GradientHandles {
+                    points: vec![
+                        (
+                            GradientHandle::Start,
+                            egui::pos2(380.0, 230.0),
+                            egui::Color32::from_rgb(0xFF, 0xB5, 0x47),
+                        ),
+                        (
+                            GradientHandle::End,
+                            egui::pos2(800.0, 450.0),
+                            egui::Color32::from_rgb(0x7B, 0x61, 0xFF),
+                        ),
+                    ],
+                    lines: vec![[egui::pos2(380.0, 230.0), egui::pos2(800.0, 450.0)]],
+                    ellipse: Vec::new(),
+                }),
                 paths: vec![(
                     (0..=24)
                         .map(|n| {

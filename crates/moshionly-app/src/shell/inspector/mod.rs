@@ -104,6 +104,17 @@ pub struct InspectorState {
 }
 
 impl InspectorState {
+    /// Whether the Fill section is open: the canvas shows the handles of a
+    /// gradient while it is.
+    pub fn fill_open(&self) -> bool {
+        self.open.fill
+    }
+
+    /// Opens or closes the Fill section.
+    pub fn set_fill_open(&mut self, open: bool) {
+        self.open.fill = open;
+    }
+
     /// Milliseconds between actions spaced out one after another.
     pub fn stagger(&self) -> f64 {
         self.stagger

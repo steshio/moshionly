@@ -197,6 +197,8 @@ pub enum Handle {
     Resize(Anchor),
     /// Rotate by dragging from just outside a corner.
     Rotate(Anchor),
+    /// Move a point of the gradient being edited.
+    Gradient(GradientHandle),
 }
 
 /// The sizes that decide what counts as grabbing a handle, in screen points.
@@ -270,13 +272,30 @@ pub fn hit_handle(
         .map(|(anchor, _)| Handle::Rotate(anchor))
 }
 
+/// The point of a gradient under `pointer`: the nearest of `points` that is
+/// within `reach`, all in screen coordinates.
+pub fn hit_gradient(
+    points: &[(GradientHandle, Pos2)],
+    pointer: Pos2,
+    reach: f32,
+) -> Option<GradientHandle> {
+    points
+        .iter()
+        .map(|(handle, at)| (*handle, at.distance(pointer)))
+        .filter(|(_, distance)| *distance <= reach)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(handle, _)| handle)
+}
+
 /// The pointer shape for a handle of a box rotated by `rotation` degrees.
 ///
 /// Resize arrows follow the box as it turns. There is no system pointer for
 /// rotation, so that case returns `None` and the viewport draws its own.
 pub fn handle_cursor(handle: Handle, rotation: f32) -> Option<CursorIcon> {
-    let Handle::Resize(anchor) = handle else {
-        return None;
+    let anchor = match handle {
+        Handle::Resize(anchor) => anchor,
+        Handle::Rotate(_) => return None,
+        Handle::Gradient(_) => return Some(CursorIcon::Crosshair),
     };
     let unit = anchor.unit();
     let angle = unit.y.atan2(unit.x).to_degrees() + rotation;
@@ -471,6 +490,24 @@ mod tests {
         assert_eq!(cursor(Anchor::Right, -45.0), Some(ResizeNeSw));
         assert_eq!(cursor(Anchor::Right, 720.0 + 10.0), Some(ResizeHorizontal));
         assert_eq!(handle_cursor(Handle::Rotate(Anchor::TopLeft), 0.0), None);
+    }
+
+    #[test]
+    fn the_nearest_gradient_point_in_reach_is_grabbed() {
+        let points = [
+            (GradientHandle::Start, pos2(100.0, 100.0)),
+            (GradientHandle::End, pos2(108.0, 100.0)),
+        ];
+        let hit = |at| hit_gradient(&points, at, 7.0);
+        assert_eq!(hit(pos2(101.0, 100.0)), Some(GradientHandle::Start));
+        // Between two, the nearer; out of reach of both, none.
+        assert_eq!(hit(pos2(105.0, 100.0)), Some(GradientHandle::End));
+        assert_eq!(hit(pos2(100.0, 108.0)), None);
+        assert_eq!(hit_gradient(&[], pos2(0.0, 0.0), 7.0), None);
+        assert_eq!(
+            handle_cursor(Handle::Gradient(GradientHandle::End), 30.0),
+            Some(CursorIcon::Crosshair)
+        );
     }
 
     #[test]
