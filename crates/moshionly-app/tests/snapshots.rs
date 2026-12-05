@@ -1961,3 +1961,68 @@ fn canvas_menu_arrange() {
         ]
     });
 }
+
+/// The main menu on its Arrange page, three layers of the card selected,
+/// the pointer on the longest line: the lines of the page are as wide as
+/// each other, so the hover colour and the column of shortcuts end at the
+/// same edge.
+#[test]
+fn main_menu_arrange() {
+    use egui_kittest::kittest::Queryable as _;
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1440.0, 900.0);
+    for variant in Variant::ALL {
+        let mut shell = demo_shell();
+        shell.editor_mut().selection.set(
+            ["title", "raised", "dot"]
+                .map(moshionly_core::NodeId::from)
+                .to_vec(),
+        );
+        let mut harness = interactive_with(size, variant, shell);
+        harness.get_by_label_contains("Main menu:").click();
+        harness.run_steps(6);
+        let arrange = harness.get_by_label("Arrange").rect().center();
+        harness.hover_at(arrange);
+        harness.run_steps(6);
+        // The line in the menu, not the button of the same name in the tab.
+        let nearest = |harness: &egui_kittest::Harness<'_, Shell>, label: &str| {
+            harness
+                .get_all_by_label(label)
+                .min_by(|a, b| {
+                    let distance =
+                        |node: &egui_kittest::Node<'_>| node.rect().center().distance(arrange);
+                    distance(a).total_cmp(&distance(b))
+                })
+                .unwrap_or_else(|| panic!("no line called {label}"))
+                .rect()
+        };
+        // The pointer rests on the line for a moment, not long enough for
+        // its tooltip, which would cover the lines under it.
+        let line = nearest(&harness, "Distribute horizontal spacing").center();
+        harness.hover_at(line);
+        harness.run_steps(6);
+        let mut area = nearest(&harness, "File")
+            .union(nearest(&harness, "Tools"))
+            .union(nearest(&harness, "Align left"))
+            .union(nearest(&harness, "Tidy up"))
+            .expand(28.0);
+        // The menu is as tall as its longest page.
+        area.max.y += 160.0;
+        let image = harness.render().expect("render snapshot");
+        assert_rendered(&image, size, variant);
+        let ppp = variant.pixels_per_point;
+        let crop = image::imageops::crop_imm(
+            &image,
+            (area.left().max(0.0) * ppp) as u32,
+            (area.top().max(0.0) * ppp) as u32,
+            (area.width().min(size.x - area.left().max(0.0)) * ppp) as u32,
+            (area.height().min(size.y - area.top().max(0.0)) * ppp) as u32,
+        )
+        .to_image();
+        let path = common::output_dir().join(format!("main-menu-arrange-{}.png", variant.suffix()));
+        crop.save(&path).expect("write snapshot");
+        println!("wrote {}", path.display());
+    }
+}
