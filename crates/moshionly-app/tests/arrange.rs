@@ -562,6 +562,15 @@ fn text_that_hugs_its_words_lines_up_by_the_words_it_shows() {
         .selection
         .set([title.clone(), raised.clone()]);
     harness.run_steps(4);
+    // The demo has no history, so what is undone below is all of it.
+    assert_eq!(undo_label(&harness), None);
+    // What is stored for a text: where it is and the box it has.
+    let stored = |harness: &Harness<'_, Shell>, id: &NodeId| {
+        let document = harness.state().editor().document().clone();
+        let layer = document.get(id).unwrap().layer().unwrap();
+        (layer.x, layer.y, layer.width, layer.height)
+    };
+    let before = (stored(&harness, &title), stored(&harness, &raised));
     run_command(&mut harness, CommandId::AlignRight);
     // Whatever width the words have, the right edges of what is drawn meet.
     let editor = harness.state_mut().editor_mut();
@@ -572,7 +581,21 @@ fn text_that_hugs_its_words_lines_up_by_the_words_it_shows() {
     let (a, b) = (right(editor, &title), right(editor, &raised));
     assert!((a - b).abs() < 0.02, "the right edges are {a} and {b}");
     assert_eq!(undo_label(&harness).as_deref(), Some("Undo Align right"));
-    // The settling and the move are one step.
+    // The step did both: the words were given the box they are drawn in,
+    // and a layer moved.
+    let after = (stored(&harness, &title), stored(&harness, &raised));
+    assert_ne!(
+        (after.0.2, after.0.3),
+        (before.0.2, before.0.3),
+        "the title was given its box"
+    );
+    assert_ne!(after.1.0, before.1.0, "the other text moved");
+    // The settling and the move are one step: one undo takes back both, and
+    // leaves nothing to undo.
     press(&mut harness, Modifiers::COMMAND, Key::Z);
-    assert_ne!(undo_label(&harness).as_deref(), Some("Undo Align right"));
+    assert_eq!(undo_label(&harness), None);
+    assert_eq!(
+        (stored(&harness, &title), stored(&harness, &raised)),
+        before
+    );
 }
