@@ -200,6 +200,9 @@ pub struct Shell {
     project_rename: Option<crate::widgets::NameEdit>,
     /// The scene whose name is being changed on the canvas.
     scene_rename: Option<(NodeId, crate::widgets::NameEdit)>,
+    /// Where "Paste here" pastes when a menu says where: a point on the
+    /// canvas.
+    paste_at: Option<Pos2>,
 }
 
 /// What [`Shell::show`] hands back to the app.
@@ -293,6 +296,8 @@ impl Shell {
             CommandId::ImportMedia,
             Some(crate::media::FFMPEG_NEEDED.to_owned()),
         );
+        edit_commands::explain_edit_commands(&mut commands);
+        component_commands::explain_component_commands(&mut commands);
         let home = projects::HomeState::new(renderer.fonts().clone());
         Self {
             settings,
@@ -354,6 +359,7 @@ impl Shell {
             home,
             project_rename: None,
             scene_rename: None,
+            paste_at: None,
         }
     }
 
@@ -762,6 +768,7 @@ impl Shell {
                 output.commands.push(id);
             }
         }
+        self.paste_at = None;
         self.update_commands();
         // Messages added after the toasts were drawn show on the next frame.
         if self.toasts.has_new() {
@@ -1927,6 +1934,9 @@ fn ends_a_canvas_drag(id: CommandId) -> bool {
             | CommandId::Redo
             | CommandId::Cut
             | CommandId::Paste
+            | CommandId::PasteHere
+            | CommandId::ToggleHidden
+            | CommandId::ToggleLocked
             | CommandId::Duplicate
             | CommandId::Delete
             | CommandId::Group

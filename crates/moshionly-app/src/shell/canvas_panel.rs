@@ -503,7 +503,7 @@ impl Shell {
     }
 
     /// Starts changing the name of the scene `key` in place.
-    fn start_scene_rename(&mut self, key: &Key) {
+    pub(super) fn start_scene_rename(&mut self, key: &Key) {
         let id = NodeId::from(key.as_str());
         if let Some(node) = self.editor.document().get(&id) {
             let name = crate::widgets::NameEdit::new(node.name());

@@ -197,6 +197,28 @@ pub(super) fn enable_component_commands(registry: &mut CommandRegistry, editor: 
     );
 }
 
+/// Why the component commands cannot run when they cannot, for the
+/// tooltip of their greyed-out lines in menus.
+pub(super) fn explain_component_commands(registry: &mut CommandRegistry) {
+    for (id, reason) in [
+        (
+            CommandId::CreateComponent,
+            "Select layers to make a component of. A scene, or a layer inside a component, cannot be one.",
+        ),
+        (
+            CommandId::InsertInstance,
+            "Select a main component to place an instance of.",
+        ),
+        (
+            CommandId::GoToMainComponent,
+            "Select an instance to go to its main component.",
+        ),
+        (CommandId::DetachInstance, "Select an instance to detach."),
+    ] {
+        registry.set_disabled_reason(id, Some(reason.to_owned()));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use moshionly_core::io;

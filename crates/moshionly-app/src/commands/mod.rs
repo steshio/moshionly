@@ -139,6 +139,8 @@ commands! {
     Cut: Edit, "Cut", None, cmd(Key::X);
     Copy: Edit, "Copy", Some(icons::COPY), cmd(Key::C);
     Paste: Edit, "Paste", None, cmd(Key::V);
+    // The new Edit commands below have no shortcut yet.
+    PasteHere: Edit, "Paste here", None, None;
     Duplicate: Edit, "Duplicate", None, cmd(Key::D);
     Delete: Edit, "Delete", Some(icons::TRASH), key(Key::Backspace);
     SelectAll: Edit, "Select all", Some(icons::SELECTION_ALL), cmd(Key::A);
@@ -149,6 +151,9 @@ commands! {
     BringForward: Edit, "Bring forward", None, cmd(Key::CloseBracket);
     SendBackward: Edit, "Send backward", None, cmd(Key::OpenBracket);
     SendToBack: Edit, "Send to back", Some(icons::STACK_SIMPLE), cmd_alt(Key::OpenBracket);
+    ToggleHidden: Edit, "Show or hide layer", Some(icons::EYE), None;
+    ToggleLocked: Edit, "Lock or unlock layer", Some(icons::LOCK_SIMPLE), None;
+    RenameLayer: Edit, "Rename layer", Some(icons::PENCIL_SIMPLE), None;
     CreateComponent: Edit, "Create component", Some(icons::DIAMONDS_FOUR), cmd_alt(Key::K);
     InsertInstance: Edit, "Insert instance", Some(icons::DIAMOND), None;
     GoToMainComponent: Edit, "Go to main component", Some(icons::ARROW_SQUARE_OUT), None;
