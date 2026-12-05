@@ -2048,6 +2048,13 @@ mod tests {
     }
 
     #[test]
+    fn use_as_mask_and_remove_mask_end_a_drag_in_progress() {
+        for id in [CommandId::UseAsMask, CommandId::RemoveMask] {
+            assert!(ends_a_canvas_drag(id), "{id:?} changes the document");
+        }
+    }
+
+    #[test]
     fn a_rename_started_from_a_menu_shows_its_row() {
         let layer_rows_of = |shell: &Shell| {
             crate::editor::tree::layer_rows(
