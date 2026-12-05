@@ -992,6 +992,31 @@ fn a_folder_of_actions_is_copied_and_pasted_as_a_folder_for_each_layer() {
 }
 
 #[test]
+fn a_greyed_paste_says_why_in_the_bar_menu_and_the_animate_tab() {
+    let mut harness = demo();
+    let grow = NodeId::from("dotin");
+    click_bar(&mut harness, &grow);
+    right_click_bar(&mut harness, &grow);
+    let at = bar_center(&harness, &grow);
+    let entry = menu_entry(&harness, "Paste actions", at).rect().center();
+    harness.hover_at(entry);
+    harness.run_steps(60);
+    assert!(harness.query_by_label("Copy some actions first.").is_some());
+    harness.key_press(Key::Escape);
+    harness.run();
+
+    // The easing section's Paste button, which nothing has been copied for.
+    click_bar(&mut harness, &grow);
+    let paste = harness.get_by_label("Paste easing").rect().center();
+    // The pointer comes from the side and rests there.
+    harness.hover_at(paste - vec2(30.0, 0.0));
+    harness.run_steps(5);
+    harness.hover_at(paste);
+    harness.run_steps(90);
+    assert!(harness.query_by_label("Copy an easing first.").is_some());
+}
+
+#[test]
 fn the_edit_menu_scrolls_in_a_short_window() {
     let session = SessionHandle::open(DEMO).expect("the demo opens");
     let mut harness = harness_sized(session, vec2(960.0, 600.0));

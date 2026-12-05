@@ -21,6 +21,9 @@ use crate::{
     widgets::Toast,
 };
 
+/// Said when there is no easing on the clipboard to paste.
+pub(super) const COPY_EASING_FIRST: &str = "Copy an easing first.";
+
 /// Said when there is no action to copy.
 const NO_ACTION_TO_COPY: &str =
     "There is no action to copy. Select an action, or a layer that has actions.";
@@ -145,7 +148,7 @@ impl Shell {
     fn paste_of_kind(&mut self, text: Option<&str>, kind: Kind) {
         let Some(text) = text else {
             self.toasts.push(Toast::info(match kind {
-                Kind::Easing => "Copy an easing first.",
+                Kind::Easing => COPY_EASING_FIRST,
                 _ => "Copy some actions first.",
             }));
             return;
@@ -533,7 +536,7 @@ fn wrong_kind(found: Kind, wanted: Kind) -> String {
         Kind::Easing => "an easing",
     };
     let first = match wanted {
-        Kind::Easing => "Copy an easing first.",
+        Kind::Easing => COPY_EASING_FIRST,
         _ => "Copy some actions first.",
     };
     format!("What you copied is {copied}. {first}")
@@ -629,7 +632,7 @@ pub(super) fn enable_action_commands(
             if copied == Some(Kind::Easing) {
                 "Select the actions to give the easing to."
             } else {
-                "Copy an easing first."
+                COPY_EASING_FIRST
             },
         ),
     ];

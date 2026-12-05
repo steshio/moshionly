@@ -66,7 +66,7 @@ pub struct Timeline<'a> {
     looping: bool,
     snapping: bool,
     follow: bool,
-    disabled: &'a [BarCommand],
+    disabled: &'a [(BarCommand, String)],
 }
 
 /// What [`Timeline::show`] reports back.
@@ -144,9 +144,10 @@ impl<'a> Timeline<'a> {
         self
     }
 
-    /// The commands of a bar's context menu that cannot be used now: they
-    /// are shown greyed out.
-    pub fn disabled_commands(mut self, disabled: &'a [BarCommand]) -> Self {
+    /// The commands of a bar's context menu that cannot be used now, each
+    /// with the reason: they are shown greyed out, and the reason when the
+    /// pointer rests on them.
+    pub fn disabled_commands(mut self, disabled: &'a [(BarCommand, String)]) -> Self {
         self.disabled = disabled;
         self
     }
@@ -691,8 +692,12 @@ fn originals_of(groups: &[Group], keys: &[Key]) -> Vec<Original> {
 }
 
 /// The context menu of a bar: what can be done with the selected bars.
-/// Commands in `disabled` are shown greyed out.
-fn bar_menu(response: &egui::Response, disabled: &[BarCommand], events: &mut Vec<TimelineEvent>) {
+/// Commands in `disabled` are shown greyed out, with their reason.
+fn bar_menu(
+    response: &egui::Response,
+    disabled: &[(BarCommand, String)],
+    events: &mut Vec<TimelineEvent>,
+) {
     context_menu(response, |ui| {
         for command in BarCommand::ALL {
             let mut item = MenuItem::new(command.label()).danger(command == BarCommand::Delete);
@@ -705,7 +710,15 @@ fn bar_menu(response: &egui::Response, disabled: &[BarCommand], events: &mut Vec
             ) {
                 menu_separator(ui);
             }
-            if ui.add_enabled(!disabled.contains(&command), item).clicked() {
+            let reason = disabled
+                .iter()
+                .find_map(|(grey, reason)| (*grey == command).then_some(reason));
+            let shown = ui.add_enabled(reason.is_none(), item);
+            let shown = match reason {
+                Some(reason) => shown.on_disabled_hover_text(reason),
+                None => shown,
+            };
+            if shown.clicked() {
                 events.push(TimelineEvent::Command { command });
             }
         }

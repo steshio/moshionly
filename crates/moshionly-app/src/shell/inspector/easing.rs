@@ -14,6 +14,7 @@ use egui::{CursorIcon, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2, pos2};
 use moshionly_core::{Easing, Edit, Node, ease};
 
 use super::Bind;
+use crate::shell::edit_commands::COPY_EASING_FIRST;
 use crate::{
     commands::CommandId,
     theme::{Theme, icons},
@@ -350,15 +351,18 @@ pub(super) fn easing_section(ui: &mut Ui, bind: &mut Bind<'_>, node: &Node) {
         |ui| {
             // Right to left: paste, then copy.
             let paste_shortcut = CommandId::PasteEasing.shortcut_label().unwrap_or_default();
-            let paste = ui.add_enabled(
-                can_paste,
-                IconButton::new(icons::CLIPBOARD)
-                    .tooltip("Paste easing")
-                    .shortcut(&paste_shortcut),
-            );
+            let paste = ui
+                .add_enabled(
+                    can_paste,
+                    IconButton::new(icons::CLIPBOARD)
+                        .tooltip("Paste easing")
+                        .shortcut(&paste_shortcut),
+                )
+                .on_disabled_hover_text(COPY_EASING_FIRST);
             let copy_shortcut = CommandId::CopyEasing.shortcut_label().unwrap_or_default();
+            // Not the glyph of Duplicate action, which is a few rows up.
             let copy = ui.add(
-                IconButton::new(icons::COPY)
+                IconButton::new(icons::BEZIER_CURVE)
                     .tooltip("Copy easing")
                     .shortcut(&copy_shortcut),
             );

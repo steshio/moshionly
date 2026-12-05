@@ -1193,10 +1193,12 @@ impl Shell {
             }))
             .collect();
         let floating = self.settings.layout == LayoutStyle::Floating;
-        let disabled: Vec<BarCommand> = BarCommand::ALL
+        let disabled: Vec<(BarCommand, String)> = BarCommand::ALL
             .into_iter()
-            .filter(|command| {
-                bar_command_id(*command).is_some_and(|id| !self.commands.is_enabled(id))
+            .filter_map(|command| {
+                let id = bar_command_id(command).filter(|id| !self.commands.is_enabled(*id))?;
+                let reason = self.commands.disabled_reason(id).unwrap_or_default();
+                Some((command, reason.to_owned()))
             })
             .collect();
         let timeline = paint_side(ui, floating, "timeline", layout.timeline, |ui| {
