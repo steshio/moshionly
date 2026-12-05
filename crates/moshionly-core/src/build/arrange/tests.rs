@@ -1,0 +1,368 @@
+use std::collections::HashMap;
+
+use serde_json::{Value, json};
+
+use super::*;
+
+fn id(text: &str) -> NodeId {
+    NodeId::from(text)
+}
+
+fn ids(texts: &[&str]) -> Vec<NodeId> {
+    texts.iter().map(|text| id(text)).collect()
+}
+
+/// A document from a list of nodes in tree order; each gets the next index
+/// among its siblings.
+fn document(nodes: Value) -> Document {
+    let mut counts: HashMap<String, usize> = HashMap::new();
+    let mut edits = Vec::new();
+    for mut node in nodes.as_array().expect("a list of nodes").clone() {
+        let parent = node["parent"].as_str().unwrap_or_default().to_owned();
+        let at = counts.entry(parent).or_default();
+        node["index"] = json!(format!("a{at}"));
+        *at += 1;
+        edits.push(Edit::add(Node::from_value(node).expect("a node")));
+    }
+    let mut document = Document::new("Test");
+    document.apply(&edits).expect("the nodes fit together");
+    document
+}
+
+/// Three rects on a scene, the way they sit when drawn by eye.
+fn three() -> Document {
+    document(json!([
+        { "id": "ab", "type": "artboard", "width": 800, "height": 600 },
+        { "id": "a", "parent": "ab", "type": "rect", "x": 100, "y": 50, "width": 60, "height": 40 },
+        { "id": "b", "parent": "ab", "type": "rect", "x": 300, "y": 200, "width": 100, "height": 100 },
+        { "id": "c", "parent": "ab", "type": "rect", "x": 500, "y": 400, "width": 40, "height": 20 }
+    ]))
+}
+
+/// Applies edits to a copy, checks that the result is a valid document and
+/// that the edits undo cleanly, and returns it.
+fn applied(document: &Document, edits: &[Edit]) -> Document {
+    let mut result = document.clone();
+    let inverse = result.apply(edits).expect("the edits apply");
+    result.validate().expect("the result is valid");
+    let mut undone = result.clone();
+    undone.apply(&inverse).expect("the edits undo");
+    assert_eq!(&undone, document);
+    result
+}
+
+fn lined_up(document: &Document, names: &[&str], how: Align) -> Document {
+    let edits = align(document, &ids(names), how).expect("they can be lined up");
+    applied(document, &edits)
+}
+
+/// A layer's own `x` and `y`.
+fn at(document: &Document, name: &str) -> (f64, f64) {
+    let layer = document.get(&id(name)).and_then(Node::layer).expect(name);
+    (layer.x, layer.y)
+}
+
+/// The box around a layer on its scene.
+fn seen(document: &Document, name: &str) -> Rect {
+    document.world_bounds(&id(name)).expect(name)
+}
+
+#[track_caller]
+fn close(a: f64, b: f64) {
+    assert!((a - b).abs() < 0.011, "{a} is not {b}");
+}
+
+#[track_caller]
+fn at_is(document: &Document, name: &str, x: f64, y: f64) {
+    let (ax, ay) = at(document, name);
+    assert!(
+        (ax - x).abs() < 0.011 && (ay - y).abs() < 0.011,
+        "{name} is at ({ax}, {ay}), not ({x}, {y})"
+    );
+}
+
+#[test]
+fn several_layers_line_up_on_the_box_around_all_of_them() {
+    let document = three();
+    // The box around them is 100 to 540 across and 50 to 420 down.
+    let every = ["a", "b", "c"];
+    let left = lined_up(&document, &every, Align::Left);
+    at_is(&left, "a", 100.0, 50.0);
+    at_is(&left, "b", 100.0, 200.0);
+    at_is(&left, "c", 100.0, 400.0);
+
+    let right = lined_up(&document, &every, Align::Right);
+    at_is(&right, "a", 480.0, 50.0);
+    at_is(&right, "b", 440.0, 200.0);
+    at_is(&right, "c", 500.0, 400.0);
+
+    let middle = lined_up(&document, &every, Align::HorizontalCenter);
+    at_is(&middle, "a", 290.0, 50.0);
+    at_is(&middle, "b", 270.0, 200.0);
+    at_is(&middle, "c", 300.0, 400.0);
+
+    let top = lined_up(&document, &every, Align::Top);
+    at_is(&top, "a", 100.0, 50.0);
+    at_is(&top, "b", 300.0, 50.0);
+    at_is(&top, "c", 500.0, 50.0);
+
+    let bottom = lined_up(&document, &every, Align::Bottom);
+    at_is(&bottom, "a", 100.0, 380.0);
+    at_is(&bottom, "b", 300.0, 320.0);
+    at_is(&bottom, "c", 500.0, 400.0);
+
+    let between = lined_up(&document, &every, Align::VerticalCenter);
+    at_is(&between, "a", 100.0, 215.0);
+    at_is(&between, "b", 300.0, 185.0);
+    at_is(&between, "c", 500.0, 225.0);
+}
+
+#[test]
+fn only_the_one_axis_changes_and_layers_in_place_have_no_edit() {
+    let document = three();
+    let edits = align(&document, &ids(&["a", "b", "c"]), Align::Left).unwrap();
+    // "a" is on the line already: no edit for it. The others change x only.
+    assert_eq!(edits.len(), 2);
+    for edit in &edits {
+        let Edit::Update { patch, .. } = edit else {
+            panic!("{edit:?}");
+        };
+        assert_eq!(patch.keys().collect::<Vec<_>>(), ["x"]);
+    }
+    // Lined up already: nothing to do.
+    let done = applied(&document, &edits);
+    assert!(
+        align(&done, &ids(&["a", "b", "c"]), Align::Left)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn one_layer_lines_up_inside_its_scene() {
+    let document = three();
+    let only = |how| {
+        let edits = align(&document, &ids(&["b"]), how).unwrap();
+        applied(&document, &edits)
+    };
+    // "b" is 100 across and down, on a scene of 800 by 600.
+    at_is(&only(Align::Left), "b", 0.0, 200.0);
+    at_is(&only(Align::Right), "b", 700.0, 200.0);
+    at_is(&only(Align::HorizontalCenter), "b", 350.0, 200.0);
+    at_is(&only(Align::Top), "b", 300.0, 0.0);
+    at_is(&only(Align::Bottom), "b", 300.0, 500.0);
+    at_is(&only(Align::VerticalCenter), "b", 300.0, 250.0);
+}
+
+#[test]
+fn one_layer_lines_up_inside_its_group_not_the_scene() {
+    let document = document(json!([
+        { "id": "ab", "type": "artboard", "width": 800, "height": 600 },
+        { "id": "g", "parent": "ab", "type": "group", "x": 100, "y": 100, "width": 300, "height": 200 },
+        { "id": "c", "parent": "g", "type": "rect", "x": 10, "y": 20, "width": 50, "height": 40 }
+    ]));
+    let to = |how| {
+        let edits = align(&document, &ids(&["c"]), how).unwrap();
+        applied(&document, &edits)
+    };
+    at_is(&to(Align::Right), "c", 250.0, 20.0);
+    at_is(&to(Align::Bottom), "c", 10.0, 160.0);
+    at_is(&to(Align::HorizontalCenter), "c", 125.0, 20.0);
+    // The group itself lines up in the scene.
+    let edits = align(&document, &ids(&["g"]), Align::Right).unwrap();
+    at_is(&applied(&document, &edits), "g", 500.0, 100.0);
+}
+
+#[test]
+fn one_layer_in_a_turned_group_lines_up_in_the_groups_own_space() {
+    // Turned a quarter, the group's right is the scene's bottom: the layer
+    // goes to the group's right, which is where the group's own x grows.
+    let document = document(json!([
+        { "id": "ab", "type": "artboard", "width": 800, "height": 600 },
+        { "id": "g", "parent": "ab", "type": "group", "x": 100, "y": 100, "width": 300, "height": 200,
+          "rotation": 90 },
+        { "id": "c", "parent": "g", "type": "rect", "x": 10, "y": 20, "width": 50, "height": 40 }
+    ]));
+    let edits = align(&document, &ids(&["c"]), Align::Right).unwrap();
+    let done = applied(&document, &edits);
+    at_is(&done, "c", 250.0, 20.0);
+}
+
+#[test]
+fn a_turned_layer_lines_up_by_the_box_it_is_seen_in() {
+    // 100 by 50, turned a quarter at (10, 10): seen from 35 to 85 across and
+    // from -15 to 85 down.
+    let document = document(json!([
+        { "id": "ab", "type": "artboard", "width": 400, "height": 300 },
+        { "id": "r", "parent": "ab", "type": "rect", "x": 10, "y": 10, "width": 100, "height": 50,
+          "rotation": 90 }
+    ]));
+    let seen_at = |how| {
+        let edits = align(&document, &ids(&["r"]), how).unwrap();
+        seen(&applied(&document, &edits), "r")
+    };
+    close(seen_at(Align::Left).x, 0.0);
+    close(seen_at(Align::Top).y, 0.0);
+    close(seen_at(Align::Right).right(), 400.0);
+    close(seen_at(Align::Bottom).bottom(), 300.0);
+    close(seen_at(Align::HorizontalCenter).center().x, 200.0);
+    close(seen_at(Align::VerticalCenter).center().y, 150.0);
+    // It is the turned box that touches the edge, not the one it started as:
+    // x is -25, not 0.
+    let edits = align(&document, &ids(&["r"]), Align::Left).unwrap();
+    at_is(&applied(&document, &edits), "r", -25.0, 10.0);
+}
+
+#[test]
+fn turned_and_upright_layers_line_up_by_what_is_seen() {
+    // "r" is seen from 125 to 175 across and 75 to 175 down.
+    let document = document(json!([
+        { "id": "ab", "type": "artboard", "width": 800, "height": 600 },
+        { "id": "r", "parent": "ab", "type": "rect", "x": 100, "y": 100, "width": 100, "height": 50,
+          "rotation": 90 },
+        { "id": "s", "parent": "ab", "type": "rect", "x": 300, "y": 300, "width": 50, "height": 50 }
+    ]));
+    let both = ["r", "s"];
+    let left = lined_up(&document, &both, Align::Left);
+    close(seen(&left, "s").x, 125.0);
+    at_is(&left, "r", 100.0, 100.0);
+    let top = lined_up(&document, &both, Align::Top);
+    close(seen(&top, "s").y, 75.0);
+    let right = lined_up(&document, &both, Align::Right);
+    close(seen(&right, "r").right(), 350.0);
+    close(seen(&right, "s").right(), 350.0);
+    let bottom = lined_up(&document, &both, Align::Bottom);
+    close(seen(&bottom, "r").bottom(), 350.0);
+}
+
+#[test]
+fn layers_in_different_groups_each_move_in_their_own_groups_space() {
+    // "a" is in an upright group and is seen from 100 to 150 across. "b" is
+    // in a group turned a quarter, and is seen from 650 to 700 across, 100
+    // to 150 down.
+    let document = document(json!([
+        { "id": "ab", "type": "artboard", "width": 1000, "height": 1000 },
+        { "id": "g1", "parent": "ab", "type": "group", "x": 100, "y": 100, "width": 200, "height": 200 },
+        { "id": "a", "parent": "g1", "type": "rect", "x": 0, "y": 0, "width": 50, "height": 50 },
+        { "id": "g2", "parent": "ab", "type": "group", "x": 500, "y": 100, "width": 200, "height": 200,
+          "rotation": 90 },
+        { "id": "b", "parent": "g2", "type": "rect", "x": 0, "y": 0, "width": 50, "height": 50 }
+    ]));
+    close(seen(&document, "a").x, 100.0);
+    close(seen(&document, "b").x, 650.0);
+    let done = lined_up(&document, &["a", "b"], Align::Left);
+    // On the scene they are on one line.
+    close(seen(&done, "a").x, 100.0);
+    close(seen(&done, "b").x, 100.0);
+    // "b" moved along its group's own y, which runs across the scene.
+    at_is(&done, "b", 0.0, 550.0);
+    at_is(&done, "a", 0.0, 0.0);
+    // And on the other axis too.
+    let done = lined_up(&document, &["a", "b"], Align::Bottom);
+    close(seen(&done, "a").bottom(), 150.0);
+    close(seen(&done, "b").bottom(), 150.0);
+}
+
+#[test]
+fn layers_that_are_locked_stay_but_still_count_in_the_box() {
+    let mut document = three();
+    document.apply(&[Edit::set("b", "locked", true)]).unwrap();
+    // To the right: "c" is the right-most, and "b" stays where it is.
+    let right = lined_up(&document, &["a", "b", "c"], Align::Right);
+    at_is(&right, "a", 480.0, 50.0);
+    at_is(&right, "b", 300.0, 200.0);
+    at_is(&right, "c", 500.0, 400.0);
+    // A locked layer can be what the others line up with.
+    let left = lined_up(&document, &["b", "a", "c"], Align::Left);
+    at_is(&left, "a", 100.0, 50.0);
+    at_is(&left, "b", 300.0, 200.0);
+    at_is(&left, "c", 100.0, 400.0);
+    // All locked: refused, saying so.
+    document.apply(&[Edit::set("a", "locked", true)]).unwrap();
+    document.apply(&[Edit::set("c", "locked", true)]).unwrap();
+    let error = align(&document, &ids(&["a", "b", "c"]), Align::Left).unwrap_err();
+    assert!(matches!(error, BuildError::Locked(_)), "{error}");
+    let error = align(&document, &ids(&["b"]), Align::Left).unwrap_err();
+    assert!(error.to_string().contains("is locked"), "{error}");
+}
+
+#[test]
+fn layers_inside_a_locked_group_are_not_moved_either() {
+    let document = document(json!([
+        { "id": "ab", "type": "artboard", "width": 800, "height": 600 },
+        { "id": "g", "parent": "ab", "type": "group", "x": 300, "y": 100, "width": 200, "height": 200,
+          "locked": true },
+        { "id": "inside", "parent": "g", "type": "rect", "x": 0, "y": 0, "width": 50, "height": 50 },
+        { "id": "loose", "parent": "ab", "type": "rect", "x": 600, "y": 400, "width": 50, "height": 50 }
+    ]));
+    let done = lined_up(&document, &["inside", "loose"], Align::Left);
+    at_is(&done, "inside", 0.0, 0.0);
+    // The loose one went to the left edge of the one in the group.
+    at_is(&done, "loose", 300.0, 400.0);
+}
+
+#[test]
+fn a_layer_listed_with_a_layer_it_is_in_moves_with_it() {
+    let document = document(json!([
+        { "id": "ab", "type": "artboard", "width": 800, "height": 600 },
+        { "id": "g", "parent": "ab", "type": "group", "x": 300, "y": 100, "width": 200, "height": 200 },
+        { "id": "inside", "parent": "g", "type": "rect", "x": 20, "y": 20, "width": 50, "height": 50 },
+        { "id": "loose", "parent": "ab", "type": "rect", "x": 100, "y": 400, "width": 50, "height": 50 }
+    ]));
+    let done = lined_up(&document, &["inside", "g", "loose"], Align::Left);
+    // The group and the loose layer line up; what is in the group does not
+    // move inside it.
+    at_is(&done, "g", 100.0, 100.0);
+    at_is(&done, "inside", 20.0, 20.0);
+    at_is(&done, "loose", 100.0, 400.0);
+}
+
+#[test]
+fn what_cannot_be_lined_up_is_refused_with_the_reason() {
+    let document = document(json!([
+        { "id": "ab", "type": "artboard", "name": "One", "width": 800, "height": 600 },
+        { "id": "ab2", "type": "artboard", "x": 1000, "width": 800, "height": 600 },
+        { "id": "a", "parent": "ab", "type": "rect", "x": 0, "y": 0, "width": 50, "height": 50 },
+        { "id": "b", "parent": "ab2", "type": "rect", "x": 0, "y": 0, "width": 50, "height": 50 },
+        { "id": "fade", "parent": "ab", "type": "fade_in", "target": "a", "start": 0, "end": 500 }
+    ]));
+    let error = align(&document, &[], Align::Left).unwrap_err();
+    assert_eq!(error, BuildError::Empty);
+    let error = align(&document, &ids(&["ab"]), Align::Left).unwrap_err();
+    assert_eq!(
+        error,
+        BuildError::Artboard("the scene “One”".to_owned(), "aligned")
+    );
+    let error = align(&document, &ids(&["a", "b"]), Align::Left).unwrap_err();
+    assert_eq!(error, BuildError::DifferentArtboards);
+    let error = align(&document, &ids(&["fade"]), Align::Left).unwrap_err();
+    assert!(matches!(error, BuildError::NotALayer(_)), "{error}");
+    let error = align(&document, &ids(&["nothing"]), Align::Left).unwrap_err();
+    assert!(matches!(error, BuildError::UnknownNode(_)), "{error}");
+    // The same questions, asked without working out the answer.
+    assert_eq!(
+        check_arrange(&document, &ids(&["a", "b"]), Arrange::Align),
+        Err(BuildError::DifferentArtboards)
+    );
+    assert_eq!(
+        check_arrange(&document, &ids(&["a"]), Arrange::Align),
+        Ok(())
+    );
+}
+
+#[test]
+fn a_layer_moves_in_whole_hundredths() {
+    // 100 across at a third of a pixel: the turn leaves noise that is
+    // rounded away.
+    let document = document(json!([
+        { "id": "ab", "type": "artboard", "width": 400, "height": 300 },
+        { "id": "r", "parent": "ab", "type": "rect", "x": 10.5, "y": 10, "width": 100, "height": 50,
+          "rotation": 33 }
+    ]));
+    let edits = align(&document, &ids(&["r"]), Align::Left).unwrap();
+    let Edit::Update { patch, .. } = &edits[0] else {
+        panic!("{edits:?}");
+    };
+    let x = patch["x"].as_f64().unwrap();
+    assert_eq!((x * 100.0).round(), x * 100.0, "{x}");
+}
