@@ -26,11 +26,16 @@ const DEMO: &str = concat!(
 /// The editor on the demo project, in a 1440 by 1300 window: tall enough for
 /// the whole menu to open below the pointer.
 fn harness() -> Harness<'static, Shell> {
+    harness_in(Settings::default(), vec2(1440.0, 1300.0))
+}
+
+/// The editor on the demo project with `settings`, in a window of `size`.
+fn harness_in(settings: Settings, size: egui::Vec2) -> Harness<'static, Shell> {
     let session = SessionHandle::open(DEMO).expect("the demo opens");
     let renderer = Renderer::new(FontLibrary::bundled(), AssetLoader::default());
-    let shell = Shell::headless(Settings::default(), session, renderer);
+    let shell = Shell::headless(settings, session, renderer);
     let mut harness = Harness::builder()
-        .with_size(vec2(1440.0, 1300.0))
+        .with_size(size)
         .with_step_dt(1.0 / 60.0)
         .with_context_setup(theme::install)
         .build_ui_state(
@@ -926,4 +931,98 @@ fn the_menu_of_several_scenes_is_about_scenes_and_offers_only_what_works_on_all(
     harness.get_by_label("Export this scene…").click();
     harness.run_steps(6);
     assert!(!harness.state().is_export_dialog_open());
+}
+
+#[test]
+fn a_click_on_a_panel_or_the_tool_bar_while_the_menu_is_open_only_closes_the_menu() {
+    use moshionly_app::shell::Tool;
+
+    // The card's left edge, so that the menu stays clear of the tool bar.
+    let near_the_left = |harness: &Harness<'_, Shell>| screen(harness, pos2(260.0, 650.0));
+
+    // A tool.
+    let mut harness = harness();
+    let at = near_the_left(&harness);
+    right_click(&mut harness, at);
+    assert!(listed(&harness, "Cut"));
+    let menu = harness.get_by_label("Cut").rect();
+    let pen = harness.get_by_label("Pen").rect();
+    assert!(menu.right() < pen.left(), "{menu:?} covers the Pen tool");
+    click(&mut harness, pen.center());
+    assert!(!listed(&harness, "Cut"), "the menu closed");
+    assert_eq!(harness.state().editor().tool, Tool::Select, "no new tool");
+    assert_eq!(selection(&harness), [NodeId::from("card")]);
+    // With the menu gone, the same click works.
+    click(&mut harness, pen.center());
+    assert_eq!(harness.state().editor().tool, Tool::Pen);
+
+    // A row of the layers panel.
+    let mut harness = self::harness();
+    let at = near_the_left(&harness);
+    right_click(&mut harness, at);
+    assert!(listed(&harness, "Cut"));
+    let before = undo_label(&harness);
+    let row = harness.get_by_label("Launch day").rect();
+    assert!(
+        row.right() < harness.get_by_label("Cut").rect().left(),
+        "the row is beside the menu"
+    );
+    click(&mut harness, row.center());
+    assert!(!listed(&harness, "Cut"), "the menu closed");
+    assert_eq!(selection(&harness), [NodeId::from("card")], "not the scene");
+    assert_eq!(undo_label(&harness), before);
+    // With the menu gone, the row selects its scene.
+    click(&mut harness, row.center());
+    assert_eq!(selection(&harness), [NodeId::from("scene")]);
+
+    // A right click on a row closes the menu, and opens no other.
+    let mut harness = self::harness();
+    let at = near_the_left(&harness);
+    right_click(&mut harness, at);
+    let row = harness.get_by_label("Launch day").rect();
+    right_click(&mut harness, row.center());
+    assert!(!listed(&harness, "Cut"), "the menu closed");
+    assert!(
+        !listed(&harness, "Duplicate"),
+        "the row's menu did not open"
+    );
+    assert_eq!(selection(&harness), [NodeId::from("card")]);
+}
+
+#[test]
+fn the_menu_works_in_the_floating_layout_and_covers_its_panels_too() {
+    use moshionly_app::shell::{LayoutStyle, Tool};
+
+    let settings = Settings {
+        layout: LayoutStyle::Floating,
+        ..Settings::default()
+    };
+    let open = || {
+        let mut harness = harness_in(settings.clone(), vec2(1440.0, 1300.0));
+        let at = screen(&harness, pos2(260.0, 650.0));
+        right_click(&mut harness, at);
+        harness
+    };
+
+    // The menu opens there, and its lines work.
+    let mut harness = open();
+    assert_eq!(selection(&harness), [NodeId::from("card")]);
+    for line in LAYER_LINES {
+        assert!(listed(&harness, line), "{line} is not in the menu");
+    }
+    choose(&mut harness, "Group selection");
+    assert_eq!(undo_label(&harness).as_deref(), Some("Undo Group"));
+
+    // A click on the tool bar or a panel only closes it.
+    let mut harness = open();
+    let pen = harness.get_by_label("Pen").rect();
+    click(&mut harness, pen.center());
+    assert!(!listed(&harness, "Cut"), "the menu closed");
+    assert_eq!(harness.state().editor().tool, Tool::Select);
+
+    let mut harness = open();
+    let row = harness.get_by_label("Launch day").rect();
+    click(&mut harness, row.center());
+    assert!(!listed(&harness, "Cut"), "the menu closed");
+    assert_eq!(selection(&harness), [NodeId::from("card")]);
 }

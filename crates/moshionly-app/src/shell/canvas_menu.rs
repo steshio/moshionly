@@ -17,18 +17,19 @@
 //! in the Animate tab stay selected until a line of the menu is chosen: the
 //! lines work on the layers, and choosing one lets go of the actions.
 
-use egui::{Pos2, Rect, Ui};
+use egui::{Area, Order, Pos2, Rect, Sense, Ui};
 use moshionly_core::NodeType;
 
 use super::{
     InspectorTab, Shell,
     inspector::add_menu_items,
     parts::{command_entry, command_entry_blocked},
+    tool_bar::tool_bar_rect,
 };
 use crate::{
     commands::{CommandId, CommandRegistry},
     editor::actions::{MenuSection, menu_for},
-    theme::icons,
+    theme::{Theme, icons},
     widgets::{MenuItem, menu_at, menu_separator, submenu},
 };
 
@@ -232,6 +233,10 @@ impl Shell {
     /// an action to add is added here.
     pub(super) fn show_canvas_menu(&mut self, ui: &Ui) -> Option<CommandId> {
         let menu = self.canvas_menu.as_mut()?;
+        // A press on a panel or the tool bar only closes the menu: they are
+        // covered while it is open, so that the press does not reach them.
+        let covered_click =
+            cover_all_but_the_canvas(ui, self.clear.unwrap_or_else(|| ui.ctx().content_rect()));
         let target = menu.target;
         let animating = self.inspector.tab == InspectorTab::Animate;
         let actions = if animating && target == MenuTarget::Layers {
@@ -261,7 +266,7 @@ impl Shell {
         menu.drawn = drawn.rects;
         let fresh = std::mem::take(&mut menu.fresh);
         let world = menu.world;
-        if drawn.chosen.is_some() || (!open && !fresh) {
+        if drawn.chosen.is_some() || (!open && !fresh) || covered_click {
             self.canvas_menu = None;
         }
         // A line chosen from the menu of layers or of a scene is about
@@ -300,6 +305,55 @@ impl Shell {
                 .push(crate::widgets::Toast::error(error.to_string()));
         }
     }
+}
+
+/// Covers the window except the part of the canvas that `clear` is, and the
+/// tool bar over it, with layers that take every press, so that a press on
+/// a panel or the tool bar while the menu is open does not also reach
+/// them. (The canvas takes its own presses, to move the menu or to be
+/// ignored: see `Shell::close_canvas_menu_on_press`.) They are drawn before
+/// the menu, which stays above them. Returns whether one was right-clicked,
+/// which closes the menu as a press does.
+fn cover_all_but_the_canvas(ui: &Ui, clear: Rect) -> bool {
+    let ctx = ui.ctx();
+    let mut covered = around(ctx.content_rect(), clear);
+    covered.push(tool_bar_rect(clear, Theme::of(ui)));
+    let mut right_clicked = false;
+    for (index, rect) in covered.into_iter().enumerate() {
+        Area::new(ui.make_persistent_id(("canvas-menu-cover", index)))
+            .order(Order::Foreground)
+            .fixed_pos(rect.min)
+            .constrain(false)
+            .show(ctx, |ui| {
+                let response = ui.allocate_response(rect.size(), Sense::click_and_drag());
+                right_clicked |= response.secondary_clicked();
+            });
+    }
+    right_clicked
+}
+
+/// What is left of `outer` when `hole` is taken out of it, as up to four
+/// rectangles: above, below, left and right of the hole.
+fn around(outer: Rect, hole: Rect) -> Vec<Rect> {
+    let hole = hole.intersect(outer);
+    if hole.is_negative() {
+        return vec![outer];
+    }
+    [
+        Rect::from_min_max(outer.min, egui::pos2(outer.max.x, hole.min.y)),
+        Rect::from_min_max(egui::pos2(outer.min.x, hole.max.y), outer.max),
+        Rect::from_min_max(
+            egui::pos2(outer.min.x, hole.min.y),
+            egui::pos2(hole.min.x, hole.max.y),
+        ),
+        Rect::from_min_max(
+            egui::pos2(hole.max.x, hole.min.y),
+            egui::pos2(outer.max.x, hole.max.y),
+        ),
+    ]
+    .into_iter()
+    .filter(|rect| rect.width() > 0.0 && rect.height() > 0.0)
+    .collect()
 }
 
 /// Draws `entries`, one line each, into the menu `ui`.
@@ -464,6 +518,42 @@ mod tests {
         assert!(has(LAYERS));
         assert!(!has(CANVAS));
         assert!(!has(SCENE));
+    }
+
+    #[test]
+    fn what_covers_the_window_is_all_of_it_but_the_hole() {
+        let window = Rect::from_min_max(Pos2::ZERO, Pos2::new(1000.0, 800.0));
+        let area = |rects: &[Rect]| rects.iter().map(|rect| rect.area()).sum::<f32>();
+        for hole in [
+            // In the middle, as the canvas is between panels and bars.
+            Rect::from_min_max(Pos2::new(200.0, 50.0), Pos2::new(700.0, 600.0)),
+            // Reaching an edge, as the canvas does in a docked layout.
+            Rect::from_min_max(Pos2::new(0.0, 50.0), Pos2::new(700.0, 800.0)),
+            // The whole window, and a hole that is off it.
+            window,
+            Rect::from_min_max(Pos2::new(2000.0, 0.0), Pos2::new(2100.0, 100.0)),
+        ] {
+            let covered = around(window, hole);
+            let hole_in_window = hole.intersect(window);
+            let hole_area = if hole_in_window.is_negative() {
+                0.0
+            } else {
+                hole_in_window.area()
+            };
+            assert_eq!(area(&covered), window.area() - hole_area, "{hole:?}");
+            // And none of them is over the hole, or another.
+            for (i, rect) in covered.iter().enumerate() {
+                let overlaps = |other: &Rect| {
+                    let both = rect.intersect(*other);
+                    both.width() > 0.0 && both.height() > 0.0
+                };
+                assert!(!overlaps(&hole), "{rect:?} is over {hole:?}");
+                assert!(
+                    covered.iter().skip(i + 1).all(|other| !overlaps(other)),
+                    "{rect:?} overlaps another"
+                );
+            }
+        }
     }
 
     #[test]
