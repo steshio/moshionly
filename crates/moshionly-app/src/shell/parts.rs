@@ -208,8 +208,23 @@ pub fn command_row(
     commands: &CommandRegistry,
     checked: Option<bool>,
 ) -> Response {
+    command_entry(ui, id, commands, checked, None, false)
+}
+
+/// [`command_row`] under another `label` than the command's own (when
+/// there is one), because the menu says more about what it works on than
+/// the command's name does, such as "Delete scene" for Delete. `danger`
+/// colours the line as destructive.
+pub fn command_entry(
+    ui: &mut Ui,
+    id: CommandId,
+    commands: &CommandRegistry,
+    checked: Option<bool>,
+    label: Option<&str>,
+    danger: bool,
+) -> Response {
     let shortcut = id.shortcut_label().unwrap_or_default();
-    let mut item = MenuItem::new(commands.label(id));
+    let mut item = MenuItem::new(label.unwrap_or_else(|| commands.label(id))).danger(danger);
     if let Some(icon) = id.icon() {
         item = item.icon(icon);
     }

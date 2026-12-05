@@ -6,6 +6,7 @@
 //! [`Shell::show`] draws the whole window once per frame and returns the
 //! commands it could not carry out itself.
 
+mod canvas_menu;
 mod canvas_panel;
 mod chat_panel;
 mod component_commands;
@@ -32,6 +33,7 @@ use moshionly_render::{FontLibrary, Renderer};
 
 use self::files::PathPrompt;
 use self::{
+    canvas_menu::CanvasMenu,
     canvas_panel::CanvasDrag,
     inspector::PanelTab,
     parts::{Edge, edge_line},
@@ -200,8 +202,13 @@ pub struct Shell {
     project_rename: Option<crate::widgets::NameEdit>,
     /// The scene whose name is being changed on the canvas.
     scene_rename: Option<(NodeId, crate::widgets::NameEdit)>,
-    /// Where "Paste here" pastes when a menu says where: a point on the
-    /// canvas.
+    /// The right-click menu of the canvas, while it is open.
+    canvas_menu: Option<CanvasMenu>,
+    /// A press closed the canvas menu: the canvas ignores that press until
+    /// the button is let go.
+    menu_swallow: bool,
+    /// Where "Paste here" chosen from the canvas menu pastes: a point on
+    /// the canvas.
     paste_at: Option<Pos2>,
 }
 
@@ -359,6 +366,8 @@ impl Shell {
             home,
             project_rename: None,
             scene_rename: None,
+            canvas_menu: None,
+            menu_swallow: false,
             paste_at: None,
         }
     }
@@ -579,6 +588,9 @@ impl Shell {
         // being edited, before it means anything else.
         let overlay_open = self.overlay_open(&ctx);
         self.overlay_at_frame_start = overlay_open;
+        // A press outside the canvas menu closes it, before the canvas
+        // sees that press.
+        self.close_canvas_menu_on_press(&ctx);
 
         self.now = ctx.input(|i| i.time);
         self.editor.attach(&ctx);
@@ -752,15 +764,22 @@ impl Shell {
         self.unsaved_prompt(&ctx);
         self.path_prompt(&ctx);
         self.nudge(&ctx);
+        requested.extend(self.show_canvas_menu(ui));
         let keyboard = self.keyboard(&ctx);
         // An Escape that ended typing in a field is spent on the field.
         let escape_spent = overlay_open || self.typed_last_frame;
-        requested.extend(
-            self.commands
-                .triggered(&ctx, keyboard)
-                .into_iter()
-                .filter(|id| !(escape_spent && *id == CommandId::Deselect)),
-        );
+        let pressed: Vec<CommandId> = self
+            .commands
+            .triggered(&ctx, keyboard)
+            .into_iter()
+            .filter(|id| !(escape_spent && *id == CommandId::Deselect))
+            .collect();
+        // A shortcut works on what the menu works on, which it then no
+        // longer needs to offer.
+        if !pressed.is_empty() {
+            self.canvas_menu = None;
+        }
+        requested.extend(pressed);
         self.typed_last_frame = !self.keyboard(&ctx).is_editor();
         let mut output = ShellOutput::default();
         for id in requested {
@@ -769,6 +788,9 @@ impl Shell {
             }
         }
         self.paste_at = None;
+        if self.menu_swallow && !ctx.input(|i| i.pointer.any_down()) {
+            self.menu_swallow = false;
+        }
         self.update_commands();
         // Messages added after the toasts were drawn show on the next frame.
         if self.toasts.has_new() {
@@ -794,6 +816,7 @@ impl Shell {
             || self.path_prompt.is_some()
             || self.project_rename.is_some()
             || self.scene_rename.is_some()
+            || self.canvas_menu.is_some()
     }
 
     /// Who has the keyboard right now: the editor, or a field or the

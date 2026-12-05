@@ -1,0 +1,507 @@
+//! The right-click menu of the canvas, used the way a person would on the
+//! demo project: right-click a layer, the empty canvas or a scene's name,
+//! pick a line, or close the menu again.
+
+use egui::{Key, Modifiers, Pos2, pos2, vec2};
+use egui_kittest::{
+    Harness,
+    kittest::{NodeT as _, Queryable as _},
+};
+use moshionly_agent::SessionHandle;
+use moshionly_app::{
+    commands::CommandId,
+    settings::Settings,
+    shell::{InspectorTab, Shell},
+    theme,
+};
+use moshionly_core::{NodeId, NodeType};
+use moshionly_render::{AssetLoader, FontLibrary, Renderer};
+
+/// The demo project that comes with the engine.
+const DEMO: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../moshionly-core/examples/demo.moshi"
+);
+
+/// The editor on the demo project, in a 1440 by 1300 window: tall enough for
+/// the whole menu to open below the pointer.
+fn harness() -> Harness<'static, Shell> {
+    let session = SessionHandle::open(DEMO).expect("the demo opens");
+    let renderer = Renderer::new(FontLibrary::bundled(), AssetLoader::default());
+    let shell = Shell::headless(Settings::default(), session, renderer);
+    let mut harness = Harness::builder()
+        .with_size(vec2(1440.0, 1300.0))
+        .with_step_dt(1.0 / 60.0)
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, shell: &mut Shell| {
+                shell.show(ui);
+            },
+            shell,
+        );
+    harness.run();
+    harness
+}
+
+/// Where a point of the canvas is on screen.
+fn screen(harness: &Harness<'_, Shell>, world: Pos2) -> Pos2 {
+    let shell = harness.state();
+    let canvas = shell.canvas_rect().expect("the canvas has been drawn");
+    shell.camera().world_to_screen(canvas, world)
+}
+
+/// A plain click.
+fn click(harness: &mut Harness<'_, Shell>, at: Pos2) {
+    harness.hover_at(at);
+    harness.drag_at(at);
+    harness.drop_at(at);
+    harness.run();
+}
+
+/// A click with the secondary button, which opens the menu.
+fn right_click(harness: &mut Harness<'_, Shell>, at: Pos2) {
+    harness.hover_at(at);
+    harness.step();
+    for pressed in [true, false] {
+        harness.event(egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+        harness.step();
+    }
+    harness.run_steps(6);
+}
+
+/// Chooses the line `label` of the open menu.
+fn choose(harness: &mut Harness<'_, Shell>, label: &str) {
+    harness.get_by_label(label).click();
+    harness.run_steps(6);
+}
+
+fn selection(harness: &Harness<'_, Shell>) -> Vec<NodeId> {
+    harness.state().editor().selection.ids().to_vec()
+}
+
+fn undo_label(harness: &Harness<'_, Shell>) -> Option<String> {
+    harness.state().editor().undo_label()
+}
+
+/// Whether a line called `label` is in the open menu.
+fn listed(harness: &Harness<'_, Shell>, label: &str) -> bool {
+    harness.query_by_label(label).is_some()
+}
+
+/// A spot of the demo's card that no layer inside it covers, where a click
+/// selects the card itself.
+fn on_card(harness: &Harness<'_, Shell>) -> Pos2 {
+    screen(harness, pos2(400.0, 650.0))
+}
+
+/// A spot of the demo's scene with nothing on it.
+fn on_nothing(harness: &Harness<'_, Shell>) -> Pos2 {
+    screen(harness, pos2(100.0, 100.0))
+}
+
+/// The name above the demo's scene.
+fn scene_name(harness: &Harness<'_, Shell>) -> Pos2 {
+    let shell = harness.state();
+    let scene = NodeId::from("scene");
+    let rect = shell.editor().artboard_rect(&scene).unwrap();
+    let corner = screen(harness, rect.min);
+    pos2(corner.x + 12.0, corner.y - 11.0)
+}
+
+/// The lines the ticket asks of the menu of a layer.
+const LAYER_LINES: [&str; 18] = [
+    "Cut",
+    "Copy",
+    "Paste",
+    "Paste here",
+    "Duplicate",
+    "Delete",
+    "Group selection",
+    "Ungroup",
+    "Bring to front",
+    "Bring forward",
+    "Send backward",
+    "Send to back",
+    "Hide layer",
+    "Lock layer",
+    "Create component",
+    "Go to main component",
+    "Detach instance",
+    "Rename layer",
+];
+
+#[test]
+fn a_right_click_on_a_layer_opens_a_menu_at_the_pointer_and_group_groups_it() {
+    let mut harness = harness();
+    let at = on_card(&harness);
+    right_click(&mut harness, at);
+
+    // The layer was selected, and the menu lists what can be done to it.
+    assert_eq!(selection(&harness), [NodeId::from("card")]);
+    for line in LAYER_LINES {
+        assert!(listed(&harness, line), "{line} is not in the menu");
+    }
+    // It opens where the pointer is.
+    let first = harness.get_by_label("Cut").rect();
+    assert!(
+        (first.left() - at.x).abs() < 40.0 && (first.top() - at.y).abs() < 60.0,
+        "the menu is at {first:?}, the pointer at {at:?}"
+    );
+
+    choose(&mut harness, "Group selection");
+    assert_eq!(undo_label(&harness).as_deref(), Some("Undo Group"));
+    let document = harness.state().editor().document().clone();
+    let group = selection(&harness)[0].clone();
+    assert_ne!(group, NodeId::from("card"));
+    assert_eq!(
+        document.get(&NodeId::from("card")).unwrap().parent.as_ref(),
+        Some(&group),
+        "the card is inside the new group"
+    );
+    assert!(!listed(&harness, "Group selection"), "the menu closed");
+}
+
+#[test]
+fn the_menu_works_on_the_whole_selection_when_the_layer_is_selected() {
+    let mut harness = harness();
+    harness
+        .state_mut()
+        .editor_mut()
+        .selection
+        .set([NodeId::from("card"), NodeId::from("dot")]);
+    harness.run();
+    let at = on_card(&harness);
+    right_click(&mut harness, at);
+    assert_eq!(
+        selection(&harness),
+        [NodeId::from("card"), NodeId::from("dot")],
+        "a right click on a layer that is selected leaves the selection"
+    );
+    assert!(listed(&harness, "Hide layers"), "named for several");
+}
+
+#[test]
+fn lines_that_cannot_run_are_greyed_out_and_say_why() {
+    let mut harness = harness();
+    let at = on_card(&harness);
+    right_click(&mut harness, at);
+    // A group can be taken apart, and is not a component or an instance.
+    let enabled = |harness: &Harness<'_, Shell>, label: &str| {
+        !harness.get_by_label(label).accesskit_node().is_disabled()
+    };
+    assert!(enabled(&harness, "Ungroup"));
+    assert!(enabled(&harness, "Group selection"));
+    assert!(!enabled(&harness, "Go to main component"));
+    assert!(!enabled(&harness, "Detach instance"));
+
+    // The pointer resting on a greyed line says why it cannot run.
+    let line = harness.get_by_label("Detach instance").rect().center();
+    harness.hover_at(line);
+    harness.run_steps(40);
+    assert!(
+        harness
+            .query_by_label("Select an instance to detach.")
+            .is_some(),
+        "the reason shows"
+    );
+}
+
+#[test]
+fn escape_closes_the_menu_without_deselecting_and_then_deselects() {
+    let mut harness = harness();
+    let at = on_card(&harness);
+    right_click(&mut harness, at);
+    assert!(listed(&harness, "Cut"));
+    let before = undo_label(&harness);
+
+    harness.key_press(Key::Escape);
+    harness.run_steps(6);
+    assert!(!listed(&harness, "Cut"), "the menu closed");
+    assert_eq!(
+        selection(&harness),
+        [NodeId::from("card")],
+        "still selected"
+    );
+    assert_eq!(undo_label(&harness), before, "nothing changed");
+
+    // The next Escape means what it always did.
+    harness.key_press(Key::Escape);
+    harness.run_steps(6);
+    assert!(selection(&harness).is_empty());
+}
+
+#[test]
+fn a_click_elsewhere_closes_the_menu_and_changes_nothing() {
+    let mut harness = harness();
+    let at = on_card(&harness);
+    right_click(&mut harness, at);
+    assert!(listed(&harness, "Cut"));
+    let before = undo_label(&harness);
+
+    // A plain click on the empty part of the scene would deselect.
+    let elsewhere = on_nothing(&harness);
+    click(&mut harness, elsewhere);
+    harness.run_steps(6);
+    assert!(!listed(&harness, "Cut"), "the menu closed");
+    assert_eq!(
+        selection(&harness),
+        [NodeId::from("card")],
+        "still selected"
+    );
+    assert_eq!(undo_label(&harness), before, "nothing changed");
+
+    // With the menu gone, the next click works as usual.
+    click(&mut harness, elsewhere);
+    assert!(selection(&harness).is_empty());
+}
+
+#[test]
+fn a_right_click_elsewhere_moves_the_menu_there() {
+    let mut harness = harness();
+    let at = on_card(&harness);
+    right_click(&mut harness, at);
+    assert!(listed(&harness, "Group selection"));
+    let elsewhere = on_nothing(&harness);
+    right_click(&mut harness, elsewhere);
+    assert!(!listed(&harness, "Group selection"));
+    assert!(listed(&harness, "Select all"), "the canvas's menu is open");
+}
+
+#[test]
+fn the_empty_canvas_offers_paste_here_select_all_and_zoom_to_fit() {
+    let mut harness = harness();
+    let at = on_nothing(&harness);
+    right_click(&mut harness, at);
+    for line in ["Paste here", "Select all", "Zoom to fit"] {
+        assert!(listed(&harness, line), "{line} is not in the menu");
+    }
+    // Nothing that works on a layer.
+    assert!(!listed(&harness, "Group selection"));
+    assert!(selection(&harness).is_empty(), "nothing was selected");
+
+    choose(&mut harness, "Select all");
+    assert_eq!(
+        selection(&harness),
+        [NodeId::from("card")],
+        "the scene's layers"
+    );
+}
+
+/// The frame of a layer: `x`, `y`, `width` and `height`.
+fn frame(harness: &Harness<'_, Shell>, id: &NodeId) -> (f64, f64, f64, f64) {
+    let document = harness.state().editor().document().clone();
+    let layer = document.get(id).unwrap().layer().unwrap().clone();
+    (layer.x, layer.y, layer.width, layer.height)
+}
+
+#[test]
+fn paste_here_pastes_at_the_pointer() {
+    let mut harness = harness();
+    // Copy the card with the keyboard.
+    let card = on_card(&harness);
+    click(&mut harness, card);
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::C);
+    harness.run();
+
+    let layers_before = harness.state().editor().document().len();
+    let here = pos2(100.0, 100.0);
+    let spot = screen(&harness, here);
+    right_click(&mut harness, spot);
+    choose(&mut harness, "Paste here");
+
+    assert_eq!(undo_label(&harness).as_deref(), Some("Undo Paste here"));
+    assert!(harness.state().editor().document().len() > layers_before);
+    let pasted = selection(&harness);
+    assert_eq!(pasted.len(), 1, "the pasted layer is selected");
+    assert_ne!(pasted[0], NodeId::from("card"), "a copy");
+    // The 600 by 400 card is centred on the point, in the scene's own
+    // coordinates (the scene is at the origin).
+    assert_eq!(frame(&harness, &pasted[0]), (-200.0, -100.0, 600.0, 400.0));
+    let document = harness.state().editor().document().clone();
+    assert_eq!(
+        document.get(&pasted[0]).unwrap().parent,
+        Some(NodeId::from("scene")),
+        "on the scene under the pointer"
+    );
+}
+
+#[test]
+fn paste_from_the_menu_still_pastes_where_the_card_was() {
+    // Plain Paste is not changed: beside the selected layer, same place.
+    let mut harness = harness();
+    let card = on_card(&harness);
+    click(&mut harness, card);
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::C);
+    harness.run();
+    right_click(&mut harness, card);
+    choose(&mut harness, "Paste");
+    assert_eq!(undo_label(&harness).as_deref(), Some("Undo Paste"));
+    let pasted = selection(&harness);
+    assert_eq!(frame(&harness, &pasted[0]), (240.0, 340.0, 600.0, 400.0));
+}
+
+#[test]
+fn a_scene_name_has_its_own_menu() {
+    let mut harness = harness();
+    let at = scene_name(&harness);
+    right_click(&mut harness, at);
+    for line in [
+        "Rename scene",
+        "Duplicate scene",
+        "Export this scene…",
+        "Delete scene",
+    ] {
+        assert!(listed(&harness, line), "{line} is not in the menu");
+    }
+    assert!(!listed(&harness, "Group selection"), "not a layer's menu");
+    assert_eq!(selection(&harness), [NodeId::from("scene")]);
+
+    choose(&mut harness, "Duplicate scene");
+    assert_eq!(harness.state().editor().document().artboards().len(), 2);
+    assert_eq!(undo_label(&harness).as_deref(), Some("Undo Duplicate"));
+}
+
+#[test]
+fn a_scene_can_be_renamed_exported_and_deleted_from_its_menu() {
+    // Rename: the name above the scene turns into a field.
+    let mut harness = harness();
+    let at = scene_name(&harness);
+    right_click(&mut harness, at);
+    choose(&mut harness, "Rename scene");
+    harness.get_by_label("Scene name");
+
+    // Export opens the export dialog for that scene.
+    let mut harness = self::harness();
+    let at = scene_name(&harness);
+    right_click(&mut harness, at);
+    choose(&mut harness, "Export this scene…");
+    assert!(harness.state().is_export_dialog_open());
+
+    // Delete takes the scene with its layers, and can be undone.
+    let mut harness = self::harness();
+    let at = scene_name(&harness);
+    right_click(&mut harness, at);
+    choose(&mut harness, "Delete scene");
+    assert!(harness.state().editor().document().artboards().is_empty());
+    harness.state_mut().editor_mut().undo().unwrap();
+    assert_eq!(harness.state().editor().document().artboards().len(), 1);
+}
+
+#[test]
+fn hide_and_lock_work_from_the_menu_and_the_lines_say_which_way() {
+    let mut harness = harness();
+    let at = on_card(&harness);
+    let card = NodeId::from("card");
+    let is = |harness: &Harness<'_, Shell>, hidden: bool| {
+        let document = harness.state().editor().document().clone();
+        let layer = document
+            .get(&NodeId::from("card"))
+            .unwrap()
+            .layer()
+            .unwrap();
+        if hidden { layer.hidden } else { layer.locked }
+    };
+
+    right_click(&mut harness, at);
+    choose(&mut harness, "Lock layer");
+    assert!(is(&harness, false));
+    assert_eq!(undo_label(&harness).as_deref(), Some("Undo Lock layer"));
+
+    // The card is locked now, so a click passes through it; its selection
+    // box still takes the right click, and the line says Unlock.
+    right_click(&mut harness, at);
+    assert_eq!(selection(&harness), std::slice::from_ref(&card));
+    assert!(listed(&harness, "Unlock layer"));
+    choose(&mut harness, "Unlock layer");
+    assert!(!is(&harness, false));
+
+    right_click(&mut harness, at);
+    choose(&mut harness, "Hide layer");
+    assert!(is(&harness, true));
+    assert_eq!(undo_label(&harness).as_deref(), Some("Undo Hide layer"));
+    assert_eq!(
+        harness
+            .state_mut()
+            .commands_mut()
+            .label(CommandId::ToggleHidden),
+        "Show layer"
+    );
+    // One undo step shows it again.
+    harness.state_mut().editor_mut().undo().unwrap();
+    assert!(!is(&harness, true));
+}
+
+#[test]
+fn rename_starts_the_field_in_the_layers_panel() {
+    let mut harness = harness();
+    let at = on_card(&harness);
+    right_click(&mut harness, at);
+    choose(&mut harness, "Rename layer");
+    harness.get_by_label("Layer name").type_text(" two");
+    harness.run();
+    harness.key_press(Key::Enter);
+    harness.run();
+    let document = harness.state().editor().document().clone();
+    assert_eq!(
+        document.get(&NodeId::from("card")).unwrap().name(),
+        "Card two"
+    );
+}
+
+#[test]
+fn add_action_is_in_the_menu_of_the_animate_tab_only() {
+    // Design: no Add action in the menu (and none in the Design tab).
+    let mut harness = harness();
+    let at = on_card(&harness);
+    right_click(&mut harness, at);
+    assert!(listed(&harness, "Cut"));
+    assert!(harness.query_all_by_label("Add action").next().is_none());
+
+    // Animate: the same list as the tab's Add action. The tab has its own
+    // button of that name, far to the right of the menu.
+    let mut harness = self::harness();
+    harness.key_press(Key::M);
+    harness.run();
+    assert_eq!(harness.state().inspector_tab(), InspectorTab::Animate);
+    // At two seconds everything has come in, so the card can be picked.
+    harness.state_mut().editor_mut().set_playhead(2000.0);
+    harness.run();
+    let at = on_card(&harness);
+    right_click(&mut harness, at);
+    let line = harness
+        .get_all_by_label("Add action")
+        .map(|node| node.rect())
+        .min_by(|a, b| (a.left() - at.x).abs().total_cmp(&(b.left() - at.x).abs()))
+        .expect("Add action is in the menu");
+    assert!(
+        (line.left() - at.x).abs() < 40.0,
+        "the line is in the menu, not the tab: {line:?}"
+    );
+    harness.hover_at(line.center());
+    harness.run_steps(20);
+    assert!(
+        listed(&harness, "Shrink in"),
+        "the list opened beside the line"
+    );
+    let targeting = |harness: &Harness<'_, Shell>| {
+        harness
+            .state()
+            .editor()
+            .document()
+            .animations_targeting(&NodeId::from("card"))
+            .into_iter()
+            .map(|node| node.node_type())
+            .collect::<Vec<_>>()
+    };
+    let before = targeting(&harness);
+    choose(&mut harness, "Shrink in");
+    let after = targeting(&harness);
+    assert_eq!(after.len(), before.len() + 1, "an action was added");
+    assert!(after.contains(&NodeType::ShrinkIn));
+    assert!(!listed(&harness, "Cut"), "the menu closed");
+}
