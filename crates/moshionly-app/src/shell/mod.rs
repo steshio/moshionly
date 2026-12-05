@@ -1954,9 +1954,14 @@ fn tool_cursor(tool: Tool) -> CursorIcon {
     match tool {
         Tool::Select => CursorIcon::Default,
         Tool::Text => CursorIcon::Text,
-        Tool::Artboard | Tool::Rectangle | Tool::Ellipse | Tool::Star | Tool::Pen | Tool::Image => {
-            CursorIcon::Crosshair
-        }
+        Tool::Artboard
+        | Tool::Rectangle
+        | Tool::Ellipse
+        | Tool::Line
+        | Tool::Arrow
+        | Tool::Star
+        | Tool::Pen
+        | Tool::Image => CursorIcon::Crosshair,
     }
 }
 

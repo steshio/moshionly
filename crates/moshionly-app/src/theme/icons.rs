@@ -35,6 +35,8 @@ pub const RECTANGLE: &str = "\u{e3f0}";
 pub const CIRCLE: &str = "\u{e18a}";
 /// The `star` icon.
 pub const STAR: &str = "\u{e46a}";
+/// The `arrow-up-right` icon.
+pub const ARROW_UP_RIGHT: &str = "\u{e092}";
 /// The `pen-nib` icon.
 pub const PEN_NIB: &str = "\u{e3ac}";
 /// The `text-t` icon.

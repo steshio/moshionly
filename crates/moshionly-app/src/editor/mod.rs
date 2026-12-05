@@ -24,8 +24,8 @@
 //! - [`motion`]: dragging in the Animate tab makes move actions, and the
 //!   paths layers travel.
 //! - [`playback`]: the playhead tied to a clock while playing.
-//! - [`create`], [`pen`] and [`text`]: making layers with the tools, and
-//!   typing text on the canvas.
+//! - [`create`], [`pen`], [`line`] and [`text`]: making layers with the
+//!   tools, straight lines and arrows, and typing text on the canvas.
 //! - [`media`]: bringing video and sound files in as video layers and
 //!   audio items.
 //! - [`clipboard`]: copying and pasting layers as Moshionly's JSON.
@@ -51,6 +51,7 @@ pub mod describe;
 pub mod drag;
 pub mod effects;
 pub mod inspect;
+pub mod line;
 pub mod media;
 pub mod motion;
 pub mod pen;

@@ -180,6 +180,10 @@ commands! {
     ToolArtboard: Tools, "Scene", Some(icons::FRAME_CORNERS), key(Key::A);
     ToolRectangle: Tools, "Rectangle", Some(icons::RECTANGLE), key(Key::R);
     ToolEllipse: Tools, "Ellipse", Some(icons::CIRCLE), key(Key::O);
+    // No key for the line: L is still loop playback, and moving that is for the
+    // shortcuts to settle together. Shift and L is the arrow, as in Figma.
+    ToolLine: Tools, "Line", Some(icons::LINE_SEGMENT), None;
+    ToolArrow: Tools, "Arrow", Some(icons::ARROW_UP_RIGHT), shift(Key::L);
     ToolStar: Tools, "Star", Some(icons::STAR), key(Key::S);
     ToolPen: Tools, "Pen", Some(icons::PEN_NIB), key(Key::P);
     ToolText: Tools, "Text", Some(icons::TEXT_T), key(Key::T);
@@ -672,6 +676,15 @@ mod tests {
         assert_eq!(
             frame(&ctx, &mut registry, press(Modifiers::COMMAND, Key::Z)),
             [CommandId::Undo]
+        );
+        // L is still loop playback; the arrow is Shift and L, as in Figma.
+        assert_eq!(
+            frame(&ctx, &mut registry, press(Modifiers::NONE, Key::L)),
+            [CommandId::ToggleLoop]
+        );
+        assert_eq!(
+            frame(&ctx, &mut registry, press(Modifiers::SHIFT, Key::L)),
+            [CommandId::ToolArrow]
         );
         // ⌘S saves; plain S is the star tool.
         assert_eq!(

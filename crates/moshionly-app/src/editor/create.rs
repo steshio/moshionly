@@ -1,7 +1,9 @@
 //! Making new layers with the tools of the tool bar.
 //!
 //! A drag draws the layer from corner to corner (Shift for a square or a
-//! circle, Alt from the centre), a click places it at its default size.
+//! circle, Alt from the centre), a click places it at its default size. A
+//! line or an arrow is drawn from its first end to its second (Shift holds
+//! it to steps of 45 degrees); see [`line`](super::line).
 //! Shapes and text go into the artboard under the pointer; an artboard can
 //! be drawn anywhere. The new layer is named after its type with the next
 //! free number, and drawing it is one undo step.
@@ -18,6 +20,7 @@ use super::Editor;
 use super::describe::{next_name, type_label};
 use super::drag::{SNAP_DISTANCE, snaps};
 use super::inspect::tidy;
+use super::line::{DEFAULT_LINE, constrained, snapped_end};
 use super::snap::{SnapTargets, snap_point};
 use crate::shell::Tool;
 
@@ -63,6 +66,7 @@ pub fn tool_type(tool: Tool) -> Option<NodeType> {
         Tool::Rectangle => NodeType::Rect,
         Tool::Ellipse => NodeType::Ellipse,
         Tool::Star => NodeType::Star,
+        Tool::Line | Tool::Arrow => NodeType::Path,
         Tool::Text => NodeType::Text,
         Tool::Select | Tool::Pen | Tool::Image => return None,
     })
@@ -97,6 +101,8 @@ pub struct CreateDrag {
     pub targets: SnapTargets,
     /// Whether it is text, which gets a fixed width when drawn.
     pub text: bool,
+    /// Whether it is a line or an arrow, drawn from `start` to the pointer.
+    pub line: bool,
 }
 
 impl Editor {
@@ -169,6 +175,13 @@ impl Editor {
     /// top-left corner at `world`, selects it and returns it. One undo step.
     pub fn create_at(&mut self, tool: Tool, world: Pos2) -> Result<NodeId, CreateError> {
         let ty = tool_type(tool).ok_or(CreateError::NotADrawingTool)?;
+        if tool.is_line() {
+            let artboard = self.artboard_at(world);
+            let end = world + vec2(DEFAULT_LINE, 0.0);
+            let id = self.add_line(tool, world, end, artboard.as_ref())?;
+            self.selection.select(id.clone());
+            return Ok(id);
+        }
         let side = if ty == NodeType::Artboard {
             DEFAULT_ARTBOARD
         } else {
@@ -200,9 +213,19 @@ impl Editor {
             }
             _ => Pos2::ZERO,
         };
-        self.begin_gesture(&format!("Add {}", type_label(ty).to_lowercase()));
+        let what = match tool {
+            Tool::Line => "line".to_owned(),
+            Tool::Arrow => "arrow".to_owned(),
+            _ => type_label(ty).to_lowercase(),
+        };
+        self.begin_gesture(&format!("Add {what}"));
         let rect = Rect::from_min_size(world, Vec2::splat(1.0));
-        let id = match self.add_node(ty, rect, artboard.as_ref()) {
+        let added = if tool.is_line() {
+            self.add_line(tool, world, world, artboard.as_ref())
+        } else {
+            self.add_node(ty, rect, artboard.as_ref())
+        };
+        let id = match added {
             Ok(id) => id,
             Err(error) => {
                 let _ = self.cancel_gesture();
@@ -240,6 +263,7 @@ impl Editor {
             origin,
             targets: SnapTargets::from_rects(rects),
             text: ty == NodeType::Text,
+            line: tool.is_line(),
         })
     }
 
@@ -251,6 +275,20 @@ impl Editor {
         modifiers: Modifiers,
         zoom: f32,
     ) -> Result<Vec<[Pos2; 2]>, CreateError> {
+        if drag.line {
+            let mut end = world;
+            if modifiers.shift {
+                end = constrained(drag.start, end);
+            }
+            let mut guides = Vec::new();
+            if snaps(modifiers) {
+                let threshold = SNAP_DISTANCE / zoom.max(1e-3);
+                (end, guides) =
+                    snapped_end(drag.start, end, &drag.targets, threshold, modifiers.shift);
+            }
+            self.set_line(&drag.id, drag.start, end, "Draw")?;
+            return Ok(guides);
+        }
         let mut end = world;
         let mut guides = Vec::new();
         if snaps(modifiers) {
@@ -550,6 +588,98 @@ mod tests {
         let id = editor.selection.single().unwrap().clone();
         assert_eq!(layer(&editor, &id).width, 797.0);
         assert!(!guides.is_empty());
+    }
+
+    /// The two ends of the line `id` on the canvas.
+    fn ends_of(editor: &Editor, id: &NodeId) -> (Pos2, Pos2) {
+        let line = editor.line_ends(id).expect("it is a line");
+        (line.start, line.end)
+    }
+
+    #[test]
+    fn a_drag_draws_a_line_from_where_it_began_to_the_pointer() {
+        let mut editor = editor();
+        let drag = editor.begin_create(Tool::Line, pos2(200.0, 500.0)).unwrap();
+        editor
+            .drag_create(&drag, pos2(333.0, 417.0), Modifiers::CTRL, 1.0)
+            .unwrap();
+        editor.end_create(&drag);
+        let id = editor.selection.single().unwrap().clone();
+        let node = editor.document().get(&id).unwrap();
+        assert_eq!(node.node_type(), NodeType::Path);
+        assert_eq!(node.name(), "Line 1");
+        assert_eq!(
+            ends_of(&editor, &id),
+            (pos2(200.0, 500.0), pos2(333.0, 417.0))
+        );
+        // One undo takes it away, and says what it was.
+        assert_eq!(editor.undo_label().as_deref(), Some("Undo Add line"));
+        editor.undo().unwrap();
+        assert!(!editor.document().contains(&id));
+    }
+
+    #[test]
+    fn shift_holds_a_line_to_steps_of_45_degrees_and_an_arrow_has_a_head() {
+        let mut editor = editor();
+        let drag = editor
+            .begin_create(Tool::Arrow, pos2(200.0, 500.0))
+            .unwrap();
+        let shift = Modifiers::SHIFT | Modifiers::CTRL;
+        editor
+            .drag_create(&drag, pos2(400.0, 512.0), shift, 1.0)
+            .unwrap();
+        let (start, end) = ends_of(&editor, &drag.id);
+        assert_eq!(end.y, start.y, "close to flat, so flat");
+        editor
+            .drag_create(&drag, pos2(300.0, 610.0), shift, 1.0)
+            .unwrap();
+        let (start, end) = ends_of(&editor, &drag.id);
+        assert!(((end.x - start.x) - (end.y - start.y)).abs() < 1e-3);
+        editor.end_create(&drag);
+        let id = editor.selection.single().unwrap().clone();
+        let stroke = match &editor.document().get(&id).unwrap().data {
+            moshionly_core::model::NodeData::Path(path) => path.stroke.clone().unwrap(),
+            _ => panic!("an arrow is a path"),
+        };
+        assert_eq!(
+            stroke.end_style,
+            moshionly_core::model::EndStyle::TriangleArrow
+        );
+        assert_eq!(editor.document().get(&id).unwrap().name(), "Arrow 1");
+    }
+
+    #[test]
+    fn a_line_snaps_its_end_to_the_edges_of_what_is_around_it() {
+        let mut editor = editor();
+        let drag = editor.begin_create(Tool::Line, pos2(200.0, 800.0)).unwrap();
+        // The artboard's right edge is at 1000, and the loose rect's left
+        // edge at 700.
+        let guides = editor
+            .drag_create(&drag, pos2(997.0, 700.0), Modifiers::NONE, 1.0)
+            .unwrap();
+        assert_eq!(ends_of(&editor, &drag.id).1.x, 1000.0);
+        assert!(!guides.is_empty());
+        // Ctrl turns snapping off.
+        editor
+            .drag_create(&drag, pos2(997.0, 700.0), Modifiers::CTRL, 1.0)
+            .unwrap();
+        assert_eq!(ends_of(&editor, &drag.id).1.x, 997.0);
+        editor.end_create(&drag);
+    }
+
+    #[test]
+    fn a_click_places_a_line_a_hundred_pixels_long() {
+        let mut editor = editor();
+        let id = editor.create_at(Tool::Arrow, pos2(300.0, 600.0)).unwrap();
+        assert_eq!(editor.selection.single(), Some(&id));
+        assert_eq!(
+            ends_of(&editor, &id),
+            (pos2(300.0, 600.0), pos2(400.0, 600.0))
+        );
+        assert_eq!(
+            editor.create_at(Tool::Line, pos2(1050.0, 50.0)),
+            Err(CreateError::NoArtboard)
+        );
     }
 
     #[test]
