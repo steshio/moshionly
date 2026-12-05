@@ -131,6 +131,17 @@ impl Editor {
         Some(guide_world(rect, &self.guide(guide)?))
     }
 
+    /// Adds the guides of `scene` to what a layer snaps to, unless they are
+    /// hidden: a line that cannot be seen would only be in the way.
+    pub(super) fn add_guide_targets(&self, targets: &mut SnapTargets, scene: &NodeId) {
+        if !self.guides_shown {
+            return;
+        }
+        if let Some(rect) = self.artboard_rect(scene) {
+            targets.add_guides(rect, self.guides_of(scene));
+        }
+    }
+
     /// What a guide dragged in `scene` snaps to: the scene's edges and
     /// centre, and the edges and centres of what is drawn in it.
     fn guide_targets(&mut self, scene: &NodeId) -> SnapTargets {

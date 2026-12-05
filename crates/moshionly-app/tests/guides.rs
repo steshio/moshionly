@@ -385,3 +385,49 @@ fn the_canvas_still_works_next_to_the_rulers() {
     assert_eq!(harness.state().editor().selection.ids().len(), 1);
     assert!(guides(&harness).is_empty());
 }
+
+/// The `x` of a layer, as the document has it.
+fn layer_x(harness: &Harness<'_, Shell>, id: &str) -> f64 {
+    harness
+        .state()
+        .editor()
+        .document()
+        .get(&NodeId::from(id))
+        .and_then(|node| node.layer())
+        .map(|layer| layer.x)
+        .expect("the layer is there")
+}
+
+#[test]
+fn a_layer_dragged_near_a_guide_snaps_to_it() {
+    let mut harness = harness();
+    pull_vertical(&mut harness, 150.0);
+    // Select the card, which starts at 240, and drag it 87 to the left: its
+    // edge would be 3 from the guide.
+    click_world(&mut harness, pos2(300.0, 400.0));
+    assert_eq!(harness.state().editor().selection.ids().len(), 1);
+    let from = screen(&harness, pos2(540.0, 540.0));
+    drag_to_world(&mut harness, from, pos2(540.0 - 87.0, 540.0));
+    assert_eq!(layer_x(&harness, "card"), 150.0);
+    // One step for the move, and the guide is still where it was.
+    assert_eq!(
+        harness.state().editor().undo_label().as_deref(),
+        Some("Undo Move")
+    );
+    assert_eq!(guides(&harness), [(GuideAxis::Vertical, 150.0)]);
+}
+
+#[test]
+fn hidden_guides_do_not_pull_layers() {
+    let mut harness = harness();
+    pull_vertical(&mut harness, 150.0);
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Semicolon);
+    harness.run();
+    assert!(!harness.state().guides_shown());
+    // The drag that snapped in the test above leaves the card three short.
+    click_world(&mut harness, pos2(300.0, 400.0));
+    let from = screen(&harness, pos2(540.0, 540.0));
+    drag_to_world(&mut harness, from, pos2(540.0 - 87.0, 540.0));
+    let x = layer_x(&harness, "card");
+    assert!((x - 153.0).abs() < 1.5 && x != 150.0, "{x}");
+}
