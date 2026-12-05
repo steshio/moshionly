@@ -876,3 +876,54 @@ fn the_lines_are_about_the_layer_while_actions_are_still_selected() {
     assert!(enabled("Group selection"));
     assert!(!enabled("Ungroup"), "the dot is not a group");
 }
+
+#[test]
+fn the_menu_of_several_scenes_is_about_scenes_and_offers_only_what_works_on_all() {
+    let (mut harness, first, second) = two_scenes();
+    harness
+        .state_mut()
+        .editor_mut()
+        .selection
+        .set([first.clone(), second.clone()]);
+    harness.run();
+    // Inside the first scene, which is inside the box around both.
+    let spot = empty_spot_in(&harness, &first);
+    right_click(&mut harness, spot);
+    assert!(listed(&harness, "Duplicate scene"), "the scenes' menu");
+    assert_eq!(selection(&harness), [first, second], "both are selected");
+
+    let enabled = |harness: &Harness<'_, Shell>, label: &str| {
+        !harness.get_by_label(label).accesskit_node().is_disabled()
+    };
+    // Rename is for one scene, and says so in words about scenes.
+    assert!(!listed(&harness, "Rename layer"));
+    assert!(!enabled(&harness, "Rename scene"));
+    let line = harness.get_by_label("Rename scene").rect().center();
+    harness.hover_at(line);
+    harness.run_steps(40);
+    assert!(
+        harness
+            .query_by_label("Select one scene to rename.")
+            .is_some(),
+        "the reason shows"
+    );
+
+    // Export takes one scene.
+    assert!(!enabled(&harness, "Export this scene…"));
+    let line = harness.get_by_label("Export this scene…").rect().center();
+    harness.hover_at(line);
+    harness.run_steps(40);
+    assert!(
+        harness
+            .query_by_label("Select one scene to export.")
+            .is_some(),
+        "the reason shows"
+    );
+    // Duplicate works on all of them.
+    assert!(enabled(&harness, "Duplicate scene"));
+
+    // Clicking the greyed line opens nothing.
+    harness.get_by_label("Export this scene…").click();
+    harness.run_steps(6);
+    assert!(!harness.state().is_export_dialog_open());
+}

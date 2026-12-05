@@ -575,7 +575,8 @@ pub(super) fn enable_edit_commands(registry: &mut CommandRegistry, editor: &Edit
 
 /// Names the commands that switch something after what they do to the
 /// selection now: "Hide layer" or "Show layer", "Lock scene", "Rename
-/// scene". The command's own name says it in general.
+/// scene", and says why Rename cannot run in the same words. The command's
+/// own name says it in general.
 fn name_edit_commands(registry: &mut CommandRegistry, editor: &Editor) {
     let document = editor.document();
     let ids = editor.selection.ids();
@@ -606,12 +607,14 @@ fn name_edit_commands(registry: &mut CommandRegistry, editor: &Editor) {
         CommandId::ToggleLocked,
         Some(format!("{} {noun}", if locked { "Unlock" } else { "Lock" })),
     );
-    registry.set_label(
-        CommandId::RenameLayer,
-        scenes
-            .then(|| "Rename scene".to_owned())
-            .filter(|_| ids.len() == 1),
-    );
+    // Only one can be renamed, which is said for scenes as for layers.
+    let (name, reason) = if scenes {
+        ("Rename scene", "Select one scene to rename.")
+    } else {
+        ("Rename layer", "Select one layer to rename.")
+    };
+    registry.set_label(CommandId::RenameLayer, scenes.then(|| name.to_owned()));
+    registry.set_disabled_reason(CommandId::RenameLayer, Some(reason.to_owned()));
 }
 
 /// Why the Edit commands cannot run when they cannot, for the tooltip of
@@ -826,6 +829,63 @@ mod tests {
                 (false, true, true)
             )
         );
+    }
+
+    #[test]
+    fn rename_is_about_scenes_when_only_scenes_are_selected() {
+        let document = io::parse(
+            r##"{"format":"moshionly","version":1,"name":"Test","nodes":[
+            {"id":"one","parent":null,"index":"a0","type":"artboard","width":100,"height":100},
+            {"id":"two","parent":null,"index":"a1","type":"artboard","width":100,"height":100},
+            {"id":"a","parent":"one","index":"a0","type":"rect"},
+            {"id":"b","parent":"one","index":"a1","type":"rect"}
+            ]}"##,
+        )
+        .unwrap();
+        let mut editor = Editor::new(
+            moshionly_agent::SessionHandle::from_document(document),
+            moshionly_render::Renderer::new(
+                moshionly_render::FontLibrary::bundled(),
+                moshionly_render::AssetLoader::default(),
+            ),
+        );
+        let mut registry = CommandRegistry::new();
+        explain_edit_commands(&mut registry);
+        let mut says = |ids: &[&str]| {
+            editor.selection.set(ids.iter().map(|id| NodeId::from(*id)));
+            enable_edit_commands(&mut registry, &editor);
+            (
+                registry.is_enabled(CommandId::RenameLayer),
+                registry.label(CommandId::RenameLayer).to_owned(),
+                registry
+                    .disabled_reason(CommandId::RenameLayer)
+                    .map(str::to_owned),
+            )
+        };
+        let reason = |text: &str| Some(text.to_owned());
+        // One scene can be renamed.
+        assert_eq!(says(&["one"]), (true, "Rename scene".to_owned(), None));
+        // Several cannot, and it is the scenes that are too many.
+        assert_eq!(
+            says(&["one", "two"]),
+            (
+                false,
+                "Rename scene".to_owned(),
+                reason("Select one scene to rename.")
+            )
+        );
+        // Layers, alone or with a scene, are layers.
+        for ids in [&["a", "b"][..], &["one", "a"][..], &[][..]] {
+            assert_eq!(
+                says(ids),
+                (
+                    false,
+                    "Rename layer".to_owned(),
+                    reason("Select one layer to rename.")
+                ),
+                "{ids:?}"
+            );
+        }
     }
 
     #[test]

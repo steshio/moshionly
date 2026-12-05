@@ -20,7 +20,11 @@
 use egui::{Pos2, Rect, Ui};
 use moshionly_core::NodeType;
 
-use super::{InspectorTab, Shell, inspector::add_menu_items, parts::command_entry};
+use super::{
+    InspectorTab, Shell,
+    inspector::add_menu_items,
+    parts::{command_entry, command_entry_blocked},
+};
 use crate::{
     commands::{CommandId, CommandRegistry},
     editor::actions::{MenuSection, menu_for},
@@ -47,6 +51,10 @@ pub(super) enum Entry {
     /// A command under another name that says more here: "Delete scene"
     /// for Delete.
     Named(CommandId, &'static str),
+    /// A command that works on one scene, under a name for it: greyed out,
+    /// saying why, while several scenes are selected: "Export this scene…"
+    /// takes the current scene, not all of them.
+    OneScene(CommandId, &'static str, &'static str),
     /// Add action, the Animate tab's list of actions to add. It is only
     /// there while the Animate tab is the editing mode.
     AddAction,
@@ -56,7 +64,7 @@ pub(super) enum Entry {
     Separator,
 }
 
-use Entry::{AddAction, Command, Named, Separator};
+use Entry::{AddAction, Command, Named, OneScene, Separator};
 
 /// The menu of a right click on layers: what works on the selection.
 const LAYERS: &[Entry] = &[
@@ -101,7 +109,11 @@ const CANVAS: &[Entry] = &[
 const SCENE: &[Entry] = &[
     Command(CommandId::RenameLayer),
     Named(CommandId::Duplicate, "Duplicate scene"),
-    Named(CommandId::Export, "Export this scene…"),
+    OneScene(
+        CommandId::Export,
+        "Export this scene…",
+        "Select one scene to export.",
+    ),
     Separator,
     Named(CommandId::Delete, "Delete scene"),
 ];
@@ -162,6 +174,8 @@ struct Inputs<'a> {
     registry: &'a CommandRegistry,
     /// The Animate tab is the editing mode.
     animating: bool,
+    /// How many layers or scenes are selected.
+    selected: usize,
     /// The actions Add action offers for the selection.
     actions: &'a [(MenuSection, NodeType)],
 }
@@ -228,6 +242,7 @@ impl Shell {
         let inputs = Inputs {
             registry: &self.commands,
             animating,
+            selected: self.editor.selection.len(),
             actions: &actions,
         };
 
@@ -294,6 +309,10 @@ fn add_entries(ui: &mut Ui, entries: &[Entry], inputs: &Inputs<'_>, drawn: &mut 
             Separator => menu_separator(ui),
             Command(id) => command_line(ui, *id, None, inputs, drawn),
             Named(id, label) => command_line(ui, *id, Some(label), inputs, drawn),
+            OneScene(id, label, reason) if inputs.selected > 1 => {
+                command_entry_blocked(ui, *id, label, reason);
+            }
+            OneScene(id, label, _) => command_line(ui, *id, Some(label), inputs, drawn),
             AddAction => {
                 let available = !inputs.actions.is_empty();
                 let item = MenuItem::new("Add action").icon(icons::PLUS).submenu(true);
@@ -340,7 +359,7 @@ mod tests {
         entries
             .iter()
             .flat_map(|entry| match entry {
-                Command(id) | Named(id, _) => vec![*id],
+                Command(id) | Named(id, _) | OneScene(id, ..) => vec![*id],
                 AddAction | Separator => Vec::new(),
             })
             .collect()
@@ -451,8 +470,11 @@ mod tests {
     fn what_a_menu_offers_never_calls_a_scene_an_artboard() {
         for target in EVERY_TARGET {
             for entry in entries(target) {
-                if let Named(_, label) = entry {
+                if let Named(_, label) | OneScene(_, label, _) = entry {
                     assert!(!label.to_lowercase().contains("artboard"), "{label}");
+                }
+                if let OneScene(_, _, reason) = entry {
+                    assert!(!reason.to_lowercase().contains("artboard"), "{reason}");
                 }
             }
         }
