@@ -520,8 +520,6 @@ fn chat_no_provider_ready() {
     if !can_render() {
         return;
     }
-    // The settings open by themselves the first time; this shows the panel
-    // the person sees after closing them.
     for variant in Variant::ALL {
         let mut chat = chat(ScriptedSource::new(statuses(&[])));
         let (tools, artboard, _) = document();
@@ -546,9 +544,7 @@ fn chat_no_provider_ready() {
                     keyboard_elsewhere: false,
                 },
             );
-            if chat.is_settings_open() {
-                chat.close_settings();
-            }
+            assert!(!chat.is_settings_open(), "nothing opens the settings");
         });
         assert_rendered(&image, size, variant);
         println!("wrote {}", path.display());

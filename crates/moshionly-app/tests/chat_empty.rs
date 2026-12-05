@@ -13,7 +13,7 @@ use moshionly_ai::{AiSettings, MemoryKeyStore, ProviderRegistry, ReadyState};
 use moshionly_app::chat::testing::{ScriptedProvider, ScriptedSource, Step, statuses};
 use moshionly_app::chat::{AgentLight, Chat};
 
-use chat_support::{State, harness_raw, harness_sized, ready, type_message};
+use chat_support::{State, harness_raw, harness_sized, ready, settle, type_message};
 
 const SIZE: egui::Vec2 = vec2(336.0, 700.0);
 
@@ -121,9 +121,13 @@ fn with_no_ai_the_panel_says_what_each_one_needs_and_how_to_set_one_up() {
     let registry = ProviderRegistry::new(AiSettings::default(), Arc::new(MemoryKeyStore::new()));
     let chat = Chat::with_source(registry, Arc::new(ScriptedSource::new(checked)), None);
     let mut harness = harness_raw(chat, SIZE, None);
-    harness.run_steps(4);
-    harness.state_mut().chat.close_settings();
-    harness.run_steps(3);
+    settle(&mut harness, |state| {
+        state.chat.controller().statuses().is_some()
+    });
+    assert!(
+        !harness.state().chat.is_settings_open(),
+        "the settings stay closed until asked for"
+    );
     assert!(harness.query_by_label("Connect an AI to start").is_some());
     assert!(
         harness
