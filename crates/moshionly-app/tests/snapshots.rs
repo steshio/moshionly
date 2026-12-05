@@ -1824,6 +1824,32 @@ fn edit_menu_with_actions_and_easing() {
     }
 }
 
+/// The main menu's Edit commands in the shortest window the editor allows:
+/// the list is cut at the bottom of the window and scrolls.
+#[test]
+fn edit_menu_in_a_short_window() {
+    use egui_kittest::kittest::Queryable as _;
+    if !can_render() {
+        return;
+    }
+    let size = vec2(960.0, 600.0);
+    for variant in Variant::ALL {
+        let mut harness = interactive(size, variant);
+        let menu = harness.get_by_label_contains("Main menu:").rect().center();
+        harness.hover_at(menu);
+        harness.drag_at(menu);
+        harness.drop_at(menu);
+        harness.run();
+        let edit = harness.get_by_label("Edit").rect().center();
+        harness.hover_at(edit);
+        harness.run();
+        harness.hover_at(egui::pos2(edit.x, edit.y - 80.0));
+        harness.run();
+        let area = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(460.0, size.y));
+        save_crop(&mut harness, "edit-menu-short-window", variant, area);
+    }
+}
+
 /// The layer list's right-click menu on a layer that has actions, with
 /// actions copied.
 #[test]

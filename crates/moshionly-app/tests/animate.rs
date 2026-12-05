@@ -27,10 +27,15 @@ const DEMO: &str = concat!(
 /// The editor on `session` in a 1440 by 900 window, drawing on the test's
 /// thread with the bundled fonts.
 fn harness_on(session: SessionHandle) -> Harness<'static, Shell> {
+    harness_sized(session, vec2(1440.0, 900.0))
+}
+
+/// The editor on `session` in a window of `size`.
+fn harness_sized(session: SessionHandle, size: egui::Vec2) -> Harness<'static, Shell> {
     let renderer = Renderer::new(FontLibrary::bundled(), AssetLoader::default());
     let shell = Shell::headless(Settings::default(), session, renderer);
     let mut harness = Harness::builder()
-        .with_size(vec2(1440.0, 900.0))
+        .with_size(size)
         .with_step_dt(1.0 / 60.0)
         .with_context_setup(theme::install)
         .build_ui_state(
@@ -984,6 +989,33 @@ fn a_folder_of_actions_is_copied_and_pasted_as_a_folder_for_each_layer() {
     harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
     harness.run();
     assert_eq!(folders(&harness), 1, "one undo takes the folders away");
+}
+
+#[test]
+fn the_edit_menu_scrolls_in_a_short_window() {
+    let session = SessionHandle::open(DEMO).expect("the demo opens");
+    let mut harness = harness_sized(session, vec2(960.0, 600.0));
+    open_edit_menu(&mut harness);
+    // The last row is below the window until the menu is scrolled.
+    let last = |harness: &Harness<'_, Shell>| {
+        harness
+            .get_all_by_label("Detach instance")
+            .map(|node| node.rect())
+            .find(|rect| rect.center().x < 420.0)
+            .expect("the menu's last row")
+    };
+    assert!(last(&harness).bottom() > 600.0, "{:?}", last(&harness));
+    let over = harness.get_by_label("Cut").rect().center();
+    harness.hover_at(over);
+    harness.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: vec2(0.0, -400.0),
+        phase: egui::TouchPhase::Move,
+        modifiers: Modifiers::NONE,
+        source: egui::MouseWheelSource::Wheel,
+    });
+    harness.run_steps(10);
+    assert!(last(&harness).bottom() <= 600.0, "{:?}", last(&harness));
 }
 
 #[test]
