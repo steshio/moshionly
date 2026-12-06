@@ -501,7 +501,7 @@ pub struct SelectionView {
 fn selection_chip(ui: &mut Ui, origin: Pos2, selection: &SelectionView) -> bool {
     let theme = Theme::of(ui);
     let c = &theme.color;
-    let tone = c.tone(Tone::Accent);
+    let tone = c.tone(Tone::Neutral);
     let (text, ink) = if selection.off {
         ("Selection off", c.text_secondary)
     } else {
@@ -916,7 +916,10 @@ pub fn status_line(ui: &mut Ui, rect: Rect, editing: Option<&str>) {
     let c = &theme.color;
     let spinner =
         Rect::from_center_size(pos2(rect.left() + 6.0, rect.center().y), Vec2::splat(12.0));
-    ui.place(spinner, egui::Spinner::new().size(12.0).color(c.accent));
+    ui.place(
+        spinner,
+        egui::Spinner::new().size(12.0).color(c.text_secondary),
+    );
     let text = match editing {
         Some(name) => format!("Editing “{name}”"),
         None => "Working…".to_owned(),

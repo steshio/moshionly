@@ -423,7 +423,7 @@ fn jump_pill(ui: &mut Ui, body: Rect, state: &PanelState) -> bool {
     );
     if state.new_text {
         ui.painter()
-            .circle_filled(pos2(pill.right() - 10.0, pill.top() + 6.0), 3.0, c.accent);
+            .circle_filled(pos2(pill.right() - 10.0, pill.top() + 6.0), 3.0, c.text);
     }
     // End takes the pill's place while the keyboard is on it.
     let end = response.has_focus() && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::End));

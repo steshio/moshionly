@@ -15,7 +15,7 @@ use moshionly_app::{
 };
 use moshionly_core::NodeId;
 use moshionly_render::{AssetLoader, FontLibrary, Renderer};
-use painted::{PaintedRect, fills_in, is_blue, painted_rects, painted_text};
+use painted::{PaintedRect, fills_in, is_accent_blue, painted_rects, painted_text};
 
 const DEMO: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -82,8 +82,13 @@ fn panels(harness: &Harness<'_, Shell>, theme: &Theme) -> (Rect, Rect) {
     (layout.left, layout.timeline)
 }
 
-fn blue_fills(fills: &[PaintedRect]) -> Vec<PaintedRect> {
-    fills.iter().copied().filter(|p| is_blue(p.fill)).collect()
+/// The fills that are blue and not a kind's colour.
+fn blue_fills(fills: &[PaintedRect], theme: &Theme) -> Vec<PaintedRect> {
+    fills
+        .iter()
+        .copied()
+        .filter(|p| is_accent_blue(p.fill, theme))
+        .collect()
 }
 
 #[test]
@@ -103,10 +108,10 @@ fn a_selected_layer_row_is_neutral_grey() {
         );
         // And nothing in the panel is blue.
         assert!(
-            blue_fills(&fills).is_empty(),
+            blue_fills(&fills, theme).is_empty(),
             "blue in the layers panel, dark={}: {:?}",
             theme.dark,
-            blue_fills(&fills)
+            blue_fills(&fills, theme)
         );
     }
 }
@@ -160,9 +165,9 @@ fn a_selected_layer_and_action_in_the_timeline_are_grey() {
         );
         // Nothing is filled blue: the accent is an outline here.
         assert!(
-            blue_fills(&fills).is_empty(),
+            blue_fills(&fills, theme).is_empty(),
             "blue in the timeline, dark={dark}: {:?}",
-            blue_fills(&fills)
+            blue_fills(&fills, theme)
         );
     }
 }
@@ -210,13 +215,13 @@ fn a_toggle_that_is_on_is_a_grey_tile_with_normal_text() {
         );
         let all = painted_rects(harness.output());
         assert!(
-            all.iter().all(|p| !is_blue(p.fill)),
+            all.iter().all(|p| !is_accent_blue(p.fill, theme)),
             "blue fill, dark={dark}"
         );
         assert!(
             painted_text(harness.output())
                 .iter()
-                .all(|t| !is_blue(t.color)),
+                .all(|t| !is_accent_blue(t.color, theme)),
             "blue icon, dark={dark}"
         );
     }
