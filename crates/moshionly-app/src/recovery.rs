@@ -123,10 +123,12 @@ pub struct Recovery {
 
 impl Recovery {
     /// Claims a place in `folder` (made if it is not there) and finds what
-    /// earlier runs left behind that is worth offering, newest first, one
-    /// per project. A copy whose project file was changed since is no
-    /// longer newer than it, and is cleared away with the rest that cannot
-    /// be used. Says in plain words why the folder cannot be used.
+    /// earlier runs left behind that is worth offering, newest first. Of
+    /// one project's copies the older ones are marked
+    /// ([`Leftover::earlier`]), not dropped. A copy whose project file was
+    /// changed since is no longer newer than it, and is cleared away with
+    /// the rest that cannot be used. Says in plain words why the folder
+    /// cannot be used.
     pub fn start(folder: &Path) -> Result<(Self, Vec<Leftover>), String> {
         let fail =
             |what: &str, error: std::io::Error| format!("{what}: {}", crate::home::reason(&error));
@@ -182,6 +184,9 @@ pub struct Leftover {
     lock: File,
     /// The project file the work is on; `None` when it was never saved.
     pub project: Option<PathBuf>,
+    /// A newer copy of the same project is offered too, so this one is the
+    /// work as it was earlier, and different work, not a part of it.
+    pub earlier: bool,
     /// The project's own name, which may be empty.
     pub name: String,
     /// When the copy was last written.
@@ -209,7 +214,7 @@ impl Leftover {
 }
 
 /// The copies in `folder` that no running app holds, other than `own`'s,
-/// worth offering: newest first, one per project. The others are removed.
+/// worth offering: newest first. Copies that cannot be used are removed.
 fn leftovers(folder: &Path, own: &str) -> Vec<Leftover> {
     let Ok(entries) = std::fs::read_dir(folder) else {
         return Vec::new();
@@ -240,6 +245,7 @@ fn leftovers(folder: &Path, own: &str) -> Vec<Leftover> {
                 lock_path,
                 lock,
                 project: note.project,
+                earlier: false,
                 name: note.name,
                 saved: UNIX_EPOCH + Duration::from_secs(note.saved),
             }),
@@ -251,17 +257,16 @@ fn leftovers(folder: &Path, own: &str) -> Vec<Leftover> {
         }
     }
     found.sort_by_key(|leftover| std::cmp::Reverse(leftover.saved));
+    // Two copies of one project are two crashes with different work: both
+    // are asked about, the older one marked, and none is dropped unasked.
     let mut projects = HashSet::new();
-    let (keep, older): (Vec<_>, Vec<_>) = found.into_iter().partition(|leftover| {
-        leftover
+    for leftover in &mut found {
+        leftover.earlier = leftover
             .project
             .as_ref()
-            .is_none_or(|p| projects.insert(p.clone()))
-    });
-    for leftover in older {
-        leftover.discard();
+            .is_some_and(|project| !projects.insert(project.clone()));
     }
-    keep
+    found
 }
 
 /// Takes `lock` for good if no other process holds it, and says whether one
@@ -460,7 +465,7 @@ mod tests {
     }
 
     #[test]
-    fn only_the_newest_copy_of_a_project_is_offered() {
+    fn an_older_copy_of_a_project_is_offered_after_the_newest_not_dropped() {
         let scratch = Scratch::new("newest");
         let project = scratch.0.join("Teaser.moshi");
         let base = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
@@ -477,9 +482,29 @@ mod tests {
             drop(crashed);
         }
         let (_own, found) = Recovery::start(&scratch.recovery()).unwrap();
-        assert_eq!(found.len(), 1);
+        assert_eq!(found.len(), 2, "different work, each one asked about");
         assert_eq!(found[0].name, "Newest");
-        assert_eq!(scratch.files(), 3 + 1, "the older copy is removed");
+        assert!(!found[0].earlier);
+        assert_eq!(found[1].name, "Older");
+        assert!(found[1].earlier, "and the older one says so");
+        assert_eq!(scratch.files(), 3 * 2 + 1, "nothing was removed");
+    }
+
+    #[test]
+    fn copies_of_different_projects_are_not_earlier_than_each_other() {
+        let scratch = Scratch::new("different");
+        for (name, project) in [("A", Some("A.moshi")), ("B", Some("B.moshi")), ("C", None)] {
+            let (crashed, _) = Recovery::start(&scratch.recovery()).unwrap();
+            let project = project.map(|file| scratch.0.join(file));
+            crashed
+                .slot()
+                .write(&document(name), project.as_deref(), SystemTime::now())
+                .unwrap();
+            drop(crashed);
+        }
+        let (_own, found) = Recovery::start(&scratch.recovery()).unwrap();
+        assert_eq!(found.len(), 3);
+        assert!(found.iter().all(|offer| !offer.earlier));
     }
 
     #[test]

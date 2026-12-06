@@ -563,6 +563,11 @@ impl Shell {
         let ago = home::edited_ago(saved, self.home.desktop.now());
         let ago = ago.trim_start_matches("Edited ");
         let waiting = self.autosave.offers.len() - 1;
+        let earlier = self
+            .autosave
+            .offers
+            .front()
+            .is_some_and(|offer| offer.earlier);
         let mut answer = None;
         // A click beside it is not an answer: only the close button and
         // Escape put it off.
@@ -577,7 +582,15 @@ impl Shell {
                     .font(theme.body())
                     .color(theme.color.text),
                 );
-                let more = format!("The changes were kept safe {ago}.{}", waiting_note(waiting));
+                let which = if earlier {
+                    " They are an earlier copy of this project’s work."
+                } else {
+                    ""
+                };
+                let more = format!(
+                    "The changes were kept safe {ago}.{which}{}",
+                    waiting_note(waiting)
+                );
                 ui.label(
                     RichText::new(more)
                         .font(theme.body())

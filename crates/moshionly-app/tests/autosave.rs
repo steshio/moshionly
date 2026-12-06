@@ -767,6 +767,42 @@ fn closing_the_question_decides_nothing_and_it_is_asked_again_at_the_next_launch
 }
 
 #[test]
+fn an_older_copy_of_the_same_project_is_asked_about_too_not_dropped() {
+    // One crash left work on Teaser; the next launch put the question off,
+    // opened Teaser from its file, worked on it, and crashed too.
+    let (desk, teaser) = crashed_on_teaser("two-copies");
+    desk.advance(60.0);
+    let mut harness = started(&desk, None);
+    harness.key_press(Key::Escape);
+    harness.run_steps(3);
+    harness.state_mut().open_path(&teaser);
+    change(&mut harness, "#990033");
+    pass(&desk, &mut harness, 3.0);
+    assert_eq!(desk.copies().len(), 2, "both are on disk");
+    drop(harness);
+
+    let mut harness = started(&desk, None);
+    assert_eq!(harness.state().recovery_offers(), 2, "both are offered");
+    assert_eq!(desk.copies().len(), 2, "and none was removed unasked");
+    assert!(
+        harness.query_by_label_contains("earlier copy").is_none(),
+        "the newest first"
+    );
+    harness.get_by_label("Discard").click();
+    harness.run_steps(3);
+    assert!(
+        harness.query_by_label_contains("earlier copy").is_some(),
+        "then the older one, and it says what it is"
+    );
+    harness.get_by_label("Recover").click();
+    harness.run_steps(3);
+    let scene = harness.state().editor().document().artboards()[0].clone();
+    let fill = harness.state().editor().document().get(&scene).unwrap();
+    assert!(fill.to_value().to_string().contains("336699"));
+    assert_eq!(harness.state().recovery_offers(), 0);
+}
+
+#[test]
 fn a_click_beside_the_question_is_not_an_answer_and_does_not_close_it() {
     let (desk, _teaser) = crashed_on_teaser("stray-click");
     let mut harness = started(&desk, None);
