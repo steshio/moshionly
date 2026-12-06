@@ -93,6 +93,7 @@ impl Shell {
     /// then new projects stay unsaved and nothing is cached or deleted.
     pub fn set_desktop(&mut self, desktop: Box<dyn Desktop>) {
         self.home.thumbnails.set_cache(desktop.cache_folder());
+        self.set_recovery_folder(desktop.recovery_folder());
         self.home.desktop = Arc::from(desktop);
     }
 
@@ -204,6 +205,7 @@ impl Shell {
         // "back".
         let overlay = egui::Popup::is_any_open(&ctx)
             || self.pending.is_some()
+            || self.is_recovery_asking()
             || self.path_prompt.is_some()
             || self.home.trashing.is_some()
             || self.home.renaming.is_some();
@@ -246,6 +248,7 @@ impl Shell {
         let anchor = ctx.content_rect().center_bottom() - egui::vec2(0.0, theme.space.xxl);
         self.toasts.show(&ctx, anchor);
         self.unsaved_prompt(&ctx);
+        self.recovery_prompt(&ctx);
         self.path_prompt(&ctx);
         // An answer the AI is writing goes on behind Home.
         self.poll_hidden_chat(&ctx);
@@ -265,8 +268,10 @@ impl Shell {
     /// project. Nothing else: the editor's shortcuts must not reach the
     /// project behind Home.
     fn home_keys(&mut self, ctx: &Context, overlay: bool) {
-        let asking =
-            self.pending.is_some() || self.path_prompt.is_some() || self.home.trashing.is_some();
+        let asking = self.pending.is_some()
+            || self.is_recovery_asking()
+            || self.path_prompt.is_some()
+            || self.home.trashing.is_some();
         let pressed = |id: CommandId| {
             id.shortcut()
                 .is_some_and(|shortcut| ctx.input_mut(|i| i.consume_shortcut(&shortcut)))

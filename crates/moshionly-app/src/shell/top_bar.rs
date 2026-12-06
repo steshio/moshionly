@@ -28,6 +28,8 @@ pub struct TopBar<'a> {
     pub project_name: &'a str,
     /// Whether the project has changes that are not saved.
     pub unsaved: bool,
+    /// Whether autosave holds a recovery copy of those changes.
+    pub autosaved: bool,
     /// Projects opened lately, the most recent first.
     pub recent: &'a [std::path::PathBuf],
     /// The canvas zoom, where 1 is 100%.
@@ -146,7 +148,12 @@ pub fn top_bar(
         let (dot, response) = left.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
         left.painter()
             .circle_filled(dot.center(), 3.0, theme.color.text_secondary);
-        crate::widgets::tooltip(response, "Unsaved changes", None);
+        let note = if bar.autosaved {
+            "Not saved to its file yet. Autosave keeps a copy safe meanwhile."
+        } else {
+            "Unsaved changes"
+        };
+        crate::widgets::tooltip(response, note, None);
     }
     match file {
         // A double-click renames, and leaves no menu open behind it.

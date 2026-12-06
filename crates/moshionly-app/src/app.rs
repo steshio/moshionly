@@ -196,10 +196,12 @@ fn quit_through_close() -> bool {
 impl eframe::App for MoshionlyApp {
     /// Runs before every frame and also while the window is covered or
     /// minimized, when `ui` does not: a design sent from Figma is then still
-    /// added, a covered window comes forward, and a minimized or hidden one
-    /// has its Dock icon ask for attention.
+    /// added, a covered window comes forward, a minimized or hidden one
+    /// has its Dock icon ask for attention, and what an agent changes is
+    /// still copied by autosave.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.shell.receive_imports(Some(ctx));
+        self.shell.keep_autosaving(ctx);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {

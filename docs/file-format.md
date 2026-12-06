@@ -33,6 +33,8 @@ A file with a higher `version` than the app knows is refused with a message that
 
 When Moshionly saves a file it writes one node per line, in tree order, with the fields of each node in a fixed order, and it leaves out every field that is at its default. Saving the same project twice gives the same bytes, so project files work well in version control. None of that is required when you write a file yourself: order and white space are free.
 
+Autosave keeps its recovery copy of the open project in this same format, as an ordinary `.moshi` file in the app's own folder: it never writes your project file, which only Save writes, so nothing about the format changes for it.
+
 ## Nodes
 
 A project is a flat list of nodes. Every node is either a **layer** (something that is drawn) or an **animation** (something that changes a layer over time). The `type` field says which, and decides which other fields the node has. Sound (`audio`) counts as an animation: it sits on a timeline, but changes no layer.

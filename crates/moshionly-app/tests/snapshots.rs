@@ -1873,6 +1873,10 @@ impl moshionly_app::home::Desktop for SnapshotDesk {
         Some(self.root.join("cache"))
     }
 
+    fn recovery_folder(&self) -> Option<std::path::PathBuf> {
+        Some(self.root.join("recovery"))
+    }
+
     fn reveal(&self, _path: &std::path::Path) -> Result<(), String> {
         Ok(())
     }
@@ -2184,6 +2188,152 @@ fn scene_rename() {
         save_render(&mut harness, "scene-rename", variant);
     }
 }
+
+/// Leaves the work on "Launch day" behind as a crash does, copied
+/// `minutes` before the desk's clock, and returns the project's file.
+fn crashed_work(desk: &SnapshotDesk, minutes: u64) -> std::path::PathBuf {
+    let project = desk.root.join("Moshionly/Launch day.moshi");
+    let document = moshionly_core::io::load(&project).unwrap();
+    let (recovery, _) =
+        moshionly_app::recovery::Recovery::start(&desk.root.join("recovery")).unwrap();
+    let at = desk.now - std::time::Duration::from_secs(minutes * 60);
+    recovery
+        .slot()
+        .write(&document, Some(&project), at)
+        .unwrap();
+    // The app ended: the lock is let go and the copy stays.
+    drop(recovery);
+    // The file was last saved well before the work was copied.
+    for copy in std::fs::read_dir(desk.root.join("recovery"))
+        .unwrap()
+        .flatten()
+    {
+        if copy.path().extension().is_some_and(|e| e == "moshi") {
+            let file = std::fs::File::options()
+                .write(true)
+                .open(copy.path())
+                .unwrap();
+            file.set_modified(at).unwrap();
+        }
+    }
+    project
+}
+
+/// The question after a crash, over Home and over the editor, and with
+/// another project waiting behind it.
+#[test]
+fn recover_after_a_crash() {
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1100.0, 720.0);
+    for (name, open, more) in [
+        ("recover-home", None, false),
+        ("recover-editor", Some("Launch day.moshi"), false),
+        ("recover-two", None, true),
+    ] {
+        let desk = SnapshotDesk::with_projects(name);
+        crashed_work(&desk, 4);
+        if more {
+            // Work on a project that was never saved, a day older.
+            let (older, _) =
+                moshionly_app::recovery::Recovery::start(&desk.root.join("recovery")).unwrap();
+            let document = moshionly_app::shell::new_document();
+            let at = desk.now - std::time::Duration::from_secs(26 * 3600);
+            older.slot().write(&document, None, at).unwrap();
+            drop(older);
+        }
+        for variant in Variant::ALL {
+            // The copy is offered once: each variant asks again of the
+            // same files, which the shell below holds until it is dropped.
+            let mut shell = home_shell(&desk, Vec::new(), None);
+            if let Some(file) = open {
+                shell.open_path(&desk.root.join("Moshionly").join(file));
+            }
+            assert!(shell.recovery_offers() >= 1);
+            let (path, image) = snapshot(name, size, variant, move |ui| {
+                with_pictures(&mut shell, ui);
+            });
+            assert_rendered(&image, size, variant);
+            println!("wrote {}", path.display());
+        }
+        let _ = std::fs::remove_dir_all(&desk.root);
+    }
+}
+
+/// The question about an earlier copy of a project that has a newer one,
+/// with two more projects waiting behind it.
+#[test]
+fn recover_an_earlier_copy() {
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1100.0, 720.0);
+    for variant in Variant::ALL {
+        // Answering the first question removes its files, so each variant
+        // has a desk of its own.
+        let desk = SnapshotDesk::with_projects("recover-earlier");
+        crashed_work(&desk, 15);
+        crashed_work(&desk, 4);
+        for hours in [26, 50] {
+            let (older, _) =
+                moshionly_app::recovery::Recovery::start(&desk.root.join("recovery")).unwrap();
+            let document = moshionly_app::shell::new_document();
+            let at = desk.now - std::time::Duration::from_secs(hours * 3600);
+            older.slot().write(&document, None, at).unwrap();
+            drop(older);
+        }
+        let mut shell = home_shell(&desk, Vec::new(), None);
+        assert_eq!(shell.recovery_offers(), 4);
+        // The newest copy of the project is answered; the earlier one is next.
+        shell.discard_recovery();
+        let (path, image) = snapshot("recover-earlier", size, variant, move |ui| {
+            with_pictures(&mut shell, ui);
+        });
+        assert_rendered(&image, size, variant);
+        println!("wrote {}", path.display());
+        let _ = std::fs::remove_dir_all(&desk.root);
+    }
+}
+
+/// Home after the question was closed with Escape: the message that says
+/// how to get it back.
+#[test]
+fn recover_put_off() {
+    use egui_kittest::kittest::Queryable as _;
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1100.0, 720.0);
+    for variant in Variant::ALL {
+        let desk = SnapshotDesk::with_projects("recover-put-off");
+        crashed_work(&desk, 4);
+        let shell = home_shell(&desk, Vec::new(), None);
+        let mut harness = interactive_with(size, variant, shell);
+        harness.key_press(egui::Key::Escape);
+        harness.run_steps(8);
+        harness.get_by_label_contains("To be asked again");
+        save_render(&mut harness, "recover-put-off", variant);
+        let _ = std::fs::remove_dir_all(&desk.root);
+    }
+}
+
+/// The main menu's File commands, with autosave's switch among them.
+#[test]
+fn file_menu_with_autosave() {
+    use egui_kittest::kittest::Queryable as _;
+    if !can_render() {
+        return;
+    }
+    for variant in Variant::ALL {
+        let mut harness = interactive(vec2(1100.0, 560.0), variant);
+        harness.get_by_label_contains("Main menu:").click();
+        harness.run();
+        harness.get_by_label("Turn autosave off");
+        save_render(&mut harness, "file-menu-autosave", variant);
+    }
+}
+
 /// The demo whose headline is set in `family`, a font nobody has here, and
 /// which draws with `fonts`.
 fn demo_with_a_missing_font(fonts: moshionly_render::FontLibrary) -> Shell {

@@ -7,6 +7,7 @@
 //! commands it could not carry out itself.
 
 mod arrange_commands;
+mod autosave;
 mod canvas_menu;
 mod canvas_panel;
 mod chat_panel;
@@ -245,6 +246,8 @@ pub struct Shell {
     fonts_notice_hidden: Vec<String>,
     /// Home, the page with the person's projects.
     home: projects::HomeState,
+    /// Autosave's recovery copy, and work offered back after a crash.
+    autosave: autosave::Autosave,
     /// The project's name being changed in the top bar.
     project_rename: Option<crate::widgets::NameEdit>,
     /// The scene whose name is being changed on the canvas.
@@ -357,6 +360,11 @@ impl Shell {
             CommandId::ReplaceFonts,
             Some("No fonts are missing from this project.".to_owned()),
         );
+        // Shown while no work from an earlier run waits for an answer.
+        commands.set_disabled_reason(
+            CommandId::RecoverUnsaved,
+            Some("No unsaved changes are waiting from an earlier run.".to_owned()),
+        );
         let home = projects::HomeState::new(renderer.fonts().clone());
         let mut inspector = InspectorState::default();
         inspector.set_recent_fonts(settings.recent_fonts.clone());
@@ -428,6 +436,7 @@ impl Shell {
             replace_fonts: None,
             fonts_notice_hidden: Vec::new(),
             home,
+            autosave: autosave::Autosave::new(),
             project_rename: None,
             scene_rename: None,
             canvas_menu: None,
@@ -448,6 +457,7 @@ impl Shell {
         self.export = None;
         self.shut_down_agent_server();
         self.own_work.wait(QUIT_PATIENCE);
+        self.finish_autosave(QUIT_PATIENCE);
         self.leave_project(None);
     }
 
@@ -636,6 +646,7 @@ impl Shell {
     pub fn show(&mut self, ui: &mut Ui) -> ShellOutput {
         // A project moved to the Trash since the last frame.
         self.finish_trashing();
+        self.autosave_tick(ui.ctx());
         if self.home.showing {
             return self.show_home(ui);
         }
@@ -712,6 +723,7 @@ impl Shell {
             project_name: &project_name,
             recent: &recent,
             unsaved: self.editor.has_unsaved_changes(),
+            autosaved: self.has_recovery_copy(),
             zoom: self.camera.zoom,
             playing: self.playback.is_playing(),
             theme_mode: self.settings.theme,
@@ -860,6 +872,7 @@ impl Shell {
         self.export_dialog(&ctx);
         self.replace_fonts_dialog(&ctx);
         self.unsaved_prompt(&ctx);
+        self.recovery_prompt(&ctx);
         self.path_prompt(&ctx);
         self.nudge(&ctx);
         requested.extend(self.show_canvas_menu(ui));
@@ -904,6 +917,7 @@ impl Shell {
         egui::Popup::is_any_open(ctx)
             || self.palette.is_open()
             || self.pending.is_some()
+            || self.is_recovery_asking()
             || self.text_edit.is_some()
             || self.pen.is_some()
             || self.renaming.is_some()
@@ -1567,6 +1581,19 @@ impl Shell {
     fn update_commands(&mut self) {
         let undo = self.editor.undo_label();
         let redo = self.editor.redo_label();
+        self.commands.set_label(
+            CommandId::ToggleAutosave,
+            Some(
+                if self.settings.autosave {
+                    "Turn autosave off"
+                } else {
+                    "Turn autosave on"
+                }
+                .to_owned(),
+            ),
+        );
+        self.commands
+            .set_enabled(CommandId::RecoverUnsaved, self.recovery_offers() > 0);
         self.commands.set_enabled(CommandId::Undo, undo.is_some());
         self.commands.set_enabled(CommandId::Redo, redo.is_some());
         self.commands.set_label(CommandId::Undo, undo);
@@ -1895,6 +1922,8 @@ impl Shell {
             }
             CommandId::AskAi => self.show_vibe(),
             CommandId::ConnectAgent => self.connect_open = true,
+            CommandId::ToggleAutosave => self.set_autosave(!self.settings.autosave),
+            CommandId::RecoverUnsaved => self.ask_recovery_again(),
             CommandId::ReplaceFonts => self.open_replace_fonts(),
             CommandId::Export => self.open_export_dialog(),
             CommandId::ImportImage => self.import_image_dialog(),
