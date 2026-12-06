@@ -806,6 +806,54 @@ mod tests {
     }
 
     #[test]
+    fn a_line_snaps_both_ends_to_a_guide_and_not_while_guides_are_hidden() {
+        let with_guides = || {
+            let mut editor = editor();
+            editor
+                .apply(
+                    "Guides",
+                    &[moshionly_core::Edit::set(
+                        "ab",
+                        "guides",
+                        serde_json::json!([
+                            { "axis": "vertical", "position": 900 },
+                            { "axis": "horizontal", "position": 860 }
+                        ]),
+                    )],
+                )
+                .unwrap();
+            editor
+        };
+        // The vertical guide is at 900 and the horizontal one at 860;
+        // nothing else is near 897 or 863.
+        let mut editor = with_guides();
+        let drag = editor
+            .begin_create(Tool::Line, pos2(897.0, 600.0), Modifiers::NONE, 1.0)
+            .unwrap();
+        assert_eq!(drag.start, pos2(900.0, 600.0));
+        editor
+            .drag_create(&drag, pos2(300.0, 863.0), Modifiers::NONE, 1.0)
+            .unwrap();
+        assert_eq!(
+            ends_of(&editor, &drag.id),
+            (pos2(900.0, 600.0), pos2(300.0, 860.0))
+        );
+        editor.end_create(&drag);
+        // Hidden guides are not in the way, at either end.
+        let mut hidden = with_guides();
+        hidden.guides_shown = false;
+        let drag = hidden
+            .begin_create(Tool::Line, pos2(897.0, 600.0), Modifiers::NONE, 1.0)
+            .unwrap();
+        assert_eq!(drag.start, pos2(897.0, 600.0));
+        hidden
+            .drag_create(&drag, pos2(300.0, 863.0), Modifiers::NONE, 1.0)
+            .unwrap();
+        assert_eq!(ends_of(&hidden, &drag.id).1, pos2(300.0, 863.0));
+        hidden.end_create(&drag);
+    }
+
+    #[test]
     fn a_click_places_a_line_a_hundred_pixels_long() {
         let mut editor = editor();
         let id = editor.create_at(Tool::Arrow, pos2(300.0, 600.0)).unwrap();
