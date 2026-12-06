@@ -9,12 +9,16 @@
 
 mod action;
 mod animate;
+mod arrange;
 mod component;
 mod design;
 mod easing;
+mod gradient;
 mod media;
 mod text;
 mod values;
+
+pub(super) use self::animate::add_menu_items;
 
 use std::sync::Arc;
 
@@ -23,7 +27,7 @@ use moshionly_core::{Document, Edit, NodeId};
 use serde_json::json;
 
 use crate::{
-    commands::CommandId,
+    commands::{CommandId, CommandRegistry},
     editor::{
         Editor,
         describe::{display_name, type_label},
@@ -116,6 +120,17 @@ pub struct InspectorState {
 }
 
 impl InspectorState {
+    /// Whether the Fill section is open: the canvas shows the handles of a
+    /// gradient while it is.
+    pub fn fill_open(&self) -> bool {
+        self.open.fill
+    }
+
+    /// Opens or closes the Fill section.
+    pub fn set_fill_open(&mut self, open: bool) {
+        self.open.fill = open;
+    }
+
     /// Milliseconds between actions spaced out one after another.
     pub fn stagger(&self) -> f64 {
         self.stagger
@@ -288,6 +303,8 @@ pub(super) struct Bind<'a> {
     editor: &'a mut Editor,
     state: &'a mut InspectorState,
     out: &'a mut InspectorOutput,
+    /// Which commands can run, for the buttons that ask for one.
+    commands: &'a CommandRegistry,
 }
 
 impl Bind<'_> {
@@ -546,11 +563,12 @@ pub(super) fn tab_strip(ui: &mut Ui, shown: PanelTab) -> Option<PanelTab> {
 
 /// Draws the inspector for the selection, under the tab strip.
 /// `canvas_gesture` says that the canvas holds an undo step open (a drag,
-/// or text being added).
+/// or text being added); `commands` is which commands can run.
 pub(super) fn inspector(
     ui: &mut Ui,
     state: &mut InspectorState,
     editor: &mut Editor,
+    commands: &CommandRegistry,
     canvas_gesture: bool,
 ) -> InspectorOutput {
     let theme = Theme::of(ui);
@@ -577,6 +595,7 @@ pub(super) fn inspector(
                         editor,
                         state,
                         out: &mut out,
+                        commands,
                     };
                     media::sound_only(ui, &mut bind);
                     divider(ui);
@@ -616,6 +635,7 @@ pub(super) fn inspector(
                 editor,
                 state,
                 out: &mut out,
+                commands,
             };
             let inspected = Inspected::new(&document, &ids);
             match bind.state.tab {
@@ -758,6 +778,7 @@ mod tests {
             editor: &mut editor,
             state: &mut state,
             out: &mut out,
+            commands: &CommandRegistry::new(),
         }
         .preview_font(&[text_id], "Lora");
         (editor, state)
@@ -805,6 +826,7 @@ mod tests {
             editor: &mut editor,
             state: &mut state,
             out: &mut out,
+            commands: &CommandRegistry::new(),
         }
         .preview_font(std::slice::from_ref(&text_id), "Lora");
         end_stale_edit(&mut state, &mut editor, false);

@@ -7,7 +7,7 @@ use egui::{
 
 use super::{
     camera::Camera,
-    handles::{Handle, HandleMetrics, handle_cursor, hit_handle},
+    handles::{Handle, HandleMetrics, handle_cursor, hit_gradient},
     overlay::{self, Overlays},
 };
 use crate::{
@@ -72,6 +72,14 @@ pub enum ViewportEvent {
         key: Key,
         /// The modifier keys held.
         modifiers: Modifiers,
+    },
+    /// The name above an artboard was clicked with the secondary button:
+    /// time for the scene's context menu.
+    ArtboardNameSecondaryClicked {
+        /// The artboard.
+        key: Key,
+        /// Where, on screen.
+        screen: Pos2,
     },
     /// The name above an artboard was double-clicked: time to rename it.
     /// Its first click was reported as
@@ -284,9 +292,19 @@ impl<'a> Viewport<'a> {
             rotate_zone: theme.size.rotate_zone,
         };
         let selection = self.overlays.and_then(|overlays| overlays.selection);
+        let gradient = self
+            .overlays
+            .and_then(|overlays| overlays.gradient.as_ref());
+        // The points of a gradient being edited sit on the box, often on its
+        // handles, and win them there.
         let handle_at = |camera: &Camera, screen: Pos2| {
-            let on_screen = selection?.to_screen(camera, rect);
-            hit_handle(&on_screen, screen, metrics)
+            let points: Vec<_> = gradient
+                .iter()
+                .flat_map(|gradient| &gradient.points)
+                .map(|(handle, at, _)| (*handle, camera.world_to_screen(rect, *at)))
+                .collect();
+            let on_screen = selection.map(|selection| selection.to_screen(camera, rect));
+            hit_gradient(&points, on_screen.as_ref(), screen, metrics)
         };
 
         // Drags: decide once, at the start, what the drag is.
@@ -594,6 +612,12 @@ fn artboard_name(
     if response.double_clicked() {
         events.push(ViewportEvent::ArtboardNameDoubleClicked {
             key: artboard.key.clone(),
+        });
+    }
+    if response.secondary_clicked() {
+        events.push(ViewportEvent::ArtboardNameSecondaryClicked {
+            key: artboard.key.clone(),
+            screen: response.interact_pointer_pos().unwrap_or(hit.center()),
         });
     }
     events

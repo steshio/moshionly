@@ -42,6 +42,7 @@
 //!   blur, added, changed and removed layer by layer.
 //! - [`fonts`]: the fonts the text uses, the ones this computer lacks, and
 //!   replacing fonts across the project.
+//! - [`gradient`]: a gradient's stops, direction and handles.
 
 pub mod actions;
 pub mod assets;
@@ -53,6 +54,7 @@ pub mod describe;
 pub mod drag;
 pub mod effects;
 pub mod fonts;
+pub mod gradient;
 pub mod inspect;
 pub mod media;
 pub mod motion;

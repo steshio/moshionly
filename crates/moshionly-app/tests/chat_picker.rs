@@ -543,8 +543,7 @@ fn an_ai_that_is_not_ready_says_why_leads_to_its_settings_and_is_never_picked() 
 #[test]
 fn with_no_ai_at_all_the_sheet_offers_only_the_ways_to_get_one() {
     let (mut harness, _) = chat(ScriptedSource::new(statuses(&[])), "no-ai");
-    harness.state_mut().chat.close_settings();
-    harness.run_steps(3);
+    assert!(!harness.state().chat.is_settings_open());
     harness.get_by_label("Choose an AI. Change").click();
     harness.run_steps(2);
     assert!(is_open(&harness));
