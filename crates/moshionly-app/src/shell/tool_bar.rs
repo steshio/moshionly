@@ -25,6 +25,10 @@ pub enum Tool {
     Rectangle,
     /// Draw an ellipse.
     Ellipse,
+    /// Draw a straight line.
+    Line,
+    /// Draw a straight line with an arrowhead at its end.
+    Arrow,
     /// Draw a star.
     Star,
     /// Draw a path.
@@ -38,11 +42,13 @@ pub enum Tool {
 impl Tool {
     /// Every tool. Order here is the order commands are matched in, not the
     /// tool bar, which is [`ToolGroup::BAR`].
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 10] = [
         Self::Select,
         Self::Artboard,
         Self::Rectangle,
         Self::Ellipse,
+        Self::Line,
+        Self::Arrow,
         Self::Star,
         Self::Pen,
         Self::Text,
@@ -51,11 +57,22 @@ impl Tool {
 
     /// Primitive shapes that share the shapes tile, rectangle first. The
     /// rectangle is the shape shown until another one is chosen.
-    pub const SHAPES: [Self; 3] = [Self::Rectangle, Self::Ellipse, Self::Star];
+    pub const SHAPES: [Self; 5] = [
+        Self::Rectangle,
+        Self::Ellipse,
+        Self::Line,
+        Self::Arrow,
+        Self::Star,
+    ];
 
     /// Whether this tool draws a primitive shape.
     pub fn is_shape(self) -> bool {
         Self::SHAPES.contains(&self)
+    }
+
+    /// Whether this tool draws a straight line: a path of two anchors.
+    pub fn is_line(self) -> bool {
+        matches!(self, Self::Line | Self::Arrow)
     }
 
     /// The command that switches to this tool. It carries the tool's name,
@@ -66,6 +83,8 @@ impl Tool {
             Self::Artboard => CommandId::ToolArtboard,
             Self::Rectangle => CommandId::ToolRectangle,
             Self::Ellipse => CommandId::ToolEllipse,
+            Self::Line => CommandId::ToolLine,
+            Self::Arrow => CommandId::ToolArrow,
             Self::Star => CommandId::ToolStar,
             Self::Pen => CommandId::ToolPen,
             Self::Text => CommandId::ToolText,
@@ -407,7 +426,12 @@ mod tests {
             let command = tool.command();
             assert_eq!(Tool::from_command(command), Some(tool));
             assert!(command.icon().is_some(), "{tool:?}");
-            assert!(command.shortcut().is_some(), "{tool:?}");
+            // L is still loop playback; the line tool has no key until the
+            // shortcuts are settled together.
+            assert!(
+                command.shortcut().is_some() || tool == Tool::Line,
+                "{tool:?}"
+            );
         }
         assert_eq!(Tool::from_command(CommandId::Undo), None);
         assert_eq!(Tool::from_command(CommandId::AskAi), None);
@@ -459,13 +483,19 @@ mod tests {
             [
                 CommandId::ToolRectangle,
                 CommandId::ToolEllipse,
+                CommandId::ToolLine,
+                CommandId::ToolArrow,
                 CommandId::ToolStar,
                 CommandId::ToolImage,
                 CommandId::ImportMedia,
             ]
         );
         for id in entries {
-            assert!(id.shortcut().is_some() && id.icon().is_some(), "{id:?}");
+            assert!(id.icon().is_some(), "{id:?}");
+            assert!(
+                id.shortcut().is_some() || id == CommandId::ToolLine,
+                "{id:?}"
+            );
         }
     }
 

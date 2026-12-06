@@ -3,16 +3,20 @@
 //! Each section shows the properties the selection has. Widgets report what
 //! the person did; the edits are made after each section is drawn.
 
-use egui::Ui;
+use egui::{Rect, Ui, Vec2, pos2};
 use moshionly_core::build::instances_follow_mains;
 use moshionly_core::model::{
-    BlendMode, DirectionalBlur, Glow, Gradient, GradientStop, LayerProps, LinearGradient, NodeData,
-    Noise, Paint, RadialGradient, Shadow, Stroke, StrokePosition,
+    BlendMode, DirectionalBlur, EndStyle, Glow, LayerProps, NodeData, Noise, Paint, Shadow, Stroke,
+    StrokePosition,
 };
 use moshionly_core::{Color, Edit, Node, NodeId, NodeType, schema};
 use serde_json::{Value, json};
 
-use super::{Bind, component, media, numeric, text};
+use super::{
+    Bind, arrange, component,
+    gradient::{Step, kind_row, outcome, paint_editor},
+    media, numeric, text,
+};
 use crate::{
     editor::{
         effects::{self, Effect},
@@ -20,13 +24,14 @@ use crate::{
             Inspected, Shared, artboard_of, resize_all, set_all, shared, stretch_contents, text_of,
             tidy,
         },
+        line::{angle_edit, length_edit},
         settle::{Frame, is_auto_sized, settle_edit},
     },
     theme::icons,
     widgets::{
-        ColorField, ColorResponse, Dropdown, IconButton, LABEL_WIDTH, MenuItem, NumericField,
-        NumericResponse, Rgba, control_row, pair, popup_frame, property_row, section,
-        segmented_mixed, slider_with_value_mixed,
+        ColorField, ColorResponse, Dropdown, IconButton, LABEL_WIDTH, MenuItem, NumericResponse,
+        Rgba, control_row, pair, popup_frame, property_row, section, segmented_mixed,
+        slider_with_value_mixed,
     },
 };
 
@@ -60,26 +65,30 @@ const BLENDS: [(BlendMode, &str); 16] = [
     (BlendMode::Luminosity, "Luminosity"),
 ];
 
-/// The kinds of paint a fill can be.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum PaintKind {
-    Solid,
-    Linear,
-    Radial,
-}
-
-const PAINT_KINDS: [(PaintKind, &str); 3] = [
-    (PaintKind::Solid, "Solid"),
-    (PaintKind::Linear, "Linear gradient"),
-    (PaintKind::Radial, "Radial gradient"),
-];
-
 /// Where a stroke sits, with its name.
 const POSITIONS: [(StrokePosition, &str); 3] = [
     (StrokePosition::Inside, "Inside"),
     (StrokePosition::Center, "Center"),
     (StrokePosition::Outside, "Outside"),
 ];
+
+/// What is drawn at an end of an open path, with its name.
+const END_STYLES: [(EndStyle, &str); 7] = [
+    (EndStyle::None, "None"),
+    (EndStyle::LineArrow, "Line arrow"),
+    (EndStyle::TriangleArrow, "Triangle arrow"),
+    (EndStyle::ReversedTriangle, "Reversed triangle"),
+    (EndStyle::Circle, "Circle"),
+    (EndStyle::Square, "Square"),
+    (EndStyle::Diamond, "Diamond"),
+];
+
+/// Whether `node` is a path with a piece that has two ends: the layers
+/// whose strokes have a start and an end style.
+fn is_open_path(node: &Node) -> bool {
+    matches!(&node.data, NodeData::Path(path)
+        if path.path.subpaths.iter().any(|piece| !piece.closed && piece.anchors.len() >= 2))
+}
 
 /// The grey a new fill starts with.
 const NEW_FILL: Color = Color::rgb(0xD9, 0xD9, 0xD9);
@@ -107,6 +116,7 @@ fn value_of<T: serde::Serialize>(value: &T) -> Value {
 }
 
 pub(super) fn design_tab(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspected<'_>) {
+    arrange::arrange_row(ui, bind, inspected);
     component::component_section(ui, bind, inspected);
     if inspected.all_of(NodeType::Artboard) {
         artboard_section(ui, bind, inspected);
@@ -267,6 +277,8 @@ enum Field {
     Height,
     Rotation,
     Radius,
+    Length,
+    Angle,
 }
 
 /// Position, size, rotation and corner radius.
@@ -315,6 +327,11 @@ fn layout_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspected<'_>) {
         }
         other => crate::editor::inspect::Shared::Mixed(other.value()[0]),
     });
+    // A line has a length and an angle in place of a size and a turn.
+    let line = match ids.as_slice() {
+        [id] => bind.editor.line_ends(id),
+        _ => None,
+    };
     let keep = bind.state.keep_proportions;
     let mut open = bind.state.open.layout;
     let mut fields: Vec<(NumericResponse, f64, Field)> = Vec::new();
@@ -339,43 +356,63 @@ fn layout_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspected<'_>) {
             });
             fields.extend(first.take().map(|(r, v)| (r, v, Field::X)));
             fields.extend(second.take().map(|(r, v)| (r, v, Field::Y)));
-            control_row(ui, |ui| {
-                pair(
-                    ui,
-                    |ui| first = Some(numeric(ui, &w, "Width", |f| size(f, "W"))),
-                    |ui| second = Some(numeric(ui, &h, "Height", |f| size(f, "H"))),
-                );
-            });
-            fields.extend(first.take().map(|(r, v)| (r, v, Field::Width)));
-            fields.extend(second.take().map(|(r, v)| (r, v, Field::Height)));
-            control_row(ui, |ui| {
-                pair(
-                    ui,
-                    |ui| {
-                        if let Some(rotation) = &rotation {
-                            first = Some(numeric(ui, rotation, "Rotation", |f| {
+            if let Some(line) = &line {
+                control_row(ui, |ui| {
+                    pair(
+                        ui,
+                        |ui| {
+                            let length = Shared::Same(tidy(line.length()));
+                            first = Some(numeric(ui, &length, "Length", |f| size(f, "L")));
+                        },
+                        |ui| {
+                            let angle = Shared::Same(tidy(line.angle()));
+                            second = Some(numeric(ui, &angle, "Angle", |f| {
                                 f.icon(icons::ANGLE).unit("°")
                             }));
-                        }
-                    },
-                    |ui| {
-                        let icon = if keep {
-                            icons::LINK_SIMPLE
-                        } else {
-                            icons::LINK_SIMPLE_BREAK
-                        };
-                        let tip = if keep {
-                            "Width and height change together"
-                        } else {
-                            "Keep proportions"
-                        };
-                        flip_keep = ui
-                            .add(IconButton::new(icon).selected(keep).tooltip(tip))
-                            .clicked();
-                    },
-                );
-            });
-            fields.extend(first.take().map(|(r, v)| (r, v, Field::Rotation)));
+                        },
+                    );
+                });
+                fields.extend(first.take().map(|(r, v)| (r, v, Field::Length)));
+                fields.extend(second.take().map(|(r, v)| (r, v, Field::Angle)));
+            } else {
+                control_row(ui, |ui| {
+                    pair(
+                        ui,
+                        |ui| first = Some(numeric(ui, &w, "Width", |f| size(f, "W"))),
+                        |ui| second = Some(numeric(ui, &h, "Height", |f| size(f, "H"))),
+                    );
+                });
+                fields.extend(first.take().map(|(r, v)| (r, v, Field::Width)));
+                fields.extend(second.take().map(|(r, v)| (r, v, Field::Height)));
+                control_row(ui, |ui| {
+                    pair(
+                        ui,
+                        |ui| {
+                            if let Some(rotation) = &rotation {
+                                first = Some(numeric(ui, rotation, "Rotation", |f| {
+                                    f.icon(icons::ANGLE).unit("°")
+                                }));
+                            }
+                        },
+                        |ui| {
+                            let icon = if keep {
+                                icons::LINK_SIMPLE
+                            } else {
+                                icons::LINK_SIMPLE_BREAK
+                            };
+                            let tip = if keep {
+                                "Width and height change together"
+                            } else {
+                                "Keep proportions"
+                            };
+                            flip_keep = ui
+                                .add(IconButton::new(icon).selected(keep).tooltip(tip))
+                                .clicked();
+                        },
+                    );
+                });
+                fields.extend(first.take().map(|(r, v)| (r, v, Field::Rotation)));
+            }
             if let Some(radius) = &radius {
                 control_row(ui, |ui| {
                     pair(
@@ -440,6 +477,28 @@ fn layout_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspected<'_>) {
             Field::Radius => bind.field(&response, "Change corner radius", || {
                 set_all(&rounded, "corner_radius", tidy(value.max(0.0)))
             }),
+            // From the line as it was when the change began, so that a
+            // length scrubbed through nothing keeps its angle.
+            Field::Length | Field::Angle => {
+                let began = bind.began();
+                let angle = matches!(field, Field::Angle);
+                bind.field(
+                    &response,
+                    if angle {
+                        "Change angle"
+                    } else {
+                        "Change length"
+                    },
+                    || {
+                        let edit = match (ids.first(), angle) {
+                            (Some(id), true) => angle_edit(&began, id, value),
+                            (Some(id), false) => length_edit(&began, id, value),
+                            (None, _) => None,
+                        };
+                        edit.into_iter().collect()
+                    },
+                );
+            }
         }
     }
 }
@@ -575,15 +634,10 @@ fn star_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspected<'_>) {
     }
 }
 
-/// A change to a fill.
-enum FillChange {
+/// Adding a fill to the layers that have none, or taking it from all.
+enum FillToggle {
     Add,
     Remove,
-    Kind(PaintKind),
-    Solid(ColorResponse, Rgba),
-    Stop(ColorResponse, usize, Rgba),
-    /// A stop moved to a new position, 0 to 1.
-    StopPosition(NumericResponse, usize, f64),
 }
 
 /// The paint inside shapes, text and groups.
@@ -627,7 +681,21 @@ fn fill_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspected<'_>) {
     } else {
         fills.value().clone()
     };
-    let mut changes: Vec<FillChange> = Vec::new();
+    // The box the paint is drawn on: directions are judged on it.
+    let size = filled
+        .first()
+        .and_then(|node| bind.editor.frame_at_rest(&node.id))
+        .map_or((1.0, 1.0), |frame| (frame.width, frame.height));
+    // Layers that share a gradient share its unit-square geometry, so an
+    // angle can be right for one shape only: the first layer's.
+    let shapes_differ = !mixed
+        && matches!(current, Some(Paint::Gradient(_)))
+        && filled.iter().skip(1).any(|node| {
+            bind.editor
+                .frame_at_rest(&node.id)
+                .is_some_and(|frame| (frame.width, frame.height) != size)
+        });
+    let mut steps: Vec<Step> = Vec::new();
     let mut toggled = None;
     let mut open = bind.state.open.fill;
     section(
@@ -636,9 +704,9 @@ fn fill_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspected<'_>) {
         &mut open,
         |ui| {
             let (icon, tip, change) = if unfilled.is_empty() {
-                (icons::MINUS, "Remove fill", FillChange::Remove)
+                (icons::MINUS, "Remove fill", FillToggle::Remove)
             } else {
-                (icons::PLUS, "Add fill", FillChange::Add)
+                (icons::PLUS, "Add fill", FillToggle::Add)
             };
             if ui
                 .add(IconButton::new(icon).dimmed(true).tooltip(tip))
@@ -649,86 +717,36 @@ fn fill_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspected<'_>) {
         },
         |ui| match &current {
             Some(paint) if !mixed || all_solid => {
-                paint_rows(ui, "Fill", paint, mixed, &mut changes);
+                paint_editor(ui, "Fill", paint, size, mixed, &mut steps);
+                if shapes_differ {
+                    quiet_note(ui, "The angle fits the first selected layer's shape.");
+                }
             }
             Some(_) => {
-                kind_row(ui, None, &mut changes);
+                kind_row(ui, "Fill", None, &mut steps);
                 quiet_note(ui, "The selected layers have different fills.");
             }
             None => {}
         },
     );
     bind.state.open.fill = open;
-    changes.extend(toggled);
-    for change in changes {
-        match change {
-            FillChange::Add => {
-                bind.apply("Add fill", &set_all(&unfilled, "fill", hex(rgba(NEW_FILL))))
-            }
-            FillChange::Remove => bind.apply("Remove fill", &set_all(&ids, "fill", Value::Null)),
-            FillChange::Kind(kind) => {
-                let from = current.clone().unwrap_or(Paint::Solid(NEW_FILL));
-                bind.apply(
-                    "Change fill",
-                    &set_all(&ids, "fill", value_of(&converted(&from, kind))),
-                );
-            }
-            FillChange::Solid(response, color) => {
-                bind.color(&response, "Change fill", || {
-                    set_all(&ids, "fill", hex(color))
-                });
-            }
-            FillChange::Stop(response, at, color) => {
-                if let Some(Paint::Gradient(gradient)) = &current {
-                    let changed = with_stop(gradient, at, color);
-                    bind.color(&response, "Change fill", || {
-                        set_all(&ids, "fill", value_of(&Paint::Gradient(changed)))
-                    });
-                }
-            }
-            FillChange::StopPosition(response, at, offset) => {
-                if let Some(Paint::Gradient(gradient)) = &current {
-                    // The field shows a tenth of a percent: opening it and
-                    // leaving it again moves nothing.
-                    let moved = gradient
-                        .stops()
-                        .get(at)
-                        .is_none_or(|stop| tenths(stop.offset) != tenths(offset));
-                    let changed = with_stop_offset(gradient, at, offset);
-                    bind.continuous(
-                        response.response.changed() && moved,
-                        response.finished,
-                        "Change fill",
-                        || set_all(&ids, "fill", value_of(&Paint::Gradient(changed))),
-                    );
-                }
-            }
-        }
+    // What was typed into a field goes first: it ends on the very click that
+    // may add or remove the fill.
+    let from = current.unwrap_or(Paint::Solid(NEW_FILL));
+    if let Some(outcome) = outcome(&from, size, &steps) {
+        bind.continuous(outcome.changed, outcome.finished, outcome.label, || {
+            set_all(&ids, "fill", value_of(&outcome.paint))
+        });
     }
-}
-
-/// The kind of a paint.
-fn kind_of(paint: &Paint) -> PaintKind {
-    match paint {
-        Paint::Solid(_) => PaintKind::Solid,
-        Paint::Gradient(Gradient::LinearGradient(_)) => PaintKind::Linear,
-        Paint::Gradient(Gradient::RadialGradient(_)) => PaintKind::Radial,
-    }
-}
-
-/// The row choosing a paint's kind; `None` when the layers differ.
-fn kind_row(ui: &mut Ui, kind: Option<PaintKind>, changes: &mut Vec<FillChange>) {
-    let mut chosen = kind.unwrap_or(PaintKind::Solid);
-    control_row(ui, |ui| {
-        if Dropdown::new(&mut chosen, "Paint", &PAINT_KINDS)
-            .icon(icons::PAINT_BUCKET)
-            .mixed(kind.is_none())
-            .show(ui)
-            .changed()
-        {
-            changes.push(FillChange::Kind(chosen));
+    match toggled {
+        Some(FillToggle::Add) => {
+            bind.apply("Add fill", &set_all(&unfilled, "fill", hex(rgba(NEW_FILL))))
         }
-    });
+        Some(FillToggle::Remove) => {
+            bind.apply("Remove fill", &set_all(&ids, "fill", Value::Null));
+        }
+        None => {}
+    }
 }
 
 /// A line of quiet text in a section.
@@ -743,128 +761,6 @@ fn quiet_note(ui: &mut Ui, text: &str) {
     ui.add_space(theme.space.xs);
 }
 
-/// The rows that edit a paint: its kind, and its colour or the colours of
-/// its gradient stops. `mixed` says the layers have solid paints of
-/// different colours.
-fn paint_rows(ui: &mut Ui, name: &str, paint: &Paint, mixed: bool, changes: &mut Vec<FillChange>) {
-    kind_row(ui, Some(kind_of(paint)), changes);
-    match paint {
-        Paint::Solid(color) => {
-            let mut picked = rgba(*color);
-            let response = control_row(ui, |ui| {
-                ColorField::new(&mut picked, name).mixed(mixed).show(ui)
-            });
-            changes.push(FillChange::Solid(response, picked));
-        }
-        Paint::Gradient(gradient) => {
-            let stops = gradient.stops();
-            let gap = crate::theme::Theme::of(ui).space.md;
-            for (at, stop) in stops.iter().enumerate() {
-                let mut picked = rgba(stop.color);
-                let mut percent = stop.offset * 100.0;
-                let (low, high) = stop_room(stops, at);
-                // Each stop has widgets of its own: one name for all of them
-                // would make them share a picker and a hex field.
-                let stop_name = format!("Gradient stop {}", at + 1);
-                let position_name = format!("Gradient stop {} position", at + 1);
-                // The position sits where other rows have their label, so
-                // the colours line up with the other fields at any width.
-                let (position, color) = control_row(ui, |ui| {
-                    let position = NumericField::new(&mut percent, &position_name)
-                        .unit("%")
-                        .range(low * 100.0..=high * 100.0)
-                        .decimals(1)
-                        .width(LABEL_WIDTH - gap)
-                        .id_salt((name, "gradient-stop-position", at))
-                        .show(ui);
-                    let color = ColorField::new(&mut picked, &stop_name)
-                        .id_salt((name, "gradient-stop", at))
-                        .show(ui);
-                    (position, color)
-                });
-                changes.push(FillChange::StopPosition(position, at, percent / 100.0));
-                changes.push(FillChange::Stop(color, at, picked));
-            }
-        }
-    }
-}
-
-/// `paint` turned into a paint of `kind`: a gradient starts from the solid
-/// colour and fades it out; a solid takes the first stop's colour.
-fn converted(paint: &Paint, kind: PaintKind) -> Paint {
-    let stops = match paint {
-        Paint::Solid(color) => vec![
-            GradientStop::new(0.0, *color),
-            GradientStop::new(1.0, color.with_alpha(0)),
-        ],
-        Paint::Gradient(gradient) => gradient.stops().to_vec(),
-    };
-    match kind {
-        PaintKind::Solid => Paint::Solid(stops.first().map_or(NEW_FILL, |s| s.color)),
-        PaintKind::Linear => Paint::Gradient(Gradient::LinearGradient(LinearGradient {
-            start: [0.5, 0.0],
-            end: [0.5, 1.0],
-            stops,
-        })),
-        PaintKind::Radial => Paint::Gradient(Gradient::RadialGradient(RadialGradient {
-            center: [0.5, 0.5],
-            radius: [0.5, 0.5],
-            rotation: 0.0,
-            stops,
-        })),
-    }
-}
-
-/// `gradient` with the colour of stop `at` changed.
-fn with_stop(gradient: &Gradient, at: usize, color: Rgba) -> Gradient {
-    let mut changed = gradient.clone();
-    let stops = match &mut changed {
-        Gradient::LinearGradient(g) => &mut g.stops,
-        Gradient::RadialGradient(g) => &mut g.stops,
-    };
-    if let Some(stop) = stops.get_mut(at) {
-        stop.color = Color::rgba(color.r, color.g, color.b, color.a);
-    }
-    changed
-}
-
-/// How far stop `at` may move, from 0 to 1: between the stops either side
-/// of it, so the stops keep their order while one is dragged.
-fn stop_room(stops: &[GradientStop], at: usize) -> (f64, f64) {
-    let low = at
-        .checked_sub(1)
-        .and_then(|before| stops.get(before))
-        .map_or(0.0, |stop| stop.offset)
-        .clamp(0.0, 1.0);
-    let high = stops
-        .get(at + 1)
-        .map_or(1.0, |stop| stop.offset)
-        .clamp(low, 1.0);
-    (low, high)
-}
-
-/// `gradient` with stop `at` moved to `offset`, kept between its
-/// neighbours.
-fn with_stop_offset(gradient: &Gradient, at: usize, offset: f64) -> Gradient {
-    let mut changed = gradient.clone();
-    let stops = match &mut changed {
-        Gradient::LinearGradient(g) => &mut g.stops,
-        Gradient::RadialGradient(g) => &mut g.stops,
-    };
-    let (low, high) = stop_room(stops, at);
-    if let Some(stop) = stops.get_mut(at) {
-        // A tenth of a percent, as the field shows it, and then between the
-        // neighbours, so that rounding never puts a stop past one.
-        stop.offset = (tenths(offset) as f64 / 1000.0).clamp(low, high);
-    }
-    changed
-}
-
-/// A stop's offset in tenths of a percent, as its field shows it.
-fn tenths(offset: f64) -> i64 {
-    (offset * 1000.0).round() as i64
-}
-
 /// A change to a stroke.
 enum StrokeChange {
     Add,
@@ -872,6 +768,9 @@ enum StrokeChange {
     Color(ColorResponse, Rgba),
     Width(NumericResponse, f64),
     Position(StrokePosition),
+    Start(EndStyle),
+    End(EndStyle),
+    Swap,
 }
 
 /// The outline of shapes, text, groups and images.
@@ -906,6 +805,33 @@ fn stroke_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspected<'_>) {
     let colors = inspected.read(|node| node.data.stroke()?.paint.as_solid());
     let positions = inspected.read(|node| node.data.stroke().map(|s| s.position));
     let widths = inspected.number(|node| node.data.stroke().map(|s| s.width));
+    // The start and end styles belong to the open paths among them.
+    let open_paths = inspected.ids_where(|node| node.data.stroke().is_some() && is_open_path(node));
+    let ends = |end: fn(&Stroke) -> EndStyle| {
+        inspected.read(|node| {
+            is_open_path(node)
+                .then(|| node.data.stroke().map(end))
+                .flatten()
+        })
+    };
+    let starts = ends(|stroke| stroke.start_style);
+    let finishes = ends(|stroke| stroke.end_style);
+    let swapped: Vec<Edit> = inspected
+        .nodes()
+        .iter()
+        .filter(|node| open_paths.contains(&node.id))
+        .filter_map(|node| {
+            let stroke = node.data.stroke()?;
+            Some(Edit::set(
+                node.id.clone(),
+                "stroke",
+                json!({
+                    "start_style": value_of(&stroke.end_style),
+                    "end_style": value_of(&stroke.start_style),
+                }),
+            ))
+        })
+        .collect();
     let mut changes: Vec<StrokeChange> = Vec::new();
     let mut toggled = None;
     let mut open = bind.state.open.stroke;
@@ -960,6 +886,9 @@ fn stroke_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspected<'_>) {
                     changes.push(StrokeChange::Position(position));
                 }
             });
+            if let (Some(starts), Some(finishes)) = (&starts, &finishes) {
+                end_rows(ui, starts, finishes, &mut changes);
+            }
         },
     );
     bind.state.open.stroke = open;
@@ -991,7 +920,82 @@ fn stroke_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspected<'_>) {
                     json!({ "position": value_of(&position) }),
                 ),
             ),
+            StrokeChange::Start(style) => bind.apply(
+                "Change line start",
+                &set_all(
+                    &open_paths,
+                    "stroke",
+                    json!({ "start_style": value_of(&style) }),
+                ),
+            ),
+            StrokeChange::End(style) => bind.apply(
+                "Change line end",
+                &set_all(
+                    &open_paths,
+                    "stroke",
+                    json!({ "end_style": value_of(&style) }),
+                ),
+            ),
+            StrokeChange::Swap => bind.apply("Swap line ends", &swapped),
         }
+    }
+}
+
+/// The rows for what is drawn at the start and at the end of open paths,
+/// with a button that swaps them.
+///
+/// Both menus have the whole width of the controls, so that as much of a
+/// style's name shows as the panel allows. The swap button is in the
+/// labels' column, between the two rows it exchanges.
+fn end_rows(
+    ui: &mut Ui,
+    starts: &Shared<EndStyle>,
+    finishes: &Shared<EndStyle>,
+    changes: &mut Vec<StrokeChange>,
+) {
+    let theme = crate::theme::Theme::of(ui);
+    let left = ui.next_widget_position().x;
+    let top = ui.next_widget_position().y;
+    let mut start = *starts.value();
+    property_row(ui, "Start", |ui| {
+        if Dropdown::new(&mut start, "Start of the line", &END_STYLES)
+            .mixed(starts.is_mixed())
+            .show(ui)
+            .changed()
+        {
+            changes.push(StrokeChange::Start(start));
+        }
+    });
+    let mut end = *finishes.value();
+    property_row(ui, "End", |ui| {
+        if Dropdown::new(&mut end, "End of the line", &END_STYLES)
+            .mixed(finishes.is_mixed())
+            .show(ui)
+            .changed()
+        {
+            changes.push(StrokeChange::End(end));
+        }
+    });
+    // The two rows are one block: the button sits at the right edge of the
+    // labels' column, a gap short of the menus, halfway down it.
+    let bottom = ui.min_rect().bottom();
+    let button = Rect::from_center_size(
+        pos2(
+            left + LABEL_WIDTH - theme.space.md - theme.size.control / 2.0,
+            (top + bottom) / 2.0,
+        ),
+        Vec2::splat(theme.size.control),
+    );
+    if ui
+        .put(
+            button,
+            IconButton::new(icons::ARROWS_VERTICAL)
+                .dimmed(true)
+                .tooltip("Swap start and end"),
+        )
+        .clicked()
+    {
+        changes.push(StrokeChange::Swap);
     }
 }
 
@@ -1401,69 +1405,6 @@ mod tests {
         assert_eq!(normal_angle(-190.0), 170.0);
         assert_eq!(normal_angle(180.0), 180.0);
         assert_eq!(normal_angle(720.0 + 45.0), 45.0);
-    }
-
-    #[test]
-    fn paints_convert_between_kinds() {
-        let red = Paint::Solid(Color::rgb(255, 0, 0));
-        let Paint::Gradient(gradient) = converted(&red, PaintKind::Linear) else {
-            panic!("a gradient");
-        };
-        assert_eq!(gradient.stops().len(), 2);
-        assert_eq!(gradient.stops()[1].color, Color::rgba(255, 0, 0, 0));
-        let back = converted(&Paint::Gradient(gradient.clone()), PaintKind::Solid);
-        assert_eq!(back, red);
-        let Paint::Gradient(Gradient::RadialGradient(radial)) =
-            converted(&Paint::Gradient(gradient.clone()), PaintKind::Radial)
-        else {
-            panic!("a radial gradient");
-        };
-        assert_eq!(radial.stops.len(), 2);
-        let changed = with_stop(&gradient, 1, Rgba::rgb(0, 0, 255));
-        assert_eq!(changed.stops()[1].color, Color::rgb(0, 0, 255));
-    }
-
-    #[test]
-    fn a_stop_moves_only_between_its_neighbours() {
-        let black = Color::rgb(0, 0, 0);
-        let gradient = Gradient::LinearGradient(LinearGradient {
-            start: [0.0, 0.5],
-            end: [1.0, 0.5],
-            stops: vec![
-                GradientStop::new(0.0, black),
-                GradientStop::new(0.4, black),
-                GradientStop::new(1.0, black),
-            ],
-        });
-        let stops = gradient.stops();
-        assert_eq!(stop_room(stops, 0), (0.0, 0.4));
-        assert_eq!(stop_room(stops, 1), (0.0, 1.0));
-        assert_eq!(stop_room(stops, 2), (0.4, 1.0));
-        let moved = with_stop_offset(&gradient, 1, 0.25);
-        assert_eq!(moved.stops()[1].offset, 0.25);
-        // Past a neighbour it stops at the neighbour.
-        assert_eq!(with_stop_offset(&gradient, 2, 0.1).stops()[2].offset, 0.4);
-        assert_eq!(with_stop_offset(&gradient, 0, 0.9).stops()[0].offset, 0.4);
-        // A tenth of a percent is kept, nothing finer.
-        assert_eq!(
-            with_stop_offset(&gradient, 1, 0.33333).stops()[1].offset,
-            0.333
-        );
-        // Rounding never takes a stop past a neighbour that is closer.
-        let close = Gradient::LinearGradient(LinearGradient {
-            start: [0.0, 0.5],
-            end: [1.0, 0.5],
-            stops: vec![
-                GradientStop::new(0.1234, black),
-                GradientStop::new(0.1236, black),
-            ],
-        });
-        assert_eq!(with_stop_offset(&close, 0, 1.0).stops()[0].offset, 0.1236);
-        assert_eq!(with_stop_offset(&close, 1, 0.0).stops()[1].offset, 0.1234);
-        // Stops out of order in a file do not trip the limits.
-        let odd = [GradientStop::new(0.8, black), GradientStop::new(0.2, black)];
-        assert_eq!(stop_room(&odd, 1), (0.8, 1.0));
-        assert_eq!(stop_room(&odd, 0), (0.0, 0.2));
     }
 
     #[test]

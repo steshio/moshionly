@@ -9,12 +9,13 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::paint::{CornerRadius, Paint};
+use super::repeat::{Cycles, Repeat};
 use crate::color::Color;
 use crate::defaults;
 use crate::easing::Easing;
 use crate::id::NodeId;
 
-/// When an animation runs, on what, and how it is paced.
+/// When an animation runs, on what, how it is paced, and whether it repeats.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Timing {
     /// Label shown on the timeline row. Default: empty, the editor shows the type.
@@ -35,6 +36,20 @@ pub struct Timing {
     /// Default `{ "type": "smooth", "intensity": 50 }`.
     #[serde(default, skip_serializing_if = "defaults::is_default")]
     pub easing: Easing,
+    /// How many times the action plays, from `start` to `end` each time: a
+    /// whole number, or `"forever"` for until the end of the scene. 1 plays
+    /// it once. Has no effect on an action without length. Default 1.
+    #[serde(default, skip_serializing_if = "defaults::is_default")]
+    pub repeat: Repeat,
+    /// Whether every other play runs backwards, with its easing played
+    /// backwards too. Without it each play starts over. Default false.
+    #[serde(default, skip_serializing_if = "defaults::is_default")]
+    pub alternate: bool,
+    /// The pause between one play and the next, in milliseconds, 0 or more.
+    /// Default 0.
+    #[serde(default, skip_serializing_if = "defaults::is_default")]
+    #[schemars(range(min = 0.0))]
+    pub repeat_gap: f64,
 }
 
 impl Timing {
@@ -46,6 +61,9 @@ impl Timing {
             start,
             end,
             easing: Easing::default(),
+            repeat: Repeat::default(),
+            alternate: false,
+            repeat_gap: 0.0,
         }
     }
 
@@ -55,9 +73,40 @@ impl Timing {
         self
     }
 
-    /// Length of the animation in milliseconds.
+    /// Length of one play of the animation in milliseconds.
     pub fn duration(&self) -> f64 {
         self.end - self.start
+    }
+
+    /// The plays of a repeating animation, or `None` when it plays once:
+    /// it does not repeat, or it has no length to repeat.
+    pub fn cycles(&self) -> Option<Cycles> {
+        let length = self.end - self.start;
+        (!self.repeat.is_once() && length > 0.0).then_some(Cycles {
+            start: self.start,
+            length,
+            gap: self.repeat_gap.max(0.0),
+            plays: self.repeat,
+            alternate: self.alternate,
+        })
+    }
+
+    /// When the last play ends, in milliseconds; `None` when the animation
+    /// repeats forever.
+    pub fn last_end(&self) -> Option<f64> {
+        match self.cycles() {
+            Some(cycles) => cycles.last_end(),
+            None => Some(self.end),
+        }
+    }
+
+    /// Whether the animation is running at `time_ms`: between `start` and
+    /// `end` of one of its plays, but not in a pause between two.
+    pub fn runs_at(&self, time_ms: f64) -> bool {
+        match self.cycles() {
+            Some(cycles) => cycles.moment(time_ms).playing,
+            None => self.start <= time_ms && time_ms <= self.end,
+        }
     }
 }
 

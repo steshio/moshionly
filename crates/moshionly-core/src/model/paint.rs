@@ -189,6 +189,13 @@ pub struct Stroke {
     /// Shape of corners. Default `miter`.
     #[serde(default, skip_serializing_if = "defaults::is_default")]
     pub join: StrokeJoin,
+    /// What is drawn at the first anchor of every open path: nothing, or an
+    /// arrowhead or a marker. Its size follows `width`. Default `none`.
+    #[serde(default, skip_serializing_if = "defaults::is_default")]
+    pub start_style: EndStyle,
+    /// What is drawn at the last anchor of every open path. Default `none`.
+    #[serde(default, skip_serializing_if = "defaults::is_default")]
+    pub end_style: EndStyle,
 }
 
 impl Default for Stroke {
@@ -199,6 +206,8 @@ impl Default for Stroke {
             position: StrokePosition::default(),
             cap: StrokeCap::default(),
             join: StrokeJoin::default(),
+            start_style: EndStyle::default(),
+            end_style: EndStyle::default(),
         }
     }
 }
@@ -238,6 +247,45 @@ pub enum StrokeCap {
     Round,
     /// A half square beyond the end point.
     Square,
+}
+
+/// What is drawn at one end of an open stroked path, on top of its `cap`.
+///
+/// Every style is drawn in the stroke's paint and scales with the stroke's
+/// width: its size is four times the width. The tip or centre sits on the
+/// end point of the path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum EndStyle {
+    /// Nothing: the stroke ends as its `cap` says.
+    #[default]
+    None,
+    /// An open arrowhead: two short lines meeting at the end point.
+    LineArrow,
+    /// A filled triangle that points away from the path.
+    TriangleArrow,
+    /// A filled triangle that points back along the path: its flat side is
+    /// at the end point.
+    ReversedTriangle,
+    /// A filled circle centred on the end point.
+    Circle,
+    /// A filled square centred on the end point and turned with the path.
+    Square,
+    /// A filled diamond centred on the end point.
+    Diamond,
+}
+
+impl EndStyle {
+    /// Every style, in the order a menu lists them.
+    pub const ALL: [Self; 7] = [
+        Self::None,
+        Self::LineArrow,
+        Self::TriangleArrow,
+        Self::ReversedTriangle,
+        Self::Circle,
+        Self::Square,
+        Self::Diamond,
+    ];
 }
 
 /// The shape of a stroke's corners.
@@ -564,6 +612,33 @@ mod tests {
             CornerRadius::PerCorner([8.0, 0.0, 8.0, 0.0])
         );
         assert!(CornerRadius::default().is_zero());
+    }
+
+    #[test]
+    fn end_styles_are_optional_and_use_snake_case() {
+        // A stroke from before arrowheads has none, and writes none.
+        let plain: Stroke = serde_json::from_value(json!({ "width": 3 })).unwrap();
+        assert_eq!(plain.start_style, EndStyle::None);
+        assert_eq!(plain.end_style, EndStyle::None);
+        let written = serde_json::to_value(&plain).unwrap();
+        assert!(written.get("start_style").is_none() && written.get("end_style").is_none());
+
+        let arrow: Stroke = serde_json::from_value(
+            json!({ "width": 3.5, "start_style": "circle", "end_style": "triangle_arrow" }),
+        )
+        .unwrap();
+        assert_eq!(arrow.start_style, EndStyle::Circle);
+        assert_eq!(arrow.end_style, EndStyle::TriangleArrow);
+        assert_eq!(
+            serde_json::to_value(&arrow).unwrap(),
+            json!({ "width": 3.5, "start_style": "circle", "end_style": "triangle_arrow" })
+        );
+        // Every style has its own name in files, and reads back.
+        for style in EndStyle::ALL {
+            let name = serde_json::to_value(style).unwrap();
+            assert_eq!(serde_json::from_value::<EndStyle>(name).unwrap(), style);
+        }
+        assert!(serde_json::from_value::<Stroke>(json!({ "end_style": "arrow" })).is_err());
     }
 
     #[test]

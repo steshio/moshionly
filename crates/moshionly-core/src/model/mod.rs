@@ -11,6 +11,7 @@ pub mod media;
 pub mod node;
 pub mod paint;
 pub mod path;
+pub mod repeat;
 pub mod text;
 
 pub use animation::{
@@ -24,14 +25,15 @@ pub use animation::{
 };
 pub use effect::{DirectionalBlur, Glow, Noise};
 pub use layer::{
-    Artboard, Component, EllipseLayer, Group, ImageFit, ImageLayer, Instance, LayerProps,
-    MaskGroup, PathLayer, RectLayer, StarLayer, TextLayer,
+    Artboard, Component, EllipseLayer, Group, Guide, GuideAxis, ImageFit, ImageLayer, Instance,
+    LayerProps, MAX_GUIDES, MaskGroup, PathLayer, RectLayer, StarLayer, TextLayer,
 };
 pub use media::{Audio, ClipTiming, VideoLayer};
 pub use node::{Family, Node, NodeData, NodeType};
 pub use paint::{
-    BlendMode, CornerRadius, Gradient, GradientStop, LinearGradient, Paint, RadialGradient, Shadow,
-    Stroke, StrokeCap, StrokeJoin, StrokePosition,
+    BlendMode, CornerRadius, EndStyle, Gradient, GradientStop, LinearGradient, Paint,
+    RadialGradient, Shadow, Stroke, StrokeCap, StrokeJoin, StrokePosition,
 };
 pub use path::{Anchor, FillRule, PathData, Subpath};
+pub use repeat::{Cycles, Moment, Play, Repeat};
 pub use text::{AutoSize, Font, TextAlign, TextCase, VerticalAlign};

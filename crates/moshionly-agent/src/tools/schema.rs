@@ -338,6 +338,21 @@ mod tests {
     }
 
     #[test]
+    fn an_animation_type_explains_repeating() {
+        let text = call_text(&demo_tools(), "get_schema", json!({ "type": "rotate" }));
+        for line in [
+            "  repeat: repeat = 1",
+            "  alternate: boolean = false",
+            "  repeat_gap: number = 0",
+        ] {
+            assert!(text.contains(line), "{line}\n{text}");
+        }
+        assert!(text.contains("either \"forever\""), "{text}");
+        let text = call_text(&demo_tools(), "get_schema", json!({ "type": "show" }));
+        assert!(!text.contains("repeat"), "{text}");
+    }
+
+    #[test]
     fn every_example_is_accepted_by_apply_rules() {
         // The examples are built from core's own defaults, so each must read
         // back as a node of its type once ids are filled in.
@@ -380,6 +395,14 @@ mod tests {
         assert!(text.starts_with("glow (animation) — "), "{text}");
         assert!(text.contains("\nglow — An outer glow"), "{text}");
         assert!(text.contains("\nglow_change — "), "{text}");
+    }
+
+    #[test]
+    fn the_schema_says_how_to_end_a_line_with_an_arrow() {
+        let text = call_text(&demo_tools(), "get_schema", json!({ "type": "path" }));
+        for expected in ["start_style", "end_style", "triangle_arrow", "line_arrow"] {
+            assert!(text.contains(expected), "no {expected} in:\n{text}");
+        }
     }
 
     #[test]

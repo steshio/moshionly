@@ -29,6 +29,22 @@ pub struct LayerRow {
     pub hidden: bool,
     /// The layer is locked.
     pub locked: bool,
+    /// The layer is the mask of its group (see [`is_mask`]).
+    pub is_mask: bool,
+}
+
+/// Whether `id` is the mask of a mask group: its first child, which
+/// decides where the others show and is not drawn itself.
+pub fn is_mask(document: &Document, id: &NodeId) -> bool {
+    document
+        .get(id)
+        .and_then(|node| node.parent.as_ref())
+        .is_some_and(|parent| {
+            document
+                .get(parent)
+                .is_some_and(|node| node.node_type() == NodeType::MaskGroup)
+                && document.children(parent, Family::Layer).first() == Some(id)
+        })
 }
 
 /// Which rows are open: the exceptions to "artboards open, groups closed".
@@ -103,6 +119,7 @@ fn push_rows(
             expanded: (!children.is_empty() && !searching).then_some(expanded),
             hidden: layer.is_some_and(|layer| layer.hidden),
             locked: layer.is_some_and(|layer| layer.locked),
+            is_mask: is_mask(document, id),
         });
     }
     if searching || expanded {
@@ -303,6 +320,47 @@ mod tests {
         );
         assert!(rows[1].hidden && rows[1].locked);
         assert_eq!(rows[1].depth, 1);
+    }
+
+    #[test]
+    fn the_first_layer_of_a_mask_group_is_the_mask_and_no_other_row_is() {
+        let doc = io::parse(
+            r##"{"format":"moshionly","version":1,"name":"Test","nodes":[
+            {"id":"ab","parent":null,"index":"a0","type":"artboard","name":"Scene"},
+            {"id":"m","parent":"ab","index":"a0","type":"mask_group","name":"Reveal"},
+            {"id":"window","parent":"m","index":"a0","type":"rect","name":"Window"},
+            {"id":"photo","parent":"m","index":"a1","type":"rect","name":"Photo"},
+            {"id":"card","parent":"ab","index":"a1","type":"group","name":"Card"},
+            {"id":"bg","parent":"card","index":"a0","type":"rect","name":"Background"}
+            ]}"##,
+        )
+        .unwrap();
+        let mut state = TreeState::default();
+        state.set_expanded(&doc, &NodeId::from("m"), true);
+        state.set_expanded(&doc, &NodeId::from("card"), true);
+        let rows = layer_rows(&doc, &state, "");
+        let masks: Vec<&str> = rows
+            .iter()
+            .filter(|row| row.is_mask)
+            .map(|row| row.name.as_str())
+            .collect();
+        // Not the mask group's own row, the photo it masks, nor the first
+        // layer of a plain group.
+        assert_eq!(masks, ["Window"]);
+        // Found by a search too, where the rows are flat.
+        let found = layer_rows(&doc, &state, "window");
+        assert!(found[0].is_mask);
+        // Behind the photo it is no longer the mask.
+        let mut moved = doc.clone();
+        moved
+            .apply(&drop_edits(
+                &doc,
+                &[NodeId::from("window")],
+                &Drop::Above(NodeId::from("photo")),
+            ))
+            .unwrap();
+        assert!(is_mask(&moved, &NodeId::from("photo")));
+        assert!(!is_mask(&moved, &NodeId::from("window")));
     }
 
     #[test]

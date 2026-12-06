@@ -174,6 +174,59 @@ pub struct Artboard {
     /// Background. Default: none, a transparent artboard.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fill: Option<Paint>,
+    /// Guide lines to line things up with in the editor: layers snap to
+    /// them while they are moved, resized or drawn. They are measured from
+    /// the artboard's top-left corner, so they move with it, and they are
+    /// never drawn into pictures, videos or exports. At most 200.
+    /// Default: none.
+    #[serde(default, skip_serializing_if = "defaults::is_default")]
+    pub guides: Vec<Guide>,
+}
+
+/// Most guides an artboard can have.
+pub const MAX_GUIDES: usize = 200;
+
+/// Which way a guide runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum GuideAxis {
+    /// A line running up and down, at `position` pixels from the left edge
+    /// of the artboard. Things snap to it sideways.
+    Vertical,
+    /// A line running across, at `position` pixels from the top edge of the
+    /// artboard. Things snap to it up and down.
+    Horizontal,
+}
+
+/// A guide line on an artboard: it helps line things up in the editor and
+/// is not part of the design.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Guide {
+    /// Which way the guide runs.
+    pub axis: GuideAxis,
+    /// Where the guide is, in pixels from the artboard's left edge (for a
+    /// vertical guide) or top edge (for a horizontal one). May be negative
+    /// or beyond the artboard's size, to mark a margin outside it.
+    pub position: f64,
+}
+
+impl Guide {
+    /// A guide running up and down, `position` pixels from the left edge.
+    pub fn vertical(position: f64) -> Self {
+        Self {
+            axis: GuideAxis::Vertical,
+            position,
+        }
+    }
+
+    /// A guide running across, `position` pixels from the top edge.
+    pub fn horizontal(position: f64) -> Self {
+        Self {
+            axis: GuideAxis::Horizontal,
+            position,
+        }
+    }
 }
 
 /// A group: a box that holds other layers and moves them together.

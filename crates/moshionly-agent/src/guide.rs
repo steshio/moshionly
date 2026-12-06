@@ -23,6 +23,11 @@ is its duration in milliseconds.
 component, instance, video. A layer's x and y are its top-left corner inside its parent (artboard or \
 group); rotation and scale turn and size it around its centre. Later siblings are drawn in front \
 of earlier ones.
+- A mask_group shows its layers only where its first child (the one drawn furthest back, \
+lowest index) is opaque; that child is the mask and is not drawn itself. For a reveal, add a \
+move to the mask layer, not to the group: the window slides across layers that stay where they \
+are (a bar that moves from beside a title to over it uncovers the title). A scale or resize on \
+the mask layer grows or shrinks the window. Animations on the masked layers are kept.
 - A component is a group that is reused: every instance of it shows its look and layers, with \
 the animations on those layers, and changes when the component changes. Make one with \
 make_component (a group, or layers to wrap) and place copies with add \
@@ -32,6 +37,12 @@ little more to stagger them. Animate a layer inside the component to animate eve
 animate the instance itself (move, fade_in and so on) for that copy alone. detach turns an \
 instance into a plain group to change one copy on its own. Resizing a component resizes the \
 instances that were its size with it.
+- To line layers up, use align and distribute instead of working out x and y: align puts the \
+layers \"ids\" on their left, horizontal_center, right, top, vertical_center or bottom edge \
+(several layers line up on the box around all of them, one layer inside its parent), and \
+distribute makes the gaps between three or more layers equal along an axis. They go by what is \
+seen on the artboard, so turned layers and layers in different groups line up too, and locked \
+layers are not moved.
 - Video and sound are clips on the timeline. A video layer is drawn like an image and plays \
 its file from start to end (milliseconds on the artboard's timeline), beginning trim_start \
 milliseconds into the file, with its sound at volume (0 to 1; 0 silences it); it is not drawn \
@@ -39,12 +50,25 @@ outside its clip. An audio item is a timeline row with the same fields and no ta
 with \"parent\" set to the artboard. Bring a file in with import_media, which gives its \
 duration; keep end - start within the duration minus trim_start. Sound goes into mp4, webm and \
 prores exports, and reading video and sound needs ffmpeg on the person's machine.
+- A line or an arrow is a path layer of two anchors with no fill. The anchors are fractions of \
+the layer's box, so a flat arrow 300 px long is add {\"type\":\"path\",\"x\":100,\"y\":200,\"width\":300,\
+\"height\":1,\"path\":{\"subpaths\":[{\"anchors\":[{\"point\":[0,0]},{\"point\":[1,0]}]}]},\
+\"stroke\":{\"width\":4,\"end_style\":\"triangle_arrow\"}}; a slanted one has points [0,0] and [1,1] \
+in a box as wide and as high as the line is. The stroke's start_style and end_style (none, \
+line_arrow, triangle_arrow, reversed_triangle, circle, square, diamond) put an arrowhead or a \
+marker on each end of an open path, four times the stroke's width and in its colour. \
+Lottie draws them as small shapes.
 - Effects are optional fields of any layer but an artboard: blur, shadow, glow (a soft halo \
 behind it: color, radius, spread), noise (film grain: amount 0 to 1, size of a grain, and \
 animated, which makes the grain change every frame unless false) and directional_blur (a smear \
 along one angle: amount, angle; 0 smears across, 90 down). Set one with update, for example \
 {\"glow\": {\"color\": \"#0D99FF\", \"radius\": 24}}; remove it with null. On a group they \
 apply to everything in it. Lottie exports leave noise and a glow's spread out.
+- An artboard can list guides, lines to line things up with in the editor: {\"guides\": \
+[{\"axis\":\"vertical\",\"position\":96}]}, where a vertical guide is position pixels from \
+the artboard's left edge and a horizontal one position pixels from its top. Set the list with \
+update (it replaces the one there; null removes them all). Layers snap to guides in the editor; \
+guides are never drawn into screenshots or exports.
 - The layers as they are stored are the design at rest. Motion is kept apart from it: an \
 animation is a node that says \"from start to end, change this property of that layer\" (its \
 target). There are no keyframes. Animations sit in rows on their artboard's timeline; an \
@@ -65,6 +89,22 @@ missing \"to\" means back to rest. When the first animation has a \"from\", the 
 that value before it starts too, which is how a fade_in at 800 ms keeps its layer invisible \
 until then. scale values multiply the resting scale; opacity, sizes, colours, radii and blur are \
 absolute.
+
+# Repeating
+Any animation with a length can play more than once: \"repeat\" is how many times it plays in \
+all (2, 3, ...) or \"forever\" for until the artboard ends, \"alternate\": true makes every \
+other play run backwards (with its easing), and \"repeat_gap\" is a pause in milliseconds \
+between plays. start and end describe the first play. Use them for loops instead of adding the \
+same animation again and again: a spinner is a rotate to 360 with repeat \"forever\" and a \
+linear easing; a pulse is a scale to 1.1 with alternate and repeat 6; a floating icon is a move \
+to y -16 with alternate and repeat \"forever\". move and rotate carry on from where the play \
+before ended (a rotate to 360 that plays 3 times turns 1080), unless alternate is on, which \
+swings them back and forth between the two ends; every other kind starts over in each play. \
+Text animations and counters play again as a whole. The first play keeps its place in the \
+order of starts, so an animation that starts later on the same property takes over and the loop \
+does not come back: loop a property that nothing else animates, or put the layer in a group \
+and loop the group. A forever loop needs no extra duration; the artboard's own duration still ends the \
+animation. evaluate and screenshot show the repeats.
 
 # Units
 Pixels; degrees, clockwise; milliseconds from the start of the artboard; opacity 0 to 100; \
@@ -100,6 +140,8 @@ scene.
 - Stagger related elements by 40 to 120 ms in reading order instead of moving them all at once \
 (clone with time_offset, add animations with stepped starts, or give instances of one animated \
 component stepped time_offset values).
+- To give several layers the same motion, clone one animation once per layer with \"target\" \
+(and a stepped time_offset to stagger them) instead of adding each one by hand.
 - Give the eye time: let the main element land before supporting ones move, hold the finished \
 composition for a second or more, and make sure the artboard's duration covers every animation.
 
@@ -235,14 +277,22 @@ mod tests {
             "milliseconds",
             "Stagger",
             "make_component",
+            "reveal, add a move to the mask layer",
             "time_offset",
+            "once per layer",
             "detach",
+            "use align and distribute",
+            "horizontal_center",
             "import_media",
             "trim_start",
             "ffmpeg",
             "glow",
             "noise",
             "directional_blur",
+            "end_style",
+            "triangle_arrow",
+            "repeat_gap",
+            "alternate",
             "Be brief",
         ] {
             assert!(GUIDE.contains(topic), "the guide does not mention {topic}");

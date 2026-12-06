@@ -40,6 +40,55 @@ fn created_id(result: &Value, temp: &str) -> String {
         .to_owned()
 }
 
+/// The first JSON object that follows `after` in the agent guide: the
+/// example it gives, so a test applies what a model would copy.
+fn guide_example(after: &str) -> Value {
+    let guide = crate::guide::GUIDE;
+    let at = guide
+        .find(after)
+        .unwrap_or_else(|| panic!("the guide has no {after:?}"))
+        + after.len();
+    serde_json::Deserializer::from_str(&guide[at..])
+        .into_iter::<Value>()
+        .next()
+        .expect("the guide has an example after it")
+        .unwrap_or_else(|error| panic!("the guide's example is not JSON: {error}"))
+}
+
+#[test]
+fn an_arrow_is_a_path_of_two_anchors_with_an_end_style_as_the_guide_shows() {
+    let tools = demo_tools();
+    let node = guide_example("a flat arrow 300 px long is add ");
+    assert_eq!(node["type"], "path", "{node}");
+    assert_eq!(node["stroke"]["end_style"], "triangle_arrow", "{node}");
+    let result = apply(
+        &tools,
+        json!([{ "op": "add", "temp_id": "arrow", "parent": "scene", "node": node }]),
+    );
+    assert_eq!(result["applied"], 1, "{result}");
+    let arrow = created_id(&result, "arrow");
+    assert_eq!(
+        field(&tools, &arrow, "stroke")["end_style"],
+        "triangle_arrow"
+    );
+    // The end can be changed afterwards, and a name that is not one is refused
+    // with the ones that are.
+    apply(
+        &tools,
+        json!([{ "op": "update", "id": arrow, "set": { "stroke": { "start_style": "circle" } } }]),
+    );
+    assert_eq!(field(&tools, &arrow, "stroke")["start_style"], "circle");
+    assert_eq!(
+        field(&tools, &arrow, "stroke")["end_style"],
+        "triangle_arrow"
+    );
+    let error = refused(
+        &tools,
+        json!([{ "op": "update", "id": arrow, "set": { "stroke": { "end_style": "arrowhead" } } }]),
+    );
+    assert!(error.to_string().contains("triangle_arrow"), "{error}");
+}
+
 #[test]
 fn a_layer_and_its_animation_are_added_through_a_temp_id() {
     let tools = demo_tools();
@@ -564,6 +613,43 @@ fn warnings_point_at_things_nobody_will_see() {
 }
 
 #[test]
+fn a_repeating_animation_is_added_checked_and_warned_about_by_its_last_play() {
+    let tools = demo_tools();
+    // Three plays of 500 ms from 3000 end at 4500, after the timeline's 4000.
+    let result = apply(
+        &tools,
+        json!([{ "op": "add", "node": {
+            "type": "rotate", "target": "badge", "start": 3000, "end": 3500, "to": 90,
+            "repeat": 3, "alternate": true, "repeat_gap": 0 } }]),
+    );
+    let warnings = result["warnings"].to_string();
+    assert!(warnings.contains("ends at 4500 ms"), "{warnings}");
+    let spin = result["created"][0]["id"].as_str().unwrap().to_owned();
+    assert_eq!(field(&tools, &spin, "repeat"), json!(3));
+    assert_eq!(field(&tools, &spin, "alternate"), json!(true));
+
+    // Forever has no last play: the first one has to fit, and does.
+    let result = apply(
+        &tools,
+        json!([{ "op": "update", "id": spin, "set": { "repeat": "forever", "end": 3600 } }]),
+    );
+    assert!(!result.to_string().contains("ends at"), "{result}");
+    assert_eq!(field(&tools, &spin, "repeat"), json!("forever"));
+    // A repeat that is not a count says what it can be.
+    let error = refused(
+        &tools,
+        json!([{ "op": "update", "id": spin, "set": { "repeat": "often" } }]),
+    );
+    assert!(error.to_string().contains("forever"), "{error}");
+    let error = refused(
+        &tools,
+        json!([{ "op": "update", "id": spin, "set": { "repeat": 0 } }]),
+    );
+    assert!(error.to_string().contains("at least once"), "{error}");
+    assert_eq!(field(&tools, &spin, "repeat"), json!("forever"));
+}
+
+#[test]
 fn a_dry_run_checks_without_applying() {
     let tools = demo_tools();
     let before = document(&tools);
@@ -867,6 +953,7 @@ fn an_artboard_is_cloned_to_the_right_with_its_timeline() {
     assert_eq!(error["field"], "parent");
 }
 
+mod arrange;
 mod components;
 
 #[test]
@@ -968,4 +1055,65 @@ fn clips_that_run_past_the_timeline_are_warned_about() {
         warnings.contains("(Music)") && warnings.contains(&film),
         "{warnings}"
     );
+}
+
+#[test]
+fn an_agent_reads_and_sets_the_guides_of_an_artboard() {
+    let tools = demo_tools();
+    // There are none to begin with, and the schema offers the field.
+    assert_eq!(
+        call(&tools, "get_node", json!({ "id": "scene" }))["node"].get("guides"),
+        None
+    );
+    let schema =
+        crate::tools::testing::call_text(&tools, "get_schema", json!({ "type": "artboard" }));
+    assert!(schema.contains("  guides: list of guide"), "{schema}");
+    assert!(schema.contains("\nguide — "), "{schema}");
+    assert!(
+        schema.contains("axis*: \"vertical\" | \"horizontal\""),
+        "{schema}"
+    );
+
+    let guides = json!([
+        { "axis": "vertical", "position": 96 },
+        { "axis": "horizontal", "position": 54 }
+    ]);
+    let result = apply(
+        &tools,
+        json!([{ "op": "update", "id": "scene", "set": { "guides": guides } }]),
+    );
+    assert_eq!(result["applied"], 1);
+    assert_eq!(
+        call(&tools, "get_node", json!({ "id": "scene" }))["node"]["guides"],
+        guides
+    );
+    assert_eq!(field(&tools, "scene", "guides"), guides);
+
+    // A list is replaced, and null takes them all away.
+    let one = json!([{ "axis": "horizontal", "position": 1026.5 }]);
+    apply(
+        &tools,
+        json!([{ "op": "update", "id": "scene", "set": { "guides": one } }]),
+    );
+    assert_eq!(field(&tools, "scene", "guides"), one);
+    apply(
+        &tools,
+        json!([{ "op": "update", "id": "scene", "set": { "guides": null } }]),
+    );
+    assert_eq!(field(&tools, "scene", "guides"), json!([]));
+
+    // Mistakes are explained, and nothing changes.
+    let error = refused(
+        &tools,
+        json!([{ "op": "update", "id": "scene", "set": {
+            "guides": [{ "axis": "diagonal", "position": 3 }] } }]),
+    );
+    assert!(error.to_string().contains("diagonal"), "{error}");
+    let error = refused(
+        &tools,
+        json!([{ "op": "update", "id": "badge", "set": {
+            "guides": [{ "axis": "vertical", "position": 3 }] } }]),
+    );
+    assert!(error.to_string().contains("guides"), "{error}");
+    assert_eq!(field(&tools, "scene", "guides"), json!([]));
 }

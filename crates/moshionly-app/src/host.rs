@@ -469,6 +469,39 @@ mod tests {
     }
 
     #[test]
+    fn a_screenshot_does_not_show_the_guides() {
+        let plain = demo();
+        let mut guided = demo();
+        guided
+            .apply(&[moshionly_core::Edit::set(
+                "scene",
+                "guides",
+                serde_json::json!([
+                    { "axis": "vertical", "position": 54 },
+                    { "axis": "horizontal", "position": 540 }
+                ]),
+            )])
+            .unwrap();
+        let artboard = NodeId::from("scene");
+        let frames = RendererFrames::new(renderer());
+        for (time_ms, layer) in [(None, None), (Some(900.0), None), (None, Some("card"))] {
+            let layer = layer.map(NodeId::from);
+            let shot = |document: &Document| {
+                frames
+                    .render(&FrameRequest {
+                        time_ms,
+                        layer: layer.as_ref(),
+                        ..request(document, &artboard)
+                    })
+                    .unwrap()
+            };
+            let (a, b) = (shot(&plain), shot(&guided));
+            assert!(a.png == b.png, "the picture at {time_ms:?} shows guides");
+            assert_eq!(a.region, b.region);
+        }
+    }
+
+    #[test]
     fn a_screenshot_of_a_layer_frames_it_with_room_around() {
         let document = demo();
         let artboard = NodeId::from("scene");

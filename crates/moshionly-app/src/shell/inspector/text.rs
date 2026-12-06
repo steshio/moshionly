@@ -5,16 +5,17 @@ use moshionly_core::model::{AutoSize, ImageFit, TextAlign, TextCase};
 use moshionly_core::{NodeType, io};
 use serde_json::{Value, json};
 
-use super::{Bind, numeric};
+use super::{Bind, PickerSeen, numeric};
 use crate::{
     editor::{
         assets::is_data_uri,
+        fonts::{self, weight_name},
         inspect::{Inspected, image_of, set_all, text_of, tidy},
     },
     theme::{Theme, icons},
     widgets::{
-        ButtonKind, Dropdown, NumericResponse, TextButton, control_row, pair, property_row,
-        section, segmented_mixed,
+        ButtonKind, Dropdown, FontLists, FontPicker, NumericResponse, TextButton, control_row,
+        pair, property_row, section, segmented_mixed,
     },
 };
 
@@ -43,23 +44,6 @@ const FITS: [(ImageFit, &str); 3] = [
     (ImageFit::Stretch, "Stretch"),
 ];
 
-/// Names of the common weights, for the weight menu.
-fn weight_name(weight: u16) -> String {
-    let name = match weight {
-        100 => "Thin",
-        200 => "Extra light",
-        300 => "Light",
-        400 => "Regular",
-        500 => "Medium",
-        600 => "Semibold",
-        700 => "Bold",
-        800 => "Extra bold",
-        900 => "Black",
-        _ => return weight.to_string(),
-    };
-    format!("{name} · {weight}")
-}
-
 /// A value as the document's JSON.
 fn value_of<T: serde::Serialize>(value: &T) -> Value {
     serde_json::to_value(value).unwrap_or(Value::Null)
@@ -67,7 +51,12 @@ fn value_of<T: serde::Serialize>(value: &T) -> Value {
 
 /// A change to text.
 enum TextChange {
-    Family(String),
+    /// The font picker's arrow keys are on this family.
+    FontPreview(String),
+    /// The font picker chose this family.
+    FontChosen(String),
+    /// The font picker closed without a choice.
+    FontCancelled,
     Weight(u16),
     Number(NumericResponse, &'static str, &'static str, f64),
     Align(TextAlign),
@@ -98,21 +87,12 @@ pub(super) fn text_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspect
     if bind.state.families.is_empty() {
         bind.state.families = bind.editor.renderer().fonts().families();
     }
+    // The fonts the project uses, as the picker offers them near the top.
+    let project = fonts::families_used(&bind.editor.fonts_used());
+    let library = bind.editor.renderer().fonts().clone();
     let families = &bind.state.families;
+    let installed: Vec<&str> = families.iter().map(|f| f.name.as_str()).collect();
     let current_family = family.as_ref().map_or("Inter", |f| f.value().as_str());
-    let mut names: Vec<&str> = families.iter().map(|f| f.name.as_str()).collect();
-    if !names
-        .iter()
-        .any(|name| name.eq_ignore_ascii_case(current_family))
-    {
-        // A family the file asks for that is not installed still shows.
-        names.insert(0, current_family);
-    }
-    let family_options: Vec<(usize, &str)> = names.iter().copied().enumerate().collect();
-    let mut family_index = names
-        .iter()
-        .position(|name| name.eq_ignore_ascii_case(current_family))
-        .unwrap_or(0);
     let mut weights: Vec<u16> = families
         .iter()
         .find(|f| f.name.eq_ignore_ascii_case(current_family))
@@ -137,7 +117,10 @@ pub(super) fn text_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspect
         .map_or(AutoSize::WidthAndHeight, |s| *s.value());
 
     let mut changes: Vec<TextChange> = Vec::new();
+    let mut picker = None;
     let mut open = bind.state.open.text;
+    let samples = &mut bind.state.samples;
+    let recent_fonts = bind.state.recent_fonts.as_slice();
     section(
         ui,
         "Text",
@@ -145,14 +128,28 @@ pub(super) fn text_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspect
         |_| {},
         |ui| {
             control_row(ui, |ui| {
-                if Dropdown::new(&mut family_index, "Font", &family_options)
+                let lists = FontLists {
+                    installed: &installed,
+                    recent: recent_fonts,
+                    in_project: &project,
+                };
+                let picked = FontPicker::new("Font", current_family, lists)
                     .icon(icons::TEXT_AA)
                     .mixed(family.as_ref().is_some_and(|f| f.is_mixed()))
-                    .show(ui)
-                    .changed()
-                    && let Some(name) = names.get(family_index)
-                {
-                    changes.push(TextChange::Family((*name).to_owned()));
+                    .samples(samples, &library)
+                    .show(ui);
+                picker = Some(PickerSeen {
+                    frame: ui.ctx().cumulative_frame_nr(),
+                    field: picked.response.rect,
+                    panel: picked.panel,
+                });
+                if let Some(name) = picked.preview {
+                    changes.push(TextChange::FontPreview(name));
+                }
+                if let Some(name) = picked.chosen {
+                    changes.push(TextChange::FontChosen(name));
+                } else if picked.cancelled {
+                    changes.push(TextChange::FontCancelled);
                 }
             });
             let mut weighed = false;
@@ -239,14 +236,16 @@ pub(super) fn text_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspect
         },
     );
     bind.state.open.text = open;
+    // Drawn this frame, or not at all if the section is folded: the
+    // picker's open panel is watched for being gone (see `watch_font_preview`).
+    if picker.is_some() {
+        bind.state.font_picker = picker;
+    }
     for change in changes {
         match change {
-            TextChange::Family(name) => {
-                bind.apply(
-                    "Change font",
-                    &set_all(&ids, "font", json!({ "family": name })),
-                );
-            }
+            TextChange::FontPreview(name) => bind.preview_font(&ids, &name),
+            TextChange::FontChosen(name) => bind.choose_font(&ids, &name),
+            TextChange::FontCancelled => bind.cancel_font_preview(),
             TextChange::Weight(weight) => {
                 bind.apply(
                     "Change font",
@@ -429,9 +428,7 @@ mod tests {
     }
 
     #[test]
-    fn weights_and_sources_have_readable_names() {
-        assert_eq!(weight_name(700), "Bold · 700");
-        assert_eq!(weight_name(450), "450");
+    fn sources_have_readable_names() {
         assert_eq!(source_name("assets/hero.png"), "hero.png");
         assert_eq!(source_name("data:image/png;base64,AAAA"), "Embedded image");
         assert_eq!(value_of(&TextAlign::Center), json!("center"));

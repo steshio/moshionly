@@ -22,6 +22,7 @@
 //! | [`io`] | Loading and saving project files, finding image assets |
 //! | [`schema`] | JSON Schema and prompt-sized summaries of the node types |
 //! | [`easing`] | The easing curves |
+//! | [`ends`] | Arrowheads and other markers at the ends of open strokes |
 //! | [`eval`] | [`evaluate`]: a document and a time in, a [`Scene`] out |
 //! | [`scene`] | The scene: one resolved frame, ready to draw |
 //! | [`text`] | The [`TextMeasurer`] the renderer supplies, and number parsing for counters |
@@ -65,6 +66,7 @@ mod defaults;
 pub mod document;
 pub mod easing;
 pub mod edit;
+pub mod ends;
 pub mod eval;
 pub mod geometry;
 pub mod history;

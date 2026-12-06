@@ -36,8 +36,12 @@ pub struct Settings {
     pub layout: LayoutStyle,
     /// The sizes of the resizable panels.
     pub panels: PanelSizes,
+    /// What the canvas shows besides the design.
+    pub view: ViewSettings,
     /// Projects opened or saved lately, the most recent first.
     pub recent: Vec<PathBuf>,
+    /// Font families chosen lately, the latest first.
+    pub recent_fonts: Vec<String>,
     /// Whether agents outside the app may connect.
     pub agents: AgentSettings,
     /// The Export dialog's last choices.
@@ -56,12 +60,23 @@ impl Default for Settings {
             theme: ThemeMode::default(),
             layout: LayoutStyle::default(),
             panels: PanelSizes::default(),
+            view: ViewSettings::default(),
             recent: Vec::new(),
+            recent_fonts: Vec::new(),
             agents: AgentSettings::default(),
             export: ExportChoices::default(),
             autosave: true,
         }
     }
+}
+
+/// What the canvas shows besides the design, and keeps between runs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ViewSettings {
+    /// Rulers along the top and left edges of the canvas. Off unless turned
+    /// on.
+    pub rulers: bool,
 }
 
 /// Whether agents outside the app (Claude Code, Cursor, the Figma plugin)
@@ -82,6 +97,9 @@ impl Default for AgentSettings {
 
 /// How many recent projects are remembered.
 pub const RECENT_LIMIT: usize = 8;
+
+/// How many recently chosen fonts are remembered.
+pub const RECENT_FONTS_LIMIT: usize = 8;
 
 impl Settings {
     /// Reads the settings from the app's storage. Anything missing or
@@ -111,6 +129,12 @@ impl Settings {
         self.recent.retain(|known| known != path);
         self.recent.insert(0, path.to_owned());
         self.recent.truncate(RECENT_LIMIT);
+    }
+
+    /// Puts `family` at the top of the recently chosen fonts, once, keeping
+    /// at most [`RECENT_FONTS_LIMIT`]. Returns whether the list changed.
+    pub fn remember_font(&mut self, family: &str) -> bool {
+        crate::editor::fonts::remember(&mut self.recent_fonts, family, RECENT_FONTS_LIMIT)
     }
 
     /// Takes `path` off the recent projects, for example when it cannot be
@@ -160,7 +184,9 @@ mod tests {
                 timeline: 320.0,
                 chat_open: true,
             },
+            view: ViewSettings { rulers: true },
             recent: vec![PathBuf::from("/projects/teaser.moshi")],
+            recent_fonts: vec!["Lora".to_owned(), "Inter".to_owned()],
             agents: AgentSettings { serve: false },
             export: ExportChoices {
                 scale: 2.0,
@@ -170,6 +196,41 @@ mod tests {
         };
         settings.save(&mut storage);
         assert_eq!(Settings::load(Some(&storage)), settings);
+    }
+
+    #[test]
+    fn rulers_are_off_until_turned_on_and_stay_as_left() {
+        assert!(!Settings::default().view.rulers);
+        // Settings saved before there were rulers have none.
+        assert!(!loaded("(theme: Dark)").view.rulers);
+        let mut storage = MemoryStorage::default();
+        let mut settings = Settings::default();
+        settings.view.rulers = true;
+        settings.save(&mut storage);
+        assert!(Settings::load(Some(&storage)).view.rulers);
+        settings.view.rulers = false;
+        settings.save(&mut storage);
+        assert!(!Settings::load(Some(&storage)).view.rulers);
+    }
+
+    #[test]
+    fn settings_from_before_recent_fonts_read_with_none() {
+        let mut storage = MemoryStorage::default();
+        storage.set_string(STORAGE_KEY, "(theme: Dark)".to_owned());
+        let settings = Settings::load(Some(&storage));
+        assert!(settings.recent_fonts.is_empty());
+        assert_eq!(settings.theme, ThemeMode::Dark);
+    }
+
+    #[test]
+    fn recently_chosen_fonts_are_kept_latest_first_and_limited() {
+        let mut settings = Settings::default();
+        for n in 0..12 {
+            assert!(settings.remember_font(&format!("Font {n}")));
+        }
+        assert_eq!(settings.recent_fonts.len(), RECENT_FONTS_LIMIT);
+        assert_eq!(settings.recent_fonts[0], "Font 11");
+        assert!(!settings.remember_font("Font 11"), "no change");
     }
 
     #[test]

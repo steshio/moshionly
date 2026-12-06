@@ -7,7 +7,8 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::color::Color;
-use crate::model::{BlendMode, DirectionalBlur, Glow, GradientStop, Noise, TextAlign};
+use crate::edit::Edit;
+use crate::model::{BlendMode, DirectionalBlur, EndStyle, Glow, GradientStop, Noise, TextAlign};
 use crate::scene::TextUnit;
 use crate::text::MonospaceMeasurer;
 
@@ -176,6 +177,37 @@ fn every_shape_carries_its_geometry() {
     // Layers come back to front.
     let order: Vec<&str> = scene.nodes.iter().map(|node| node.id.as_str()).collect();
     assert_eq!(order, ["e", "s", "p", "i"]);
+}
+
+#[test]
+fn a_stroke_carries_its_end_styles_into_the_scene() {
+    let document = document(json!([
+        { "id": "arrow", "type": "path", "width": 100, "height": 1,
+          "stroke": { "width": 2, "end_style": "triangle_arrow", "start_style": "circle" },
+          "path": { "subpaths": [{ "anchors": [{ "point": [0, 0] }, { "point": [1, 0] }] }] } },
+        { "id": "plain", "type": "path", "width": 100, "height": 1, "stroke": { "width": 2 },
+          "path": { "subpaths": [{ "anchors": [{ "point": [0, 0] }, { "point": [1, 0] }] }] } },
+        { "id": "fade", "type": "stroke", "target": "arrow", "start": 0, "end": 500, "to": { "width": 4 } }
+    ]));
+    let ends = |scene: &Scene, name: &str| match &node(scene, name).content {
+        Content::Path { stroke, .. } => stroke.as_ref().map(|s| (s.start_style, s.end_style)),
+        _ => panic!(),
+    };
+    let scene = at(&document, 0.0);
+    assert_eq!(
+        ends(&scene, "arrow"),
+        Some((EndStyle::Circle, EndStyle::TriangleArrow))
+    );
+    assert_eq!(
+        ends(&scene, "plain"),
+        Some((EndStyle::None, EndStyle::None))
+    );
+    // A stroke animation changes the width and keeps the ends.
+    let scene = at(&document, 500.0);
+    assert_eq!(
+        ends(&scene, "arrow"),
+        Some((EndStyle::Circle, EndStyle::TriangleArrow))
+    );
 }
 
 #[test]
@@ -797,6 +829,42 @@ fn a_mask_group_masks_with_its_first_child() {
     assert_eq!(children, ["one", "two"]);
     // Once the mask has faded away, nothing of the group is left.
     assert!(at(&document, 1000.0).nodes.is_empty());
+}
+
+#[test]
+fn a_mask_made_by_grouping_is_the_backmost_layer_and_a_move_on_it_moves_the_window() {
+    let mut document = document(json!([
+        { "id": "bar", "type": "rect", "x": 0, "y": 100, "width": 50, "height": 40 },
+        { "id": "title", "type": "rect", "x": 100, "y": 100, "width": 200, "height": 40 },
+        { "id": "slide", "type": "move", "target": "bar", "start": 0, "end": 1000,
+          "to": { "x": 200 }, "easing": linear() }
+    ]));
+    // Listed front first: the layer behind is the mask whatever the order of
+    // the selection.
+    let (group, edits) = crate::build::group(
+        &document,
+        &[id("title"), id("bar")],
+        crate::build::GroupKind::Mask,
+    )
+    .unwrap();
+    document.apply(&edits).unwrap();
+    let scene = at(&document, 0.0);
+    let shown = node(&scene, group.as_str());
+    assert_eq!(shown.mask.as_deref().map(|mask| &mask.id), Some(&id("bar")));
+    let children: Vec<&str> = shown.children().iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(children, ["title"]);
+    // The animation on the mask layer slides the window; the title stays.
+    let window = |time: f64| {
+        let scene = at(&document, time);
+        let shown = node(&scene, group.as_str());
+        let corner = |node: &SceneNode| node.transform.apply(Point::ZERO).x;
+        (
+            corner(shown.mask.as_deref().unwrap()),
+            corner(&shown.children()[0]),
+        )
+    };
+    assert!(close(window(1000.0).0 - window(0.0).0, 200.0));
+    assert!(close(window(1000.0).1, window(0.0).1));
 }
 
 fn text_node(extra: Value) -> Document {
@@ -1722,5 +1790,33 @@ fn counters_and_text_animations_work_on_the_same_layer() {
     );
 }
 
+#[test]
+fn an_artboards_guides_change_nothing_in_its_scene() {
+    let plain = document(json!([
+        { "id": "r", "type": "rect", "x": 40, "y": 30, "width": 100, "height": 50, "fill": "#FF0000" },
+        { "id": "m", "type": "move", "target": "r", "start": 0, "end": 1000, "to": { "x": 200 } }
+    ]));
+    let mut guided = plain.clone();
+    guided
+        .apply(&[Edit::set(
+            "ab",
+            "guides",
+            json!([
+                { "axis": "vertical", "position": 20 },
+                { "axis": "horizontal", "position": -40.5 }
+            ]),
+        )])
+        .unwrap();
+    assert_ne!(plain, guided, "the document does hold the guides");
+    for time in [0.0, 400.0, 1000.0] {
+        assert_eq!(at(&plain, time), at(&guided, time), "at {time}");
+    }
+    assert_eq!(
+        evaluate_at_rest(&plain, &id("ab"), &MonospaceMeasurer::default()).unwrap(),
+        evaluate_at_rest(&guided, &id("ab"), &MonospaceMeasurer::default()).unwrap()
+    );
+}
+
 mod components;
 mod media;
+mod repeat;

@@ -244,7 +244,8 @@ pub fn instances_follow_mains(document: &Document, edits: &[Edit]) -> Vec<Edit> 
 /// stay, so it can differ a little from the instance, whose content is
 /// stretched as a picture. With a negative `time_offset`, an animation that
 /// would start before the timeline does is squeezed into what is left of
-/// it. [`detach_losses`] says beforehand whether either happens.
+/// it, and one that repeats stops repeating. [`detach_losses`] says
+/// beforehand whether either happens.
 ///
 /// Returns the id of the new group with the edits.
 pub fn detach(document: &Document, instance: &NodeId) -> Result<(NodeId, Vec<Edit>), BuildError> {
@@ -378,9 +379,10 @@ pub enum DetachLoss {
     /// group, which keeps stroke widths and font sizes.
     Stretched,
     /// The instance's `time_offset` is negative, and an animation inside
-    /// its component is under way when the instance starts. The group
-    /// cannot start that animation before 0 ms, so it squeezes it into
-    /// what is left of it.
+    /// its component is under way when the instance starts, or one that
+    /// repeats has started. The group cannot start that animation before
+    /// 0 ms, so it squeezes it into what is left of it, and an animation
+    /// that repeats stops repeating.
     Squeezed,
 }
 
@@ -393,7 +395,7 @@ impl fmt::Display for DetachLoss {
             }
             DetachLoss::Squeezed => {
                 "its time offset is negative, so the motion before 0 ms is squeezed into what \
-                 is left of it"
+                 is left of it, and an action that repeats stops repeating"
             }
         })
     }
@@ -419,11 +421,24 @@ pub fn detach_losses(document: &Document, instance: &NodeId) -> Vec<DetachLoss> 
         losses.push(DetachLoss::Stretched);
     }
     let early = -instance.time_offset;
+    // An action that repeats and starts before `early` cannot be moved
+    // earlier without a start before 0 ms, which would stop it repeating:
+    // not even one whose plays are all over, as it may end elsewhere (a
+    // turn repeated three times ends further round than one turn does).
+    // shortcut: this also warns about the few that would end the same.
     let squeezed = early > 0.0
         && inner_animations(document, &main.id, &artboard.id)
             .iter()
-            .filter_map(|animation| animation.data.span())
-            .any(|(start, end)| start < early && end > early);
+            .any(|animation| {
+                let repeats = animation
+                    .data
+                    .timing()
+                    .is_some_and(|timing| timing.cycles().is_some());
+                animation
+                    .data
+                    .span()
+                    .is_some_and(|(start, end)| start < early && (end > early || repeats))
+            });
     if squeezed {
         losses.push(DetachLoss::Squeezed);
     }

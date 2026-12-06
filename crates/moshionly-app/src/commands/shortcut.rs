@@ -55,6 +55,7 @@ fn key_text(key: Key, mac: bool) -> &'static str {
         Key::Equals => "=",
         Key::OpenBracket => "[",
         Key::CloseBracket => "]",
+        Key::Semicolon => ";",
         other => other.name(),
     }
 }
@@ -102,6 +103,10 @@ mod tests {
             shortcut_text(&shortcut(Modifiers::NONE, Key::Space), mac),
             "Space"
         );
+        assert_eq!(
+            shortcut_text(&shortcut(Modifiers::COMMAND, Key::Semicolon), mac),
+            "⌘;"
+        );
     }
 
     #[test]
@@ -125,6 +130,10 @@ mod tests {
         assert_eq!(
             shortcut_text(&shortcut(Modifiers::COMMAND, Key::Plus), mac),
             "Ctrl++"
+        );
+        assert_eq!(
+            shortcut_text(&shortcut(Modifiers::COMMAND, Key::Semicolon), mac),
+            "Ctrl+;"
         );
     }
 }

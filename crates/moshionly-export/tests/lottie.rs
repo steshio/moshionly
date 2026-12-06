@@ -310,6 +310,129 @@ fn combined_animations_land_on_the_values_at_every_frame() {
     }
 }
 
+/// The number of keyframes of a Lottie property; 0 when it is fixed.
+fn keyframes(property: &Value) -> usize {
+    property["k"]
+        .as_array()
+        .filter(|_| property["a"] == 1)
+        .map_or(0, Vec::len)
+}
+
+#[test]
+fn repeating_actions_land_on_the_values_at_every_frame() {
+    // A fade that plays three times with pauses, a turn that never stops,
+    // a move that goes back and forth with a decelerating curve, a scale
+    // that goes back and forth five times with an accelerating one and a
+    // spring that goes back and forth forever, which has no cubic form.
+    let nodes = r##",{"id":"box","parent":"board","index":"a0","type":"rect","name":"Box",
+            "x":100,"y":100,"width":80,"height":60,"fill":"#0D99FF"}
+        ,{"id":"o1","parent":"board","index":"a0","type":"opacity","target":"box",
+            "start":0,"end":800,"easing":{"type":"linear"},"from":0,"to":100,
+            "repeat":3,"repeat_gap":250}
+        ,{"id":"r1","parent":"board","index":"a1","type":"rotate","target":"box",
+            "start":0,"end":1000,"easing":{"type":"linear"},"to":360,"repeat":"forever"}
+        ,{"id":"m1","parent":"board","index":"a2","type":"move","target":"box",
+            "start":200,"end":900,"easing":{"type":"slow_down"},"to":{"x":300,"y":40},
+            "repeat":"forever","alternate":true,"repeat_gap":100}
+        ,{"id":"s1","parent":"board","index":"a3","type":"scale","target":"box",
+            "start":0,"end":500,"easing":{"type":"accelerate"},"from":1,"to":2,
+            "repeat":5,"alternate":true}
+        ,{"id":"spring","parent":"board","index":"a1","type":"ellipse","name":"Spring",
+            "x":100,"y":400,"width":50,"height":50,"fill":"#FF5733"}
+        ,{"id":"m2","parent":"board","index":"a4","type":"move","target":"spring",
+            "start":0,"end":900,"easing":{"type":"elastic"},"to":{"x":500},
+            "repeat":"forever","alternate":true}"##;
+    let document = document(3000.0, nodes);
+    let (lottie, exported) = export_document(document.clone(), Settings::default());
+    assert!(exported.warnings.is_empty(), "{:?}", exported.warnings);
+    let layer_box = layer(&lottie["layers"], "Box");
+    let spring = layer(&lottie["layers"], "Spring");
+    for frame in 0..90 {
+        let ms = f64::from(frame) * 1000.0 / 30.0;
+        let frame = f64::from(frame);
+        for (layer, id, centre) in [
+            (layer_box, "box", (40.0, 30.0)),
+            (spring, "spring", (25.0, 25.0)),
+        ] {
+            let x = number(&document, id, Property::X, ms) + centre.0;
+            let y = number(&document, id, Property::Y, ms) + centre.1;
+            let [px, py] = position(layer, frame);
+            assert!(
+                (px - x).abs() <= 0.11 && (py - y).abs() <= 0.11,
+                "{id} at frame {frame}: ({px}, {py}) instead of ({x}, {y})"
+            );
+        }
+        let opacity = number(&document, "box", Property::Opacity, ms);
+        let got = transform(layer_box, "o", frame, 100.0);
+        assert!(
+            (got - opacity).abs() <= 0.1,
+            "at frame {frame}: opacity {got} instead of {opacity}"
+        );
+        let scale = 100.0 * number(&document, "box", Property::Scale, ms);
+        let got = transform(layer_box, "s", frame, 100.0);
+        assert!(
+            (got - scale).abs() <= 0.04,
+            "at frame {frame}: scale {got} instead of {scale}"
+        );
+        let rotation = number(&document, "box", Property::Rotation, ms);
+        let got = transform(layer_box, "r", frame, 0.0);
+        assert!(
+            (got - rotation).abs() <= 0.02,
+            "at frame {frame}: rotation {got} instead of {rotation}"
+        );
+    }
+    // The turn is one steady line for the whole export, from 0 to 1080
+    // degrees in three seconds; it does not need a keyframe per turn.
+    let turn = &layer_box["ks"]["r"];
+    assert!(keyframes(turn) <= 3, "{} keyframes", keyframes(turn));
+    assert!((evaluate(turn, 90.0)[0] - 1080.0).abs() < 0.05);
+    // The fade has a keyframe or two for each of its three plays, and
+    // starts over each time: half way through the first, then 100 in the
+    // pause, then 0 as the second starts at 1050 ms, then half way again,
+    // and 100 once the third is over at 2900 ms.
+    let fade = &layer_box["ks"]["o"];
+    assert!(keyframes(fade) <= 12);
+    let at = |ms: f64| evaluate(fade, ms * 0.03)[0];
+    assert_eq!(
+        [400.0, 900.0, 1049.0, 1450.0, 2500.0, 2950.0].map(|ms| at(ms).round()),
+        [50.0, 100.0, 100.0, 50.0, 50.0, 100.0]
+    );
+    // The scale goes up and down five times: a keyframe pair for each play,
+    // not a keyframe for every little piece of its accelerating curve.
+    let scale = &layer_box["ks"]["s"];
+    assert!(keyframes(scale) <= 8, "{} keyframes", keyframes(scale));
+    assert_eq!(evaluate(scale, 15.0), [200.0, 200.0], "up at 500 ms");
+    assert_eq!(evaluate(scale, 30.0), [100.0, 100.0], "and back at 1000 ms");
+    assert_eq!(
+        evaluate(scale, 75.0),
+        [200.0, 200.0],
+        "the fifth play goes up"
+    );
+}
+
+#[test]
+fn letters_that_come_in_again_and_again_land_on_the_values_at_every_frame() {
+    let nodes = r##",{"id":"para","parent":"board","index":"a0","type":"text","name":"Paragraph",
+            "x":50,"y":50,"content":"Hi you","font_size":48,"fill":"#111111"}
+        ,{"id":"in","parent":"board","index":"a1","type":"text_in","target":"para",
+            "start":0,"end":1000,"effect":"slide_up","split":"letters","stagger":100,
+            "repeat":3,"alternate":true,"repeat_gap":200}"##;
+    let document = document(4000.0, nodes);
+    let settings = Settings::default().with_frame_rate(FrameRate::FPS_60);
+    let (lottie, exported) = export_document(document.clone(), settings);
+    assert!(exported.warnings.is_empty(), "{:?}", exported.warnings);
+    assert_letters_land(&document, &lottie, "Hi you", 1, (0.5, 240.0));
+    // Each play of a letter is a keyframe pair, not a string of pieces.
+    for group in layer(&lottie["layers"], "Paragraph")["shapes"]
+        .as_array()
+        .unwrap()
+    {
+        let piece = group["it"].as_array().unwrap().last().unwrap();
+        assert!(keyframes(&piece["o"]) <= 10, "{}", keyframes(&piece["o"]));
+        assert!(keyframes(&piece["p"]) <= 15, "{}", keyframes(&piece["p"]));
+    }
+}
+
 #[test]
 fn every_shape_and_paint_converts() {
     let nodes = r##",{"id":"r1","parent":"board","index":"a0","type":"rect","name":"Rounded",
@@ -359,6 +482,102 @@ fn every_shape_and_paint_converts() {
         "hidden layers are left out"
     );
     assert_eq!(layer(layers, "Background")["shapes"][1]["ty"], "fl");
+}
+
+#[test]
+fn arrowheads_are_shapes_and_the_stroke_stops_under_them() {
+    let nodes = r##",{"id":"a1","parent":"board","index":"a0","type":"path","name":"Arrow",
+            "x":100,"y":100,"width":200,"height":1,
+            "path":{"subpaths":[{"anchors":[{"point":[0,0]},{"point":[1,0]}]}]},
+            "stroke":{"paint":"#222222","width":6,"start_style":"circle","end_style":"triangle_arrow"}}
+        ,{"id":"a2","parent":"board","index":"a1","type":"path","name":"Open arrow",
+            "x":100,"y":200,"width":200,"height":1,
+            "path":{"subpaths":[{"anchors":[{"point":[0,0]},{"point":[1,0]}]}]},
+            "stroke":{"paint":"#222222","width":6,"end_style":"line_arrow"}}
+        ,{"id":"a3","parent":"board","index":"a2","type":"path","name":"Growing arrow",
+            "x":100,"y":300,"width":200,"height":1,
+            "path":{"subpaths":[{"anchors":[{"point":[0,0]},{"point":[1,0]}]}]},
+            "stroke":{"paint":"#222222","width":6,"end_style":"triangle_arrow"}}
+        ,{"id":"grow","parent":"board","index":"a0","type":"resize","target":"a3",
+            "start":0,"end":500,"from":{"width":0},"to":{"width":200}}
+        ,{"id":"thin","parent":"board","index":"a1","type":"stroke","target":"a3",
+            "start":0,"end":500,"from":{"width":0},"to":{"width":6}}"##;
+    let (lottie, exported) = export_document(document(1000.0, nodes), Settings::default());
+    assert!(exported.warnings.is_empty(), "{:?}", exported.warnings);
+    let layers = &lottie["layers"];
+    let groups = |name: &str| -> Vec<Value> {
+        layer(layers, name)["shapes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| item["ty"] == "gr")
+            .cloned()
+            .collect()
+    };
+    let kinds = |group: &Value| -> Vec<String> {
+        group["it"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["ty"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let vertices = |group: &Value, shape: usize| -> Vec<Vec<f64>> {
+        group["it"][shape]["ks"]["k"]["v"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|point| {
+                point
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|n| n.as_f64().unwrap())
+                    .collect()
+            })
+            .collect()
+    };
+
+    // The stroke, and one group with a disc at the start and a triangle at
+    // the end, filled with the stroke's colour.
+    let arrow = groups("Arrow");
+    assert_eq!(arrow.len(), 2, "{arrow:?}");
+    assert_eq!(kinds(&arrow[0]), ["sh", "st", "tr"]);
+    // 6 wide: the head is 24 long and the stroke stops 12 short of the tip,
+    // and 6 short of the start under the disc.
+    assert_eq!(vertices(&arrow[0], 0), [[6.0, 0.0], [188.0, 0.0]]);
+    assert_eq!(kinds(&arrow[1]), ["sh", "sh", "fl", "tr"]);
+    assert_eq!(vertices(&arrow[1], 0).len(), 4, "a disc is four curves");
+    let tip = vertices(&arrow[1], 1);
+    assert_eq!(tip.len(), 3);
+    assert_eq!(tip[0], [200.0, 0.0]);
+
+    // A line arrow is open and stroked with round ends and corners.
+    let open = groups("Open arrow");
+    assert_eq!(open.len(), 2);
+    assert_eq!(kinds(&open[1]), ["sh", "st", "tr"]);
+    assert_eq!(open[1]["it"][1]["lc"], 2);
+    assert_eq!(open[1]["it"][1]["lj"], 2);
+    assert_eq!(open[1]["it"][0]["ks"]["k"]["c"], false);
+
+    // A line that grows from nothing keeps its markers and its points in
+    // every frame, so the shapes can be animated.
+    let growing = groups("Growing arrow");
+    assert_eq!(growing.len(), 2);
+    for group in &growing {
+        let path = &group["it"][0]["ks"];
+        assert_eq!(path["a"], 1, "the shape changes: {path}");
+        let counts: Vec<usize> = path["k"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|key| key["s"][0]["v"].as_array().unwrap().len())
+            .collect();
+        assert!(
+            counts.windows(2).all(|pair| pair[0] == pair[1]),
+            "{counts:?}"
+        );
+    }
 }
 
 /// The precomposition with id `id` among the file's assets.

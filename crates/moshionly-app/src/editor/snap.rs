@@ -3,11 +3,13 @@
 //!
 //! The targets are the artboard and the other layers in it. Every target
 //! offers three vertical lines (left edge, centre, right edge) and three
-//! horizontal ones. A dragged box snaps when one of its own six lines comes
-//! within the threshold of a target line, and a guide is drawn along the
-//! line it snapped to, spanning both boxes.
+//! horizontal ones. The guides of the artboard add a line each. A dragged box
+//! snaps when one of its own six lines comes within the threshold of a target
+//! line, and a snapping line is drawn along the line it snapped to, spanning
+//! both boxes.
 
 use egui::{Pos2, Rect, Vec2, pos2};
+use moshionly_core::model::{Guide, GuideAxis};
 
 /// One line a box can snap to: where it is and the stretch it covers
 /// across, for drawing its guide.
@@ -52,6 +54,29 @@ impl SnapTargets {
             }
         }
         targets
+    }
+
+    /// Adds a line for each of `guides`, the guides of a scene drawn at
+    /// `scene`. A line covers the scene across.
+    pub fn add_guides(&mut self, scene: Rect, guides: &[Guide]) {
+        for guide in guides {
+            let position = guide.position as f32;
+            if !position.is_finite() {
+                continue;
+            }
+            match guide.axis {
+                GuideAxis::Vertical => self.vertical.push(Line {
+                    at: scene.left() + position,
+                    from: scene.top(),
+                    to: scene.bottom(),
+                }),
+                GuideAxis::Horizontal => self.horizontal.push(Line {
+                    at: scene.top() + position,
+                    from: scene.left(),
+                    to: scene.right(),
+                }),
+            }
+        }
     }
 
     /// Whether there is nothing to snap to.
@@ -241,6 +266,44 @@ mod tests {
         assert_eq!(only_x.guides.len(), 1);
         assert!(SnapTargets::default().is_empty());
         assert!(!targets.is_empty());
+    }
+
+    #[test]
+    fn guides_are_lines_to_snap_to_across_their_scene() {
+        // A scene of 1000 by 600 at 200, 50, with a guide each way.
+        let scene = rect(200.0, 50.0, 1000.0, 600.0);
+        let mut targets = SnapTargets::default();
+        targets.add_guides(scene, &[Guide::vertical(100.0), Guide::horizontal(-20.0)]);
+        assert!(!targets.is_empty());
+        // The box's left edge is 4 from the vertical guide at 300 and its
+        // top is 3 from the horizontal one at 30.
+        let snapped = snap_rect(rect(304.0, 33.0, 80.0, 80.0), &targets, 6.0);
+        assert_eq!(snapped.offset, vec2(-4.0, -3.0));
+        // The lines drawn run the whole way across the scene, and out to the
+        // box where it is outside it: this one has moved up to 30, above the
+        // scene's top at 50.
+        assert!(
+            snapped
+                .guides
+                .contains(&[pos2(300.0, 30.0), pos2(300.0, 650.0)]),
+            "{:?}",
+            snapped.guides
+        );
+        assert!(
+            snapped
+                .guides
+                .contains(&[pos2(200.0, 30.0), pos2(1200.0, 30.0)]),
+            "{:?}",
+            snapped.guides
+        );
+        // A point snaps to them as well, along the axes asked for.
+        let corner = snap_point(pos2(297.0, 36.0), &targets, 6.0, true, false);
+        assert_eq!(corner.offset, vec2(3.0, 0.0));
+        // Too far away is left alone.
+        assert_eq!(
+            snap_rect(rect(320.0, 80.0, 40.0, 40.0), &targets, 6.0),
+            Snapped::default()
+        );
     }
 
     #[test]

@@ -8,11 +8,11 @@ It depends on `moshionly-core` only. Rendering, export, the list of fonts and re
 
 | Tool | What it does |
 |---|---|
-| `get_overview` | File name, artboards with size and duration, layer and animation counts, fonts in use, what the host can do |
+| `get_overview` | File name, artboards with size and duration, layer and animation counts, fonts in use (each marked unavailable when the machine lacks it), what the host can do |
 | `query_nodes` | Find nodes by family, type, name, parent, artboard, target, component, time range (animations, sound and video clips) or ids; choose the fields; nest children; capped results that say how to narrow |
 | `get_node` | One node in full, with its box in artboard coordinates, the animations on it, and its links to components: the component an instance shows, a component's instances, the component a layer is part of |
 | `get_schema` | The node types, or the fields, defaults, value types and a ready-made operation for one type |
-| `apply_edits` | An all-or-nothing batch of `add`, `update`, `remove`, `move`, `clone`, `set_duration`, `make_component` and `detach`, with temporary ids, as one undo step |
+| `apply_edits` | An all-or-nothing batch of `add`, `update`, `remove`, `move`, `clone`, `set_duration`, `make_component`, `detach`, `align` and `distribute`, with temporary ids, as one undo step |
 | `screenshot` | An artboard or a layer at rest or at chosen moments, as PNG images |
 | `evaluate` | Property values of layers at chosen times, to check motion as numbers |
 | `list_fonts` | The font families the host can draw, and those the file uses |
@@ -22,6 +22,8 @@ It depends on `moshionly-core` only. Rendering, export, the list of fonts and re
 | `undo_last_agent_change` | Undoes the last agent change, never the person's own work |
 
 Components work through `apply_edits` like everything else: `make_component` turns a group into a component in place or wraps layers in a new one, `add` with `{"type":"instance","component":…}` places a copy (the component may be a `temp_id` from the same call, and the copy takes the component's size and look unless they are given), `detach` turns an instance into a group that looks the same, and `remove` on a component detaches its instances first and says so. Both warn when a group cannot look quite the same: an instance resized out of proportion keeps stroke widths and font sizes in its group, and one with a negative `time_offset` that starts while its component's animations are under way has them squeezed after 0 ms. `clone` with a `time_offset` also delays copied instances, which staggers copies of one animated component.
+
+Lining layers up works through `apply_edits` as well, with the rules the editor's Arrange commands use (`moshionly_core::build::align` and `distribute`). `align` takes `ids` (or `id`) and `to`: `left`, `horizontal_center`, `right`, `top`, `vertical_center` or `bottom`. Several layers line up on the box around all of them, one layer inside its parent, a group or the artboard. `distribute` takes three or more `ids` and an `axis`, `horizontal` or `vertical`, and makes the gaps equal while the outermost two stay put. Both go by the box seen on the artboard, so turned layers line up by their corners, and layers in different groups each move in their own group's space. Locked layers are never moved: they count in the box `align` uses and are left out by `distribute`. Text that sizes itself to its words is lined up by its stored box, which the result warns about, because a tool cannot measure the words as the editor does. Tidy up, the editor's third command, is not an operation yet.
 
 Video and sound work through `apply_edits` too: a `video` is a layer like an `image`, and an `audio` item goes on the timeline of its `parent` (it has no target). Both have `start`, `end`, `trim_start` and `volume`; `clone` with a `time_offset` moves copied clips later like animations, and the warnings about running past the end of the timeline count clips.
 
