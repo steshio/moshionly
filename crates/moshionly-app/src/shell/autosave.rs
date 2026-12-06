@@ -471,13 +471,17 @@ impl Shell {
     }
 
     /// Closes the question without an answer: nothing is thrown away, and
-    /// the person is told how to be asked again.
+    /// the person is told how to be asked again (Home has no File menu).
     fn recover_later(&mut self) {
         self.autosave.later = true;
-        self.toasts.push(Toast::info(
-            "The unsaved changes are kept. To be asked again, choose File, Recover unsaved \
-             changes…",
-        ));
+        let way = if self.home.showing {
+            "open a project, then choose File, Recover unsaved changes…"
+        } else {
+            "choose File, Recover unsaved changes…"
+        };
+        self.toasts.push(Toast::info(format!(
+            "The unsaved changes are kept. To be asked again, {way}"
+        )));
     }
 
     /// File, Recover unsaved changes…: asks again about work kept from an
@@ -586,7 +590,7 @@ impl Shell {
                     .color(theme.color.text),
                 );
                 let which = if earlier {
-                    " They are an earlier copy of this project’s work."
+                    " This is an earlier copy of the same project."
                 } else {
                     ""
                 };

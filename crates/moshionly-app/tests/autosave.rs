@@ -789,6 +789,12 @@ fn closing_the_question_decides_nothing_and_it_is_asked_again_at_the_next_launch
     harness.key_press(Key::Escape);
     harness.run_steps(3);
     assert!(harness.query_by_label("Recover").is_none(), "put off");
+    assert!(
+        harness
+            .query_by_label_contains("open a project, then choose File, Recover unsaved changes")
+            .is_some(),
+        "Home has no File menu: the person is told to open a project first"
+    );
     assert_eq!(harness.state().recovery_offers(), 1, "and kept");
     assert_eq!(desk.copies().len(), 1, "nothing was thrown away");
     drop(harness);

@@ -1543,6 +1543,15 @@ fn home_card_menu() {
 /// The demo in a window of `size` that takes clicks and keys, as a
 /// person's would, and renders in `variant`.
 fn interactive(size: egui::Vec2, variant: Variant) -> egui_kittest::Harness<'static, Shell> {
+    interactive_on(demo_shell(), size, variant)
+}
+
+/// [`interactive`], on `shell`.
+fn interactive_on(
+    shell: Shell,
+    size: egui::Vec2,
+    variant: Variant,
+) -> egui_kittest::Harness<'static, Shell> {
     let mut harness = egui_kittest::Harness::builder()
         .with_size(size)
         .with_pixels_per_point(variant.pixels_per_point)
@@ -1558,7 +1567,7 @@ fn interactive(size: egui::Vec2, variant: Variant) -> egui_kittest::Harness<'sta
             |ui, shell: &mut Shell| {
                 shell.show(ui);
             },
-            demo_shell(),
+            shell,
         );
     harness.run();
     harness
@@ -1706,6 +1715,63 @@ fn recover_after_a_crash() {
             assert_rendered(&image, size, variant);
             println!("wrote {}", path.display());
         }
+        let _ = std::fs::remove_dir_all(&desk.root);
+    }
+}
+
+/// The question about an earlier copy of a project that has a newer one,
+/// with two more projects waiting behind it.
+#[test]
+fn recover_an_earlier_copy() {
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1100.0, 720.0);
+    for variant in Variant::ALL {
+        // Answering the first question removes its files, so each variant
+        // has a desk of its own.
+        let desk = SnapshotDesk::with_projects("recover-earlier");
+        crashed_work(&desk, 15);
+        crashed_work(&desk, 4);
+        for hours in [26, 50] {
+            let (older, _) =
+                moshionly_app::recovery::Recovery::start(&desk.root.join("recovery")).unwrap();
+            let document = moshionly_app::shell::new_document();
+            let at = desk.now - std::time::Duration::from_secs(hours * 3600);
+            older.slot().write(&document, None, at).unwrap();
+            drop(older);
+        }
+        let mut shell = home_shell(&desk, Vec::new(), None);
+        assert_eq!(shell.recovery_offers(), 4);
+        // The newest copy of the project is answered; the earlier one is next.
+        shell.discard_recovery();
+        let (path, image) = snapshot("recover-earlier", size, variant, move |ui| {
+            with_pictures(&mut shell, ui);
+        });
+        assert_rendered(&image, size, variant);
+        println!("wrote {}", path.display());
+        let _ = std::fs::remove_dir_all(&desk.root);
+    }
+}
+
+/// Home after the question was closed with Escape: the message that says
+/// how to get it back.
+#[test]
+fn recover_put_off() {
+    use egui_kittest::kittest::Queryable as _;
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1100.0, 720.0);
+    for variant in Variant::ALL {
+        let desk = SnapshotDesk::with_projects("recover-put-off");
+        crashed_work(&desk, 4);
+        let shell = home_shell(&desk, Vec::new(), None);
+        let mut harness = interactive_on(shell, size, variant);
+        harness.key_press(egui::Key::Escape);
+        harness.run_steps(8);
+        harness.get_by_label_contains("To be asked again");
+        save_render(&mut harness, "recover-put-off", variant);
         let _ = std::fs::remove_dir_all(&desk.root);
     }
 }
