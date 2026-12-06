@@ -167,7 +167,8 @@ pub struct Palette {
     pub measure: Color32,
     /// The fill of selection handles.
     pub handle_fill: Color32,
-    /// The tint over the part of the timeline after the scene ends.
+    /// The tint over the part of the timeline after the scene ends. The room
+    /// before time zero is not tinted.
     pub timeline_outside: Color32,
     /// Light square of the transparency checkerboard.
     pub checker_light: Color32,

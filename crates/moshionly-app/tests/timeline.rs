@@ -2,7 +2,7 @@
 
 mod painted;
 
-use egui::{Event, Pos2, Vec2, pos2, vec2};
+use egui::{Event, Pos2, Rect, Vec2, pos2, vec2};
 use egui_kittest::{Harness, kittest::Queryable as _};
 use moshionly_app::{
     key::Key,
@@ -453,6 +453,53 @@ fn a_rubber_band_selects_the_bars_it_touches() {
             .events
             .contains(&TimelineEvent::EditFinished)
     );
+}
+
+#[test]
+fn the_room_before_time_zero_is_the_colour_of_the_tracks_and_only_the_end_is_shaded() {
+    // Zoomed out so the end of the scene is on screen.
+    let mut harness = harness_at(100.0);
+    let layout = harness.state().layout();
+    let c = &Theme::dark().color;
+    let zero = layout.scale.x(0.0);
+    let end = layout.scale.x(4000.0);
+    assert!(zero > layout.tracks.left(), "there is room before zero");
+    let shaded = |harness: &Harness<'static, State>| -> Vec<painted::PaintedRect> {
+        painted::painted_rects(harness.output())
+            .into_iter()
+            .filter(|p| p.fill == c.timeline_outside)
+            .collect()
+    };
+    // The tracks and the ruler are shaded from the end of the scene, and
+    // from nowhere before it.
+    let seen = shaded(&harness);
+    assert_eq!(seen.len(), 2, "the tracks and the ruler: {seen:?}");
+    for part in &seen {
+        assert!((part.rect.left() - end).abs() < 0.5, "{part:?}");
+        assert!(part.rect.right() >= layout.rect.right() - 0.5, "{part:?}");
+    }
+    // The strip between the label column and zero is the surface, in the
+    // ruler and in the rows.
+    let strip = Rect::from_min_max(
+        pos2(layout.tracks.left(), layout.ruler.top()),
+        pos2(zero, layout.rect.bottom()),
+    );
+    assert!(
+        seen.iter().all(|p| !p.rect.intersects(strip)),
+        "something is shaded in the room before zero"
+    );
+    // Scrolled so that time zero is off screen, there is no shade at the
+    // left either.
+    harness.state_mut().view.scroll_x = 120.0;
+    harness.run();
+    let scrolled = harness.state().layout();
+    assert!(scrolled.scale.x(0.0) < scrolled.tracks.left());
+    for part in shaded(&harness) {
+        assert!(
+            part.rect.left() > scrolled.tracks.left() + 100.0,
+            "{part:?}"
+        );
+    }
 }
 
 #[test]

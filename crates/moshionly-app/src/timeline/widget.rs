@@ -244,13 +244,13 @@ impl<'a> Timeline<'a> {
             Snapper::new(targets, grid, f64::from(SNAP_REACH / s.points_per_ms))
         };
 
-        // Backgrounds. Outside the scene the tracks are tinted.
+        // Backgrounds. Past the end of the scene the tracks are tinted.
         let body = Rect::from_min_max(layout.labels.min, rect.max);
         let body_painter = ui.painter_at(body);
         let tracks_painter = ui.painter_at(layout.tracks);
         body_painter.rect_filled(body, 0.0, c.surface);
-        for outside in header::outside_scene(layout.tracks, s.x(0.0), s.x(duration)) {
-            tracks_painter.rect_filled(outside, 0.0, c.timeline_outside);
+        if let Some(after) = header::after_scene(layout.tracks, s.x(duration)) {
+            tracks_painter.rect_filled(after, 0.0, c.timeline_outside);
         }
 
         // Empty track: a click clears the selection, a drag is a rubber band.
