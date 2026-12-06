@@ -596,7 +596,7 @@ fn running(ui: &mut Ui, run: &ExportRun, label: &str) -> Option<Action> {
         }
         Some(p) => format!("Frame {} of {}", p.frames_done, p.frames_total),
     };
-    ui.add(ProgressBar::new(fraction).desired_width(ui.available_width()));
+    progress_bar(ui, fraction);
     ui.label(
         RichText::new(words)
             .font(theme.small())
@@ -611,6 +611,17 @@ fn running(ui: &mut Ui, run: &ExportRun, label: &str) -> Option<Action> {
         }
     });
     action
+}
+
+/// The bar that shows how far the export is, filled in grey: the accent
+/// is not for state.
+fn progress_bar(ui: &mut Ui, fraction: f32) {
+    let c = &Theme::of(ui).color;
+    ui.add(
+        ProgressBar::new(fraction)
+            .desired_width(ui.available_width())
+            .fill(c.text_secondary),
+    );
 }
 
 /// The file's size, where it is, and Lottie's warnings.
@@ -758,6 +769,70 @@ mod tests {
             ]}}"##
         ))
         .unwrap()
+    }
+
+    /// Every filled rectangle `shapes` paint, however deeply they are nested.
+    fn fills(shapes: &[egui::epaint::ClippedShape]) -> Vec<egui::Color32> {
+        fn walk(shape: &egui::Shape, found: &mut Vec<egui::Color32>) {
+            match shape {
+                egui::Shape::Rect(rect) => found.push(rect.fill),
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| walk(shape, found)),
+                _ => {}
+            }
+        }
+        let mut found = Vec::new();
+        for clipped in shapes {
+            walk(&clipped.shape, &mut found);
+        }
+        found
+    }
+
+    #[test]
+    fn the_progress_bar_fills_in_grey_not_blue() {
+        for (mode, theme) in [
+            (crate::theme::ThemeMode::Light, Theme::light()),
+            (crate::theme::ThemeMode::Dark, Theme::dark()),
+        ] {
+            let ctx = Context::default();
+            crate::theme::install(&ctx);
+            crate::theme::set_mode(&ctx, mode);
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(300.0, 100.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    // The context's own theme picks the palette.
+                    let palette = &Theme::of(ui).color;
+                    assert_eq!(palette, &theme.color, "the theme under test");
+                    progress_bar(ui, 0.5);
+                },
+            );
+            let fills = fills(&output.shapes);
+            // The filled half is the grey, give or take the rounding of a
+            // trip through linear colour.
+            let near = |a: u8, b: u8| a.abs_diff(b) <= 2;
+            let grey = theme.color.text_secondary;
+            assert!(
+                fills.iter().any(|fill| near(fill.r(), grey.r())
+                    && near(fill.g(), grey.g())
+                    && near(fill.b(), grey.b())),
+                "no grey fill, dark={}: {fills:?}",
+                theme.dark
+            );
+            assert!(
+                fills
+                    .iter()
+                    .all(|fill| i32::from(fill.b()) - i32::from(fill.r()) < 14),
+                "a blue fill, dark={}: {fills:?}",
+                theme.dark
+            );
+            output.shapes.clear();
+            output.drop_without_applying_deltas();
+        }
     }
 
     #[test]

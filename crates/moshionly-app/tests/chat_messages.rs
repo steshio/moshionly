@@ -2,6 +2,7 @@
 //! back to the newest text after scrolling up.
 
 mod chat_support;
+mod painted;
 
 use std::sync::Arc;
 
@@ -245,6 +246,13 @@ fn the_pill_says_when_new_text_arrived_while_the_list_was_scrolled_up() {
             .is_some(),
         "a dot says that there is more"
     );
+    // The dot is in the normal text colour, not the accent.
+    let dots: Vec<_> = painted::painted_circles(harness.output())
+        .into_iter()
+        .filter(|circle| circle.radius == 3.0)
+        .collect();
+    assert_eq!(dots.len(), 1, "{dots:?}");
+    assert_eq!(dots[0].fill, moshionly_app::theme::Theme::dark().color.text);
 }
 
 fn failing(kind: ErrorKind, message: &str) -> ScriptedProvider {

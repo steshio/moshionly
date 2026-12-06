@@ -351,7 +351,7 @@ pub fn chip(
         ui.painter().rect_stroke(
             rect,
             corner(theme.radius.sm),
-            Stroke::new(1.0, c.focus_ring),
+            Stroke::new(1.0, c.border_strong),
             egui::StrokeKind::Inside,
         );
     }
@@ -882,7 +882,7 @@ fn rail_strip(
             ui.painter().rect_filled(
                 Rect::from_min_size(pos2(rail.left(), rect.top() + 4.0), Vec2::new(2.0, 20.0)),
                 1.0,
-                c.accent,
+                c.text,
             );
         } else if response.hovered() {
             ui.painter()
@@ -1477,7 +1477,7 @@ fn model_row(
             pos2(x + 11.0, rect.center().y),
             icons::CHECK,
             12.0,
-            c.accent_text,
+            c.text,
         );
         x += check_w;
     }
@@ -1797,7 +1797,7 @@ fn thinking_section(
                 )
             });
             let fill = if active {
-                c.accent_soft
+                c.selected
             } else if response.hovered() {
                 c.well_hover
             } else {
@@ -1808,7 +1808,7 @@ fn thinking_section(
                 rect,
                 theme.radius.sm,
                 fill,
-                Stroke::new(1.0, if active { c.accent } else { c.border }),
+                Stroke::new(1.0, if active { c.border_strong } else { c.border }),
             );
             if response.has_focus() {
                 paint::focus_ring(ui.painter(), rect, theme.radius.sm, c.focus_ring);
@@ -1819,7 +1819,7 @@ fn thinking_section(
                 Align2::CENTER_CENTER,
                 label,
                 theme.small_medium(),
-                if active { c.accent_text } else { c.text },
+                c.text,
             );
             if response.clicked() {
                 choose = Some(level);

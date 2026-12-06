@@ -1,10 +1,12 @@
 //! Drives the timeline the way a user would, without a window.
 
-use egui::{Event, Pos2, Vec2, pos2, vec2};
+mod painted;
+
+use egui::{Event, Pos2, Rect, Vec2, pos2, vec2};
 use egui_kittest::{Harness, kittest::Queryable as _};
 use moshionly_app::{
     key::Key,
-    theme::{self, Tone},
+    theme::{self, Theme, Tone},
     timeline::{Bar, Group, Repeats, Timeline, TimelineEvent, TimelineLayout, TimelineState},
 };
 
@@ -264,12 +266,39 @@ fn the_transport_buttons_report_what_was_asked() {
     harness.run();
     harness.get_by_label("Loop playback").click();
     harness.run();
-    harness.get_by_label("Jump to start").click();
-    harness.run();
     let events = &harness.state().events;
     assert!(events.contains(&TimelineEvent::PlayToggled { playing: true }));
     assert!(events.contains(&TimelineEvent::LoopToggled { looping: true }));
-    assert!(events.contains(&TimelineEvent::JumpedToStart));
+}
+
+#[test]
+fn the_transport_is_play_and_loop_then_the_time_and_nothing_else() {
+    let harness = harness();
+    // No buttons to jump to the start or the end: those are Home and End.
+    assert!(harness.query_by_label("Jump to start").is_none());
+    assert!(harness.query_by_label("Jump to end").is_none());
+    // Play, then Loop, side by side, then the time, all in the corner above
+    // the label column.
+    let layout = harness.state().layout();
+    let play = harness.get_by_label("Play").rect();
+    let looping = harness.get_by_label("Loop playback").rect();
+    let time = harness
+        .get_by_label_contains("Time 0:00.00 of 0:04.00")
+        .rect();
+    assert!(play.right() <= looping.left(), "{play:?} then {looping:?}");
+    assert!(looping.right() <= time.left(), "{looping:?} then {time:?}");
+    assert_eq!(
+        play.left() - layout.transport.left(),
+        8.0,
+        "starts at the padding"
+    );
+    // Without the two buttons the time has room to spare in the default
+    // column.
+    assert!(
+        time.right() <= layout.transport.right() - 24.0,
+        "{time:?} in {:?}",
+        layout.transport
+    );
 }
 
 #[test]
@@ -424,6 +453,97 @@ fn a_rubber_band_selects_the_bars_it_touches() {
             .events
             .contains(&TimelineEvent::EditFinished)
     );
+}
+
+#[test]
+fn the_room_before_time_zero_is_the_colour_of_the_tracks_and_only_the_end_is_shaded() {
+    // Zoomed out so the end of the scene is on screen.
+    let mut harness = harness_at(100.0);
+    let layout = harness.state().layout();
+    let c = &Theme::dark().color;
+    let zero = layout.scale.x(0.0);
+    let end = layout.scale.x(4000.0);
+    assert!(zero > layout.tracks.left(), "there is room before zero");
+    let shaded = |harness: &Harness<'static, State>| -> Vec<painted::PaintedRect> {
+        painted::painted_rects(harness.output())
+            .into_iter()
+            .filter(|p| p.fill == c.timeline_outside)
+            .collect()
+    };
+    // The tracks and the ruler are shaded from the end of the scene, and
+    // from nowhere before it.
+    let seen = shaded(&harness);
+    assert_eq!(seen.len(), 2, "the tracks and the ruler: {seen:?}");
+    for part in &seen {
+        assert!((part.rect.left() - end).abs() < 0.5, "{part:?}");
+        assert!(part.rect.right() >= layout.rect.right() - 0.5, "{part:?}");
+    }
+    // The strip between the label column and zero is the surface, in the
+    // ruler and in the rows.
+    let strip = Rect::from_min_max(
+        pos2(layout.tracks.left(), layout.ruler.top()),
+        pos2(zero, layout.rect.bottom()),
+    );
+    assert!(
+        seen.iter().all(|p| !p.rect.intersects(strip)),
+        "something is shaded in the room before zero"
+    );
+    // Scrolled so that time zero is off screen, there is no shade at the
+    // left either.
+    harness.state_mut().view.scroll_x = 120.0;
+    harness.run();
+    let scrolled = harness.state().layout();
+    assert!(scrolled.scale.x(0.0) < scrolled.tracks.left());
+    for part in shaded(&harness) {
+        assert!(
+            part.rect.left() > scrolled.tracks.left() + 100.0,
+            "{part:?}"
+        );
+    }
+}
+
+#[test]
+fn the_rubber_band_is_grey_while_it_is_dragged() {
+    // These tests draw in the dark theme, which a window with no word from
+    // the system gets.
+    let mut harness = harness();
+    let layout = harness.state().layout();
+    let from = pos2(layout.scale.x(1700.0), layout.row_rect(1).center().y);
+    let to = pos2(layout.scale.x(300.0), layout.row_rect(4).center().y);
+    harness.hover_at(from);
+    harness.drag_at(from);
+    harness.hover_at(from + (to - from) / 2.0);
+    harness.hover_at(to);
+    harness.run();
+    let c = &Theme::dark().color;
+    let band = painted::painted_rects(harness.output())
+        .into_iter()
+        .find(|p| p.fill == c.selected_band && p.rect.width() < layout.tracks.width() - 1.0)
+        .expect("the rubber band is drawn");
+    assert_eq!(band.stroke.color, c.text_secondary);
+    assert!(
+        painted::painted_rects(harness.output())
+            .iter()
+            .all(|p| p.fill != c.marquee_fill),
+        "the canvas's blue band is not used here"
+    );
+}
+
+#[test]
+fn hovering_a_bar_darkens_its_outline_and_does_not_turn_it_blue() {
+    let mut harness = harness();
+    let bar = harness.state().layout().bar_rect(2, 200.0, 1100.0);
+    harness.hover_at(bar.center());
+    harness.run();
+    let c = &Theme::dark().color;
+    let outline = painted::painted_rects(harness.output())
+        .into_iter()
+        .find(|p| (p.rect.min - bar.min).length() < 1.0 && (p.rect.max - bar.max).length() < 1.0)
+        .expect("the bar is drawn")
+        .stroke
+        .color;
+    assert_eq!(outline, c.text_tertiary);
+    assert!(!painted::is_blue(outline));
 }
 
 #[test]

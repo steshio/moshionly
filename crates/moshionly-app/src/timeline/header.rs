@@ -19,7 +19,9 @@ use crate::{
 /// Least distance between two ruler labels, in points.
 const LABEL_SPACING: f32 = 72.0;
 
-/// The transport controls and the time readout, above the label column.
+/// The transport and the time readout, above the label column: Play or
+/// Pause, Loop, then the time. Jumping to the start and the end is for the
+/// keys (Home and End) and the commands, not buttons.
 pub(super) fn transport(
     ui: &mut Ui,
     layout: &TimelineLayout,
@@ -44,12 +46,6 @@ pub(super) fn transport(
     bar.spacing_mut().item_spacing.x = theme.space.xxs;
     bar.add_space(theme.space.md);
 
-    if bar
-        .add(IconButton::new(icons::SKIP_BACK).tooltip("Jump to start"))
-        .clicked()
-    {
-        events.push(TimelineEvent::JumpedToStart);
-    }
     let (icon, tip) = if playing {
         (icons::PAUSE, "Pause")
     } else {
@@ -57,12 +53,6 @@ pub(super) fn transport(
     };
     if bar.add(IconButton::new(icon).tooltip(tip)).clicked() {
         events.push(TimelineEvent::PlayToggled { playing: !playing });
-    }
-    if bar
-        .add(IconButton::new(icons::SKIP_FORWARD).tooltip("Jump to end"))
-        .clicked()
-    {
-        events.push(TimelineEvent::JumpedToEnd);
     }
     if bar
         .add(
@@ -106,7 +96,7 @@ pub(super) fn transport(
     paint::galley_in(bar.painter(), well, Align2::CENTER_CENTER, galley);
 }
 
-/// Paints the ruler: ticks, labels and the tint beyond the end of the scene.
+/// Paints the ruler: ticks, labels and the tint past the end of the scene.
 pub(super) fn ruler(ui: &Ui, layout: &TimelineLayout, duration: f64) {
     let theme = Theme::of(ui);
     let c = &theme.color;
@@ -115,11 +105,11 @@ pub(super) fn ruler(ui: &Ui, layout: &TimelineLayout, duration: f64) {
     let s = layout.scale;
     painter.rect_filled(rect, 0.0, c.surface);
 
-    // The band under the ticks is tinted outside the scene.
+    // The band under the ticks is tinted past the end of the scene.
     let band_bottom = rect.top() + theme.size.ruler_ticks.min(rect.height());
     let labels = Rect::from_min_max(pos2(rect.left(), band_bottom), rect.max);
-    for outside in outside_scene(labels, s.x(0.0), s.x(duration)) {
-        painter.rect_filled(outside, 0.0, c.timeline_outside);
+    if let Some(after) = after_scene(labels, s.x(duration)) {
+        painter.rect_filled(after, 0.0, c.timeline_outside);
     }
 
     let ticks = scale::ticks(s.points_per_ms, LABEL_SPACING);
@@ -152,14 +142,12 @@ pub(super) fn ruler(ui: &Ui, layout: &TimelineLayout, duration: f64) {
     }
 }
 
-/// The parts of `rect` that lie before time zero and after the end of the
-/// scene, given the screen x of both.
-pub(super) fn outside_scene(rect: Rect, zero_x: f32, end_x: f32) -> impl Iterator<Item = Rect> {
-    let before = Rect::from_min_max(rect.min, pos2(zero_x.min(rect.right()), rect.bottom()));
+/// The part of `rect` that lies after the end of the scene, given the screen
+/// x of the end. Only this part is shaded: the little room before time zero
+/// looks like the rest of the tracks and the ruler.
+pub(super) fn after_scene(rect: Rect, end_x: f32) -> Option<Rect> {
     let after = Rect::from_min_max(pos2(end_x.max(rect.left()), rect.top()), rect.max);
-    [before, after]
-        .into_iter()
-        .filter(|part| part.width() > 0.0 && part.height() > 0.0)
+    (after.width() > 0.0 && after.height() > 0.0).then_some(after)
 }
 
 /// Paints the playhead: a line through the ruler and the rows, with a
@@ -310,21 +298,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_scene_splits_a_strip_into_before_and_after() {
+    fn only_the_part_after_the_scene_is_shaded() {
         let strip = Rect::from_min_max(pos2(100.0, 0.0), pos2(500.0, 20.0));
-        let parts: Vec<Rect> = outside_scene(strip, 116.0, 400.0).collect();
+        // The room before time zero (at 116) is left alone; the end of the
+        // scene (at 400) starts the shade.
         assert_eq!(
-            parts,
-            [
-                Rect::from_min_max(pos2(100.0, 0.0), pos2(116.0, 20.0)),
-                Rect::from_min_max(pos2(400.0, 0.0), pos2(500.0, 20.0)),
-            ]
+            after_scene(strip, 400.0),
+            Some(Rect::from_min_max(pos2(400.0, 0.0), pos2(500.0, 20.0)))
         );
-        // Scrolled so the scene covers the whole strip: nothing is outside.
-        assert_eq!(outside_scene(strip, -50.0, 900.0).count(), 0);
+        // Scrolled so the scene covers the whole strip: nothing is shaded.
+        assert_eq!(after_scene(strip, 900.0), None);
         // The scene ended before the strip begins: all of it is after.
-        let parts: Vec<Rect> = outside_scene(strip, -900.0, -100.0).collect();
-        assert_eq!(parts, [strip]);
+        assert_eq!(after_scene(strip, -100.0), Some(strip));
     }
 
     #[test]

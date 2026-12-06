@@ -27,7 +27,8 @@ pub enum Tone {
     /// Grey. Structure and summaries.
     #[default]
     Neutral,
-    /// The app's accent colour.
+    /// The accent blue, as a kind: actions that change a property. It marks
+    /// what a thing is, never that it is selected.
     Accent,
     /// Green-blue.
     Teal,
@@ -99,24 +100,42 @@ pub struct Palette {
     /// Text and icons on an accent fill.
     pub text_on_accent: Color32,
 
-    /// The accent: primary buttons, the active tool, the playhead, selection.
+    /// The accent (blue). It is kept for a short list and nothing else:
+    /// primary buttons, the active tool's tile, the playhead, what the canvas
+    /// draws for a selection (outlines, handles, guides, the pen's path),
+    /// the focus ring, the text caret and selected text, links, and the thin
+    /// outline of a selected action bar in the timeline. A thing that is
+    /// merely selected, on or highlighted is neutral: see [`Self::selected`].
     pub accent: Color32,
     /// The accent under the pointer.
     pub accent_hover: Color32,
     /// The accent while pressed.
     pub accent_pressed: Color32,
-    /// Accent-coloured text and icons on a neutral surface.
+    /// Accent-coloured text and icons on a neutral surface: links, and the
+    /// labels the canvas and its rulers draw for a selection.
     pub accent_text: Color32,
-    /// The pale accent fill behind a selected row.
-    pub accent_soft: Color32,
     /// The focus ring around a focused field.
     pub focus_ring: Color32,
-    /// Information: icons on info toasts.
-    pub info: Color32,
-    /// A selected row whose layer is hidden: still selected, not on the canvas.
-    pub selection_muted: Color32,
-    /// Neutral timeline bars. Colour is reserved for selection and the playhead.
+    /// A selected list row (layers, the timeline's labels), and a toggle
+    /// that is on. Neutral grey, clearly stronger than the hover fill
+    /// ([`Self::well`]), with text on it at full strength: the secondary
+    /// text colour reaches only about 3.6 to 1 on it, so a selected row
+    /// draws its quieter parts in `text` too (`widgets::quiet_ink`).
+    pub selected: Color32,
+    /// A selected row whose layer is hidden: still selected, not on the
+    /// canvas. Weaker than [`Self::selected`].
+    pub selected_muted: Color32,
+    /// A row inside a selected group: weaker than [`Self::selected_muted`],
+    /// still stronger than the hover fill.
+    pub selected_within: Color32,
+    /// The translucent band across the timeline's tracks behind a selected
+    /// row, so the grey past the end of the scene shows through it.
+    pub selected_band: Color32,
+    /// Neutral timeline bars.
     pub timeline_bar: Color32,
+    /// A selected timeline bar: a step stronger than `timeline_bar`. The
+    /// thin accent outline is what marks it out; the fill stays grey.
+    pub timeline_bar_selected: Color32,
     /// The hairline around a neutral timeline bar.
     pub timeline_bar_border: Color32,
     /// The app mark. Indigo, kept apart from the Figma-blue accent.
@@ -139,7 +158,7 @@ pub struct Palette {
 
     /// The dimming layer behind a dialog.
     pub scrim: Color32,
-    /// The translucent fill of a rubber-band selection.
+    /// The translucent fill of the rubber band dragged over the canvas.
     pub marquee_fill: Color32,
     /// Snapping guides on the canvas and in the timeline.
     pub guide: Color32,
@@ -150,7 +169,8 @@ pub struct Palette {
     pub measure: Color32,
     /// The fill of selection handles.
     pub handle_fill: Color32,
-    /// The tint over the part of the timeline after the scene ends.
+    /// The tint over the part of the timeline after the scene ends. The room
+    /// before time zero is not tinted.
     pub timeline_outside: Color32,
     /// Light square of the transparency checkerboard.
     pub checker_light: Color32,
@@ -381,11 +401,13 @@ pub(super) const LIGHT_PALETTE: Palette = Palette {
     accent_hover: rgb(0x3AADFF),
     accent_pressed: rgb(0x0078E0),
     accent_text: rgb(0x0060B8),
-    accent_soft: rgb(0xE5F4FF),
     focus_ring: rgb(0x0D99FF),
-    info: rgb(0x0078C8),
-    selection_muted: rgb(0xD5E3EE),
+    selected: rgb(0xD8D8DE),
+    selected_muted: rgb(0xE0E0E6),
+    selected_within: rgb(0xE8E8EC),
+    selected_band: rgba(0x202020, 16),
     timeline_bar: rgb(0xE4E4E8),
+    timeline_bar_selected: rgb(0xD4D4DA),
     timeline_bar_border: rgb(0xC8C8D0),
     mark: rgb(0x5B5FEF),
     mark_pressed: rgb(0x4347D0),
@@ -480,11 +502,13 @@ pub(super) const DARK_PALETTE: Palette = Palette {
     accent_hover: rgb(0x3AADFF),
     accent_pressed: rgb(0x0078E0),
     accent_text: rgb(0x7CC4FF),
-    accent_soft: rgb(0x163E56),
     focus_ring: rgb(0x0D99FF),
-    info: rgb(0x5AB4FF),
-    selection_muted: rgb(0x26323C),
+    selected: rgb(0x505050),
+    selected_muted: rgb(0x484848),
+    selected_within: rgb(0x404040),
+    selected_band: rgba(0xF2F2F2, 18),
     timeline_bar: rgb(0x3A3A3A),
+    timeline_bar_selected: rgb(0x505050),
     timeline_bar_border: rgb(0x4F4F4F),
     mark: rgb(0x6D6AFF),
     mark_pressed: rgb(0x5553D6),

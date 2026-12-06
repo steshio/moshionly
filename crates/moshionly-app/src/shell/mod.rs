@@ -1380,8 +1380,6 @@ impl Shell {
             TimelineEvent::PlayToggled { playing } => self.set_playing(playing),
             TimelineEvent::LoopToggled { looping } => self.looping = looping,
             TimelineEvent::SnappingToggled { snapping } => self.snapping = snapping,
-            TimelineEvent::JumpedToStart => self.editor.set_playhead(0.0),
-            TimelineEvent::JumpedToEnd => self.jump_to_end(),
             TimelineEvent::BarActivated { .. } => self.show_actions(),
             TimelineEvent::SelectionChanged { bars } => self.select_bars(&bars),
             TimelineEvent::GroupClicked { key } => {

@@ -10,6 +10,13 @@ use crate::theme::{Theme, icons};
 /// A row has an indent, an optional expand arrow, an icon and a label. It
 /// shows hover and selected states and can carry small trailing controls
 /// (visibility, lock) that appear on hover.
+///
+/// Selection is neutral grey, never the accent: a selected row has the
+/// `selected` fill and full-strength text, a selected row of a hidden layer
+/// the weaker `selected_muted` with its name in the secondary text colour
+/// (the faded colour of a hidden row is too faint on it), and a row inside a
+/// selected group the weaker still `selected_within`. All three are stronger
+/// than the hover fill.
 #[must_use = "call show()"]
 pub struct ListRow<'a> {
     label: &'a str,
@@ -80,7 +87,7 @@ impl<'a> ListRow<'a> {
         self
     }
 
-    /// Gives the row a faint tint because an ancestor is selected.
+    /// Gives the row a faint grey tint because an ancestor is selected.
     pub fn parent_selected(mut self, parent_selected: bool) -> Self {
         self.parent_selected = parent_selected;
         self
@@ -156,13 +163,13 @@ impl<'a> ListRow<'a> {
         let hovered = ui.rect_contains_pointer(rect);
 
         let fill = if self.selected && self.dimmed {
-            c.selection_muted
+            c.selected_muted
         } else if self.selected {
-            c.accent_soft
+            c.selected
         } else if hovered {
             c.well
         } else if self.parent_selected {
-            c.accent_soft.gamma_multiply(0.45)
+            c.selected_within
         } else {
             Color32::TRANSPARENT
         };
@@ -190,12 +197,17 @@ impl<'a> ListRow<'a> {
         }
         x += arrow_width;
 
-        let (ink, icon_ink) = if self.dimmed {
+        let (ink, icon_ink) = if self.dimmed && self.selected {
+            // A hidden layer that is selected: the grey it sits on is too
+            // strong for the faded colour to stay readable, so it is drawn
+            // one step up, still weaker than the full-strength text.
+            (c.text_secondary, c.text_secondary)
+        } else if self.dimmed {
             (c.text_tertiary, c.text_tertiary)
         } else if let Some(tint) = self.tint {
             (tint, tint)
         } else if self.selected {
-            (c.text, c.accent_text)
+            (c.text, c.text)
         } else if self.quiet {
             (c.text_secondary, c.text_secondary)
         } else {
@@ -249,9 +261,24 @@ impl<'a> ListRow<'a> {
     }
 }
 
+/// The colour for a part of a row that sits quieter than its name: a time,
+/// a count, a lock. `quiet` is what it is drawn in on an ordinary row. On a
+/// selected row the grey is too strong for the quiet colours to stay
+/// readable (the secondary text colour reaches only about 3.6 to 1 on it,
+/// where the app asks 4.5 for text), so there it is the full text colour.
+pub fn quiet_ink(theme: &Theme, row_selected: bool, quiet: Color32) -> Color32 {
+    if row_selected {
+        theme.color.text
+    } else {
+        quiet
+    }
+}
+
 /// A trailing toggle for a [`ListRow`]: a small icon that is always visible
 /// while `value` is true (the layer is hidden or locked) and otherwise only
-/// while the row is hovered.
+/// while the row is hovered. `row_selected` says the row is drawn on the
+/// selection grey, where the icon is drawn one step stronger so it stays
+/// readable.
 ///
 /// Returns true when the value was flipped this frame.
 pub fn row_toggle(
@@ -260,6 +287,7 @@ pub fn row_toggle(
     icon_on: &str,
     icon_off: &str,
     row_hovered: bool,
+    row_selected: bool,
 ) -> bool {
     let theme = Theme::of(ui);
     let c = &theme.color;
@@ -269,6 +297,8 @@ pub fn row_toggle(
         let ink = if response.hovered() {
             c.text
         } else if *value {
+            quiet_ink(theme, row_selected, c.text_secondary)
+        } else if row_selected {
             c.text_secondary
         } else {
             c.text_tertiary

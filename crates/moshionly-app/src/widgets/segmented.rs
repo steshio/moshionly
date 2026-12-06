@@ -323,8 +323,8 @@ pub fn width_for_all_labels<T>(ui: &Ui, options: &[Segment<'_, T>]) -> f32 {
     widest * options.len() as f32 + 2.0 * WELL_PAD
 }
 
-/// A row of text tabs: the chosen one in full-strength text with an accent
-/// underline, the others quiet. Tabs are as wide as their labels.
+/// A row of text tabs: the chosen one in full-strength text with an
+/// underline of the same colour, the others quiet. Tabs are as wide as their labels.
 ///
 /// Returns a response whose `changed()` is true when the user switched tab.
 pub fn tabs<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, &str)]) -> Response {
@@ -372,7 +372,7 @@ pub fn tabs<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, &str
         if selected {
             let y = cell.bottom() - 1.0;
             ui.painter()
-                .hline(cell.x_range(), y, Stroke::new(2.0, c.accent));
+                .hline(cell.x_range(), y, Stroke::new(2.0, c.text));
         }
         if cell_response.clicked() && !selected {
             *value = *option;

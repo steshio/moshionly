@@ -12,8 +12,9 @@ use crate::theme::{Theme, icons};
 
 /// A small square button that shows one icon.
 ///
-/// Quiet at rest, a soft well under the pointer. When `selected`, the icon
-/// takes the accent colour on a pale accent tile.
+/// Quiet at rest, a soft well under the pointer. When `selected` (a toggle
+/// that is on) it looks pressed in: the neutral selection grey behind the
+/// icon, which takes the normal text colour. Never the accent.
 ///
 /// ```ignore
 /// if ui.add(IconButton::new(icons::PLUS).tooltip("Add action")).clicked() { /* ... */ }
@@ -94,7 +95,7 @@ impl Widget for IconButton<'_> {
             let (fill, ink) = if !enabled {
                 (Color32::TRANSPARENT, c.text_tertiary)
             } else if self.selected {
-                (c.accent_soft, c.accent_text)
+                (c.selected, c.text)
             } else if response.is_pointer_button_down_on() {
                 (c.well_pressed, c.text)
             } else if response.hovered() {

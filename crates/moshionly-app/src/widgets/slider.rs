@@ -99,7 +99,7 @@ impl<'a> Slider<'a> {
             ui.painter().rect_filled(
                 Rect::from_min_max(track.min, egui::pos2(x, track.bottom())),
                 2.0,
-                c.accent,
+                c.text_secondary,
             );
             let center = egui::pos2(x, rect.center().y);
             let active = response.dragged() || response.hovered();
@@ -109,7 +109,11 @@ impl<'a> Slider<'a> {
                 c.handle_fill,
                 Stroke::new(
                     if active { 1.5 } else { 1.0 },
-                    if active { c.accent } else { c.border_strong },
+                    if active {
+                        c.text_secondary
+                    } else {
+                        c.border_strong
+                    },
                 ),
             );
         }

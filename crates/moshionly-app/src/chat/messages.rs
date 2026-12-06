@@ -100,8 +100,7 @@ fn person_message(ui: &mut Ui, message: &Message, images: &mut ImageCache) {
         egui::pos2(row.right() - bubble_size.x, row.top()),
         bubble_size,
     );
-    ui.painter()
-        .rect_filled(bubble, theme.radius.lg, c.accent_soft);
+    ui.painter().rect_filled(bubble, theme.radius.lg, c.well);
     let mut cursor = bubble.min + Vec2::new(theme.space.lg, theme.space.md);
     if thumbs_size.y > 0.0 {
         paint_thumbs(ui, cursor, &thumbs);
@@ -341,7 +340,10 @@ fn working(ui: &mut Ui) {
         egui::pos2(rect.left() + 6.0, rect.center().y),
         Vec2::splat(12.0),
     );
-    ui.place(spinner, egui::Spinner::new().size(12.0).color(c.accent));
+    ui.place(
+        spinner,
+        egui::Spinner::new().size(12.0).color(c.text_secondary),
+    );
     paint::text_in(
         ui,
         Rect::from_min_max(
@@ -547,7 +549,7 @@ fn tool_chip(ui: &mut Ui, id: egui::Id, call: &ToolCall, images: &mut ImageCache
         ToolState::Running => {
             ui.place(
                 Rect::from_center_size(icon_center, Vec2::splat(12.0)),
-                egui::Spinner::new().size(12.0).color(c.accent),
+                egui::Spinner::new().size(12.0).color(c.text_secondary),
             );
         }
         ToolState::Succeeded => {
@@ -1131,7 +1133,7 @@ pub fn suggestion(ui: &mut Ui, text: &str) -> Response {
         ),
         icons::SPARKLE,
         theme.size.icon - 2.0,
-        c.accent_text,
+        c.ai_text,
     );
     ui.painter()
         .galley(rect.min + pad + Vec2::new(icon_room, 0.0), galley, c.text);
