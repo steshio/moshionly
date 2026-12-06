@@ -883,6 +883,57 @@ fn the_lines_are_about_the_layer_while_actions_are_still_selected() {
 }
 
 #[test]
+fn copy_and_paste_from_the_menu_take_the_layer_though_actions_are_selected() {
+    // With actions selected, Copy from the keyboard takes the actions; a
+    // line of the menu is about the layer, so it takes the layer.
+    let mut harness = animating_with_an_action_selected();
+    let card = NodeId::from("card");
+    let inside = layers_of(&harness, &card).len();
+    let at = on_card(&harness);
+    right_click(&mut harness, at);
+    choose(&mut harness, "Copy");
+    assert!(harness.state().editor().actions().is_empty());
+    right_click(&mut harness, at);
+    choose(&mut harness, "Paste");
+    // A copy of the card went into the card, as Paste does.
+    assert_eq!(undo_label(&harness).as_deref(), Some("Undo Paste"));
+    assert_eq!(layers_of(&harness, &card).len(), inside + 1);
+}
+
+#[test]
+fn paste_here_with_copied_actions_pastes_them_onto_the_selected_layer() {
+    let mut harness = harness();
+    harness.key_press(Key::M);
+    harness.run();
+    harness.state_mut().editor_mut().set_playhead(2000.0);
+    {
+        let editor = harness.state_mut().editor_mut();
+        editor.selection.select(NodeId::from("card"));
+        editor.set_actions([NodeId::from("cardfade")]);
+    }
+    harness.run();
+    // The action is what was touched last, so Copy takes it.
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::C);
+    harness.run();
+    let before = harness.state().editor().document().len();
+
+    // What is on the clipboard is actions, so Paste here puts them on the
+    // selected layer, not at a point.
+    harness
+        .state_mut()
+        .editor_mut()
+        .selection
+        .select(NodeId::from("dot"));
+    harness.run();
+    let dot = screen(&harness, pos2(766.0, 666.0));
+    right_click(&mut harness, dot);
+    assert_eq!(selection(&harness), [NodeId::from("dot")]);
+    choose(&mut harness, "Paste here");
+    assert_eq!(undo_label(&harness).as_deref(), Some("Undo Paste action"));
+    assert_eq!(harness.state().editor().document().len(), before + 1);
+}
+
+#[test]
 fn the_menu_of_several_scenes_is_about_scenes_and_offers_only_what_works_on_all() {
     let (mut harness, first, second) = two_scenes();
     harness
