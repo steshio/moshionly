@@ -1867,7 +1867,7 @@ impl Shell {
             }
             CommandId::ClearGuides => self.clear_guides(),
             CommandId::Delete if self.selected_guide.is_some() => self.delete_selected_guide(),
-            CommandId::CommandPalette => self.palette.toggle(),
+            CommandId::Actions => self.palette.toggle(),
             CommandId::Undo => self.undo_or_redo(true),
             CommandId::Redo => self.undo_or_redo(false),
             CommandId::Delete if self.on_actions() => {

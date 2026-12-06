@@ -239,7 +239,8 @@ commands! {
     ThemeDark: View, "Theme: dark", Some(icons::MOON), None;
     LayoutDocked: View, "Layout: docked panels", Some(icons::SQUARES_FOUR), None;
     LayoutFloating: View, "Layout: floating panels", Some(icons::LAYOUT), None;
-    CommandPalette: View, "Command palette", Some(icons::COMMAND), cmd(Key::K);
+    // ⌘P as in Figma; ⌘K, which people know from it too, is an alternate.
+    Actions: View, "Actions", Some(icons::COMMAND), cmd(Key::P);
     SwitchMode: View, "Switch between Design and Animate", Some(icons::SWAP), key(Key::M);
 
     PlayPause: Playback, "Play or pause", Some(icons::PLAY), key(Key::Space);
@@ -274,6 +275,8 @@ impl CommandId {
         const ZOOM_IN: &[KeyboardShortcut] =
             &[KeyboardShortcut::new(Modifiers::COMMAND, Key::Equals)];
         const DELETE: &[KeyboardShortcut] = &[KeyboardShortcut::new(Modifiers::NONE, Key::Delete)];
+        // The Actions panel is ⌘P; ⌘K opens it too and is not shown.
+        const ACTIONS: &[KeyboardShortcut] = &[KeyboardShortcut::new(Modifiers::COMMAND, Key::K)];
         // Shift+1 types "!" on a US layout, so egui reports Exclamationmark.
         const ZOOM_FIT: &[KeyboardShortcut] = &[KeyboardShortcut::new(
             Modifiers::SHIFT,
@@ -284,6 +287,7 @@ impl CommandId {
             Self::ZoomIn => ZOOM_IN,
             Self::ZoomToFit => ZOOM_FIT,
             Self::Delete => DELETE,
+            Self::Actions => ACTIONS,
             _ => &[],
         }
     }
@@ -503,7 +507,7 @@ impl CommandRegistry {
                 if input.consume_shortcut(&shortcut) && self.is_enabled(id) {
                     out.push(id);
                     // What is typed after opening the palette is its own.
-                    if id == CommandId::CommandPalette {
+                    if id == CommandId::Actions {
                         keyboard = Keyboard::Typing;
                     }
                 }
@@ -749,8 +753,8 @@ mod tests {
         let ctx = Context::default();
         let mut registry = CommandRegistry::new();
         assert_eq!(
-            frame(&ctx, &mut registry, press(Modifiers::COMMAND, Key::K)),
-            [CommandId::CommandPalette]
+            frame(&ctx, &mut registry, press(Modifiers::COMMAND, Key::P)),
+            [CommandId::Actions]
         );
         assert_eq!(
             frame(&ctx, &mut registry, press(Modifiers::NONE, Key::R)),
@@ -961,19 +965,51 @@ mod tests {
         ];
         assert!(typing(&ctx, &mut registry, space).is_empty());
         assert!(typing(&ctx, &mut registry, vec![Event::Copy]).is_empty());
-        // Saving and the palette still work.
+        // Saving and the Actions panel still work: ⌘P closes it again while
+        // its search field has the keyboard.
         assert_eq!(
             typing(&ctx, &mut registry, press(Modifiers::COMMAND, Key::S)),
             [CommandId::Save]
         );
-        assert_eq!(
-            typing(&ctx, &mut registry, press(Modifiers::COMMAND, Key::K)),
-            [CommandId::CommandPalette]
-        );
+        for key in [Key::P, Key::K] {
+            assert_eq!(
+                typing(&ctx, &mut registry, press(Modifiers::COMMAND, key)),
+                [CommandId::Actions]
+            );
+        }
+        // A plain P typed there is a letter, not the Pen.
+        assert!(typing(&ctx, &mut registry, press(Modifiers::NONE, Key::P)).is_empty());
     }
 
     #[test]
-    fn the_palette_shortcut_leaves_its_longer_cousin_alone() {
+    fn command_p_opens_actions_and_never_picks_the_pen() {
+        let ctx = Context::default();
+        let mut registry = CommandRegistry::new();
+        // ⌘P is the shortcut shown; ⌘K, which Figma has too, is the second.
+        assert_eq!(
+            CommandId::Actions.shortcut_label().as_deref(),
+            Some(if cfg!(target_os = "macos") {
+                "⌘P"
+            } else {
+                "Ctrl+P"
+            })
+        );
+        for key in [Key::P, Key::K] {
+            assert_eq!(
+                frame(&ctx, &mut registry, press(Modifiers::COMMAND, key)),
+                [CommandId::Actions]
+            );
+        }
+        // The plain key still picks the Pen, and only that.
+        assert_eq!(
+            frame(&ctx, &mut registry, press(Modifiers::NONE, Key::P)),
+            [CommandId::ToolPen]
+        );
+        assert_eq!(CommandId::ToolPen.shortcut_label().as_deref(), Some("P"));
+    }
+
+    #[test]
+    fn the_actions_shortcut_leaves_its_longer_cousin_alone() {
         let ctx = Context::default();
         let mut registry = CommandRegistry::new();
         assert_eq!(
@@ -987,16 +1023,15 @@ mod tests {
     }
 
     #[test]
-    fn keys_pressed_with_the_palette_shortcut_are_the_palettes() {
+    fn keys_pressed_with_the_actions_shortcut_are_the_panels() {
         let ctx = Context::default();
         let mut registry = CommandRegistry::new();
-        let mut events = press(Modifiers::COMMAND, Key::K);
-        events.extend(press(Modifiers::NONE, Key::R));
-        events.extend(press(Modifiers::SHIFT, Key::Exclamationmark));
-        assert_eq!(
-            frame(&ctx, &mut registry, events),
-            [CommandId::CommandPalette]
-        );
+        for key in [Key::P, Key::K] {
+            let mut events = press(Modifiers::COMMAND, key);
+            events.extend(press(Modifiers::NONE, Key::R));
+            events.extend(press(Modifiers::SHIFT, Key::Exclamationmark));
+            assert_eq!(frame(&ctx, &mut registry, events), [CommandId::Actions]);
+        }
     }
 
     #[test]
