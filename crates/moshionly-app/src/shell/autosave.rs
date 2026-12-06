@@ -492,10 +492,7 @@ impl Shell {
                     .font(theme.body())
                     .color(theme.color.text),
                 );
-                let mut more = format!("The changes were kept safe {ago}.");
-                if waiting > 0 {
-                    more.push_str(&format!(" {waiting} more project to ask about after this."));
-                }
+                let more = format!("The changes were kept safe {ago}.{}", waiting_note(waiting));
                 ui.label(
                     RichText::new(more)
                         .font(theme.body())
@@ -522,6 +519,16 @@ impl Shell {
             None if shown.close_requested => self.autosave.offers.clear(),
             None => {}
         }
+    }
+}
+
+/// What the question says about the projects that wait behind it: nothing
+/// for none, and the count in plain words for more.
+fn waiting_note(waiting: usize) -> String {
+    match waiting {
+        0 => String::new(),
+        1 => " 1 more project to ask about after this.".to_owned(),
+        more => format!(" {more} more projects to ask about after this."),
     }
 }
 
@@ -583,6 +590,17 @@ mod tests {
         assert!(!shell.is_autosaving() && !shell.has_recovery_copy());
         shell.prepare_to_quit();
         let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn the_question_counts_the_projects_waiting_in_plain_words() {
+        assert_eq!(waiting_note(0), "");
+        assert_eq!(waiting_note(1), " 1 more project to ask about after this.");
+        assert_eq!(waiting_note(2), " 2 more projects to ask about after this.");
+        assert_eq!(
+            waiting_note(11),
+            " 11 more projects to ask about after this."
+        );
     }
 
     #[test]

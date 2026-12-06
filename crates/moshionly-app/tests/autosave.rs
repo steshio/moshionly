@@ -726,6 +726,42 @@ fn a_second_copy_waits_until_the_first_recovered_work_is_dealt_with() {
     assert!(read(&launch).contains("990033"));
 }
 
+#[test]
+fn the_question_says_how_many_more_projects_wait_in_the_right_plural() {
+    let desk = Desk::new("plural");
+    // Three launches, each ending in a crash with work on another project,
+    // the earlier ones left unanswered.
+    for name in ["Teaser", "Launch", "Logo"] {
+        let project = desk.project(name);
+        let mut harness = started(&desk, None);
+        harness.state_mut().open_path(&project);
+        change(&mut harness, "#336699");
+        pass(&desk, &mut harness, 3.0);
+        drop(harness);
+        desk.advance(60.0);
+    }
+
+    let mut harness = started(&desk, None);
+    assert_eq!(harness.state().recovery_offers(), 3);
+    assert!(
+        harness
+            .query_by_label_contains("2 more projects to ask about")
+            .is_some(),
+        "two wait behind this one"
+    );
+    harness.get_by_label("Discard").click();
+    harness.run_steps(3);
+    assert!(
+        harness
+            .query_by_label_contains("1 more project to ask about")
+            .is_some(),
+        "one waits behind this one"
+    );
+    harness.get_by_label("Discard").click();
+    harness.run_steps(3);
+    assert!(harness.query_by_label_contains("more project").is_none());
+}
+
 // Closing
 
 #[test]
