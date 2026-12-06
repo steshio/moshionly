@@ -13,7 +13,9 @@
 //!
 //! A normal close removes all three, unless it left unsaved work that was
 //! never asked about. The next launch looks for lock files nobody holds
-//! ([`Recovery::start`]) and offers what they guard ([`Leftover`]).
+//! ([`Recovery::start`]) and offers what they guard ([`Leftover`]); copies
+//! and notes with no lock file at all (a write that outlasted its run's
+//! close) are removed.
 
 use std::collections::HashSet;
 use std::fs::{File, TryLockError};
@@ -147,6 +149,7 @@ impl Recovery {
             lock_path,
             lock,
         };
+        remove_orphans(folder);
         let found = leftovers(folder, &run);
         Ok((recovery, found))
     }
@@ -267,6 +270,40 @@ fn leftovers(folder: &Path, own: &str) -> Vec<Leftover> {
             .is_some_and(|project| !projects.insert(project.clone()));
     }
     found
+}
+
+/// Removes copies and notes that have no lock file beside them. A run makes
+/// its lock file first and removes it last, so these are only what a write
+/// that was still going when its run finished (it waited as long as it
+/// would) left behind. Files that are not named like a run's are not
+/// touched.
+fn remove_orphans(folder: &Path) {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        let Some((run, rest)) = name.split_once('.') else {
+            continue;
+        };
+        let ours = matches!(rest, "moshi" | "json" | "moshi.tmp" | "json.tmp");
+        if ours && is_run_name(run) && !folder.join(format!("{run}.{LOCK}")).exists() {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+/// Whether `name` is what [`Recovery::start`] names a run: the process's
+/// number, a dash and a time.
+fn is_run_name(name: &str) -> bool {
+    name.split_once('-').is_some_and(|(process, time)| {
+        [process, time]
+            .iter()
+            .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
+    })
 }
 
 /// Takes `lock` for good if no other process holds it, and says whether one
@@ -519,6 +556,53 @@ mod tests {
         let (_own, found) = Recovery::start(&scratch.recovery()).unwrap();
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].project, None);
+    }
+
+    #[test]
+    fn a_write_that_outlasts_its_runs_close_leaves_nothing_behind_for_good() {
+        let scratch = Scratch::new("orphans");
+        let (recovery, _) = Recovery::start(&scratch.recovery()).unwrap();
+        let slot = recovery.slot().clone();
+        recovery.finish(false);
+        assert_eq!(scratch.files(), 0);
+        // The writing thread was slow, and finishes after the close.
+        slot.write(&document("Late"), None, SystemTime::now())
+            .unwrap();
+        let late = slot.document.with_extension("moshi.tmp");
+        std::fs::write(&late, "half").unwrap();
+        // Not ours: nothing names a run like this.
+        let other = scratch.recovery().join("notes.json");
+        std::fs::write(&other, "{}").unwrap();
+        assert_eq!(scratch.files(), 4);
+
+        let (_next, found) = Recovery::start(&scratch.recovery()).unwrap();
+        assert!(found.is_empty());
+        assert_eq!(scratch.files(), 1 + 1, "this run's lock and the stranger");
+        assert!(other.exists());
+    }
+
+    #[test]
+    fn files_of_a_running_window_are_not_orphans() {
+        let scratch = Scratch::new("not-orphans");
+        let (first, _) = Recovery::start(&scratch.recovery()).unwrap();
+        first
+            .slot()
+            .write(&document("A"), None, SystemTime::now())
+            .unwrap();
+        assert_eq!(scratch.files(), 3);
+        // Another window starts and looks around.
+        let (_second, found) = Recovery::start(&scratch.recovery()).unwrap();
+        assert!(found.is_empty());
+        assert_eq!(scratch.files(), 3 + 1, "the first window's three are kept");
+    }
+
+    #[test]
+    fn a_run_is_named_by_its_process_and_time() {
+        assert!(is_run_name("123-456789"));
+        assert!(!is_run_name("notes"));
+        assert!(!is_run_name("123-"));
+        assert!(!is_run_name("-456"));
+        assert!(!is_run_name("12a-34"));
     }
 
     #[test]
