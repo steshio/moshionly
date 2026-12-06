@@ -357,7 +357,78 @@ mod tests {
             // specified accent, so the bar is the colour, not a stricter ratio.
             assert!(contrast(c.text_on_accent, c.accent) >= 2.9);
             assert!(contrast(c.accent_text, c.surface) >= 4.0);
-            assert!(contrast(c.text, c.accent_soft) >= 7.0);
+            // Text on every selected fill keeps the contrast the old pale
+            // blue gave it, and the icons beside it are drawn in `text`.
+            for (name, fill) in [
+                ("selected", c.selected),
+                ("selected_muted", c.selected_muted),
+                ("selected_within", c.selected_within),
+                ("timeline_bar_selected", c.timeline_bar_selected),
+            ] {
+                assert!(
+                    contrast(c.text, fill) >= 7.0,
+                    "text on {name}, dark={}",
+                    theme.dark
+                );
+            }
+        }
+    }
+
+    /// How far a colour is from white or black: the difference between its
+    /// strongest and weakest channel.
+    fn colour_cast(color: Color32) -> u8 {
+        let channels = [color.r(), color.g(), color.b()];
+        channels.iter().max().unwrap() - channels.iter().min().unwrap()
+    }
+
+    #[test]
+    fn selection_is_grey_not_blue() {
+        for theme in [Theme::light(), Theme::dark()] {
+            let c = &theme.color;
+            for (name, fill) in [
+                ("selected", c.selected),
+                ("selected_muted", c.selected_muted),
+                ("selected_within", c.selected_within),
+                ("timeline_bar_selected", c.timeline_bar_selected),
+            ] {
+                assert!(
+                    colour_cast(fill) <= 8,
+                    "{name} has a colour cast, dark={}",
+                    theme.dark
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn selected_rows_are_told_apart_from_hover_and_from_each_other() {
+        for theme in [Theme::light(), Theme::dark()] {
+            let c = &theme.color;
+            // How far each fill is from the panel it sits on, in light.
+            let away = |fill: Color32| (luminance(fill) - luminance(c.surface)).abs();
+            let (hover, within, muted, selected) = (
+                away(c.well),
+                away(c.selected_within),
+                away(c.selected_muted),
+                away(c.selected),
+            );
+            assert!(
+                hover < within && within < muted && muted < selected,
+                "hover {hover}, within {within}, muted {muted}, selected {selected}, dark={}",
+                theme.dark
+            );
+            // A selected row stands out from the hover fill at a glance.
+            assert!(
+                contrast(c.selected, c.well) >= 1.2,
+                "selected against hover, dark={}",
+                theme.dark
+            );
+            // A selected bar is a step stronger than a resting one.
+            assert!(
+                contrast(c.timeline_bar_selected, c.timeline_bar) >= 1.1,
+                "selected bar against a resting bar, dark={}",
+                theme.dark
+            );
         }
     }
 

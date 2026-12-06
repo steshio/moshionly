@@ -10,6 +10,11 @@ use crate::theme::{Theme, icons};
 /// A row has an indent, an optional expand arrow, an icon and a label. It
 /// shows hover and selected states and can carry small trailing controls
 /// (visibility, lock) that appear on hover.
+///
+/// Selection is neutral grey, never the accent: a selected row has the
+/// `selected` fill and full-strength text, a selected row of a hidden layer
+/// the weaker `selected_muted`, and a row inside a selected group the weaker
+/// still `selected_within`. All three are stronger than the hover fill.
 #[must_use = "call show()"]
 pub struct ListRow<'a> {
     label: &'a str,
@@ -80,7 +85,7 @@ impl<'a> ListRow<'a> {
         self
     }
 
-    /// Gives the row a faint tint because an ancestor is selected.
+    /// Gives the row a faint grey tint because an ancestor is selected.
     pub fn parent_selected(mut self, parent_selected: bool) -> Self {
         self.parent_selected = parent_selected;
         self
@@ -156,13 +161,13 @@ impl<'a> ListRow<'a> {
         let hovered = ui.rect_contains_pointer(rect);
 
         let fill = if self.selected && self.dimmed {
-            c.selection_muted
+            c.selected_muted
         } else if self.selected {
-            c.accent_soft
+            c.selected
         } else if hovered {
             c.well
         } else if self.parent_selected {
-            c.accent_soft.gamma_multiply(0.45)
+            c.selected_within
         } else {
             Color32::TRANSPARENT
         };
@@ -195,7 +200,7 @@ impl<'a> ListRow<'a> {
         } else if let Some(tint) = self.tint {
             (tint, tint)
         } else if self.selected {
-            (c.text, c.accent_text)
+            (c.text, c.text)
         } else if self.quiet {
             (c.text_secondary, c.text_secondary)
         } else {
