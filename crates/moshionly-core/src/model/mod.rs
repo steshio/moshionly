@@ -11,6 +11,7 @@ pub mod media;
 pub mod node;
 pub mod paint;
 pub mod path;
+pub mod repeat;
 pub mod text;
 
 pub use animation::{
@@ -34,4 +35,5 @@ pub use paint::{
     Stroke, StrokeCap, StrokeJoin, StrokePosition,
 };
 pub use path::{Anchor, FillRule, PathData, Subpath};
+pub use repeat::{Cycles, Moment, Play, Repeat};
 pub use text::{AutoSize, Font, TextAlign, TextCase, VerticalAlign};

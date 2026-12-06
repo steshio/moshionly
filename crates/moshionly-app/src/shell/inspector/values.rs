@@ -14,8 +14,8 @@
 //! a written one has its own × to leave it out again.
 
 use egui::{Align, Layout, Ui};
-use moshionly_core::eval::{Property, PropertyValue, effects_at, value_at};
-use moshionly_core::model::Paint;
+use moshionly_core::eval::{Property, PropertyValue, effects_among, value_among};
+use moshionly_core::model::{Paint, Repeat};
 use moshionly_core::text::find_number;
 use moshionly_core::{Color, Document, Edit, Node, NodeType};
 use serde_json::{Value, json};
@@ -281,7 +281,24 @@ pub(super) fn resolved(document: &Document, node: &Node, slot: Slot) -> Option<V
         Slot::From => start,
         Slot::To => end,
     };
-    let get = |property| value_at(document, target, property, time);
+    // An action that plays again starts over where it ends: read it as if it
+    // played once, so that its end is where it ends.
+    let mut once = node.clone();
+    if let Some(timing) = once.data.timing_mut() {
+        timing.repeat = Repeat::Times(1);
+    }
+    let animations: Vec<&Node> = document
+        .animations_targeting(target)
+        .into_iter()
+        .map(|animation| {
+            if animation.id == node.id {
+                &once
+            } else {
+                animation
+            }
+        })
+        .collect();
+    let get = |property| value_among(document, target, &animations, property, time);
     let number = |property| match get(property) {
         Some(PropertyValue::Number(n)) => Some(n),
         _ => None,
@@ -329,7 +346,7 @@ pub(super) fn resolved(document: &Document, node: &Node, slot: Slot) -> Option<V
         // (a layer without one has an invisible one), so that a faded glow
         // keeps its size and a faded directional blur its angle.
         NodeType::Glow => {
-            let (glow, _, _) = effects_at(document, target, time)?;
+            let (glow, _, _) = effects_among(document, target, &animations, time)?;
             json!({
                 "color": glow.color.to_hex(),
                 "radius": glow.radius,
@@ -337,11 +354,11 @@ pub(super) fn resolved(document: &Document, node: &Node, slot: Slot) -> Option<V
             })
         }
         NodeType::Noise => {
-            let (_, noise, _) = effects_at(document, target, time)?;
+            let (_, noise, _) = effects_among(document, target, &animations, time)?;
             json!({ "amount": noise.amount, "size": noise.size })
         }
         NodeType::DirectionalBlur => {
-            let (_, _, blur) = effects_at(document, target, time)?;
+            let (_, _, blur) = effects_among(document, target, &animations, time)?;
             json!({ "amount": blur.amount, "angle": blur.angle })
         }
         NodeType::Counter => match get(Property::Content)? {
@@ -727,6 +744,32 @@ mod tests {
         );
         assert_eq!(resolve("r", Slot::From), json!(12.0));
         assert_eq!(resolve("count", Slot::To), json!(1250.0));
+    }
+
+    #[test]
+    fn a_repeating_action_is_read_from_its_first_play() {
+        let document = io::parse(
+            r##"{"format":"moshionly","version":5,"name":"T","nodes":[
+            {"id":"ab","parent":null,"index":"a0","type":"artboard","duration":4000},
+            {"id":"box","parent":"ab","index":"a0","type":"rect","opacity":60},
+            {"id":"loop","parent":"ab","index":"a0","type":"opacity","target":"box","start":0,
+             "end":500,"from":0,"repeat":3},
+            {"id":"back","parent":"ab","index":"a1","type":"opacity","target":"box","start":2000,
+             "end":2500,"repeat":"forever","alternate":true,"repeat_gap":100}
+            ]}"##,
+        )
+        .unwrap();
+        let resolve = |id: &str, slot: Slot| {
+            let node = document.get(&NodeId::from(id)).unwrap();
+            resolved(&document, node, slot).unwrap()
+        };
+        // Where the first play ends is the design's value, not the start of
+        // the next play (0) and not where the whole loop ends up.
+        assert_eq!(resolve("loop", Slot::To), json!(60.0));
+        // A later action that picks up where the loop left off starts from
+        // where the loop is when it starts: back at the end of its last play.
+        assert_eq!(resolve("back", Slot::From), json!(60.0));
+        assert_eq!(resolve("back", Slot::To), json!(60.0));
     }
 
     #[test]

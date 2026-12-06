@@ -5,7 +5,7 @@ use egui_kittest::{Harness, kittest::Queryable as _};
 use moshionly_app::{
     key::Key,
     theme::{self, Tone},
-    timeline::{Bar, Group, Timeline, TimelineEvent, TimelineLayout, TimelineState},
+    timeline::{Bar, Group, Repeats, Timeline, TimelineEvent, TimelineLayout, TimelineState},
 };
 
 const SIZE: Vec2 = vec2(900.0, 240.0);
@@ -52,6 +52,7 @@ fn bar(key: &str, start: f64, end: f64) -> Bar {
         end,
         instant: false,
         fixed: false,
+        repeats: None,
     }
 }
 
@@ -542,4 +543,32 @@ fn a_layer_summary_snaps_the_actions_it_moves() {
             assert_eq!(harness.state().times("plays"), (365.0, 865.0));
         }
     }
+}
+
+#[test]
+fn fitting_the_view_leaves_out_the_later_plays_of_a_repeating_action() {
+    let mut harness = harness();
+    // The fade plays 999 times, a second each: over a quarter of an hour in
+    // a scene of four seconds.
+    harness.state_mut().groups[0].bars[0] = Bar {
+        repeats: Some(Repeats {
+            plays: Some(999),
+            gap: 0.0,
+            alternate: false,
+        }),
+        ..bar("fade", 0.0, 1000.0)
+    };
+    // A fresh view fits the scene the first time it is shown.
+    harness.state_mut().view = TimelineState::default();
+    harness.run();
+    let state = harness.state();
+    let layout = state.layout();
+    assert!(
+        state.view.points_per_second > 100.0,
+        "the scene is a sliver at {} points a second",
+        state.view.points_per_second
+    );
+    assert!(layout.scale.x(4000.0) <= layout.tracks.right());
+    // The plays are still there to scroll to.
+    assert!(layout.scale.x(900_000.0) > layout.tracks.right());
 }
