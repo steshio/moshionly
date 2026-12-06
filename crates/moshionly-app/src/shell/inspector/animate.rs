@@ -157,27 +157,39 @@ fn add_menu(
         .close_behavior(PopupCloseBehavior::CloseOnClick)
         .show(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(0.0, 1.0);
-            ScrollArea::vertical()
-                .max_height(MENU_HEIGHT)
-                .show(ui, |ui| {
-                    let mut section = None;
-                    for (part, ty) in menu {
-                        if section != Some(*part) {
-                            if section.is_some() {
-                                menu_separator(ui);
-                            }
-                            menu_heading(ui, part.label());
-                            section = Some(*part);
-                        }
-                        let item = MenuItem::new(type_label(*ty)).icon(action_icon(*ty));
-                        if ui.add(item).clicked() {
-                            chosen = Some(*ty);
-                            // Closed here too, for a choice made without a
-                            // pointer.
-                            ui.close();
-                        }
+            chosen = add_menu_items(ui, menu);
+        });
+    chosen
+}
+
+/// The actions of `menu` as menu items, by section, scrolling when there
+/// are too many to show. The Animate tab's Add action menu and the canvas's
+/// right-click menu both list them this way. Returns the type chosen.
+pub(in crate::shell) fn add_menu_items(
+    ui: &mut Ui,
+    menu: &[(MenuSection, NodeType)],
+) -> Option<NodeType> {
+    let mut chosen = None;
+    ScrollArea::vertical()
+        .max_height(MENU_HEIGHT)
+        .show(ui, |ui| {
+            let mut section = None;
+            for (part, ty) in menu {
+                if section != Some(*part) {
+                    if section.is_some() {
+                        menu_separator(ui);
                     }
-                });
+                    menu_heading(ui, part.label());
+                    section = Some(*part);
+                }
+                let item = MenuItem::new(type_label(*ty)).icon(action_icon(*ty));
+                if ui.add(item).clicked() {
+                    chosen = Some(*ty);
+                    // Closed here too, for a choice made without a
+                    // pointer.
+                    ui.close();
+                }
+            }
         });
     chosen
 }

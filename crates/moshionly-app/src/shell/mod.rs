@@ -6,6 +6,7 @@
 //! [`Shell::show`] draws the whole window once per frame and returns the
 //! commands it could not carry out itself.
 
+mod canvas_menu;
 mod canvas_panel;
 mod chat_panel;
 mod component_commands;
@@ -32,6 +33,7 @@ use moshionly_render::{FontLibrary, Renderer};
 
 use self::files::PathPrompt;
 use self::{
+    canvas_menu::CanvasMenu,
     canvas_panel::CanvasDrag,
     inspector::PanelTab,
     parts::{Edge, edge_line},
@@ -200,6 +202,14 @@ pub struct Shell {
     project_rename: Option<crate::widgets::NameEdit>,
     /// The scene whose name is being changed on the canvas.
     scene_rename: Option<(NodeId, crate::widgets::NameEdit)>,
+    /// The right-click menu of the canvas, while it is open.
+    canvas_menu: Option<CanvasMenu>,
+    /// A press closed the canvas menu: the canvas ignores that press until
+    /// the button is let go.
+    menu_swallow: bool,
+    /// Where "Paste here" chosen from the canvas menu pastes: a point on
+    /// the canvas.
+    paste_at: Option<Pos2>,
 }
 
 /// What [`Shell::show`] hands back to the app.
@@ -293,6 +303,8 @@ impl Shell {
             CommandId::ImportMedia,
             Some(crate::media::FFMPEG_NEEDED.to_owned()),
         );
+        edit_commands::explain_edit_commands(&mut commands);
+        component_commands::explain_component_commands(&mut commands);
         let home = projects::HomeState::new(renderer.fonts().clone());
         Self {
             settings,
@@ -354,6 +366,9 @@ impl Shell {
             home,
             project_rename: None,
             scene_rename: None,
+            canvas_menu: None,
+            menu_swallow: false,
+            paste_at: None,
         }
     }
 
@@ -573,6 +588,9 @@ impl Shell {
         // being edited, before it means anything else.
         let overlay_open = self.overlay_open(&ctx);
         self.overlay_at_frame_start = overlay_open;
+        // A press outside the canvas menu closes it, before the canvas
+        // sees that press.
+        self.close_canvas_menu_on_press(&ctx);
 
         self.now = ctx.input(|i| i.time);
         self.editor.attach(&ctx);
@@ -746,21 +764,32 @@ impl Shell {
         self.unsaved_prompt(&ctx);
         self.path_prompt(&ctx);
         self.nudge(&ctx);
+        requested.extend(self.show_canvas_menu(ui));
         let keyboard = self.keyboard(&ctx);
         // An Escape that ended typing in a field is spent on the field.
         let escape_spent = overlay_open || self.typed_last_frame;
-        requested.extend(
-            self.commands
-                .triggered(&ctx, keyboard)
-                .into_iter()
-                .filter(|id| !(escape_spent && *id == CommandId::Deselect)),
-        );
+        let pressed: Vec<CommandId> = self
+            .commands
+            .triggered(&ctx, keyboard)
+            .into_iter()
+            .filter(|id| !(escape_spent && *id == CommandId::Deselect))
+            .collect();
+        // A shortcut works on what the menu works on, which it then no
+        // longer needs to offer.
+        if !pressed.is_empty() {
+            self.canvas_menu = None;
+        }
+        requested.extend(pressed);
         self.typed_last_frame = !self.keyboard(&ctx).is_editor();
         let mut output = ShellOutput::default();
         for id in requested {
             if !self.run(&ctx, id) {
                 output.commands.push(id);
             }
+        }
+        self.paste_at = None;
+        if self.menu_swallow && !ctx.input(|i| i.pointer.any_down()) {
+            self.menu_swallow = false;
         }
         self.update_commands();
         // Messages added after the toasts were drawn show on the next frame.
@@ -787,6 +816,7 @@ impl Shell {
             || self.path_prompt.is_some()
             || self.project_rename.is_some()
             || self.scene_rename.is_some()
+            || self.canvas_menu.is_some()
     }
 
     /// Who has the keyboard right now: the editor, or a field or the
@@ -1011,11 +1041,14 @@ impl Shell {
     }
 
     /// The arrow keys move the selection by a pixel, or ten with Shift,
-    /// unless a field or the palette has the keyboard.
+    /// unless a field, the palette or an open menu has the keyboard: a menu
+    /// uses them to move between its lines.
     fn nudge(&mut self, ctx: &Context) {
         if !self.keyboard(ctx).is_editor()
             || self.editor.selection.is_empty()
             || self.drag.is_some()
+            || self.canvas_menu.is_some()
+            || egui::Popup::is_any_open(ctx)
         {
             return;
         }
@@ -1402,7 +1435,9 @@ impl Shell {
         edit_commands::enable_edit_commands(&mut self.commands, &self.editor);
         component_commands::enable_component_commands(&mut self.commands, &self.editor);
         // Selected actions can be deleted, copied and grouped on their own.
-        if self.on_actions() {
+        // Not while the canvas menu is open: its lines are about the layers,
+        // and choosing one lets go of the actions first.
+        if self.on_actions() && self.canvas_menu.is_none() {
             for id in [
                 CommandId::Delete,
                 CommandId::Duplicate,
@@ -1927,6 +1962,9 @@ fn ends_a_canvas_drag(id: CommandId) -> bool {
             | CommandId::Redo
             | CommandId::Cut
             | CommandId::Paste
+            | CommandId::PasteHere
+            | CommandId::ToggleHidden
+            | CommandId::ToggleLocked
             | CommandId::Duplicate
             | CommandId::Delete
             | CommandId::Group
@@ -1974,6 +2012,37 @@ mod tests {
         let session = SessionHandle::open(demo).expect("the demo opens");
         let renderer = Renderer::new(FontLibrary::bundled(), AssetLoader::default());
         Shell::headless(Settings::default(), session, renderer)
+    }
+
+    #[test]
+    fn a_rename_started_from_a_menu_shows_its_row() {
+        let layer_rows_of = |shell: &Shell| {
+            crate::editor::tree::layer_rows(
+                shell.editor().document(),
+                &shell.tree,
+                &shell.layer_query,
+            )
+        };
+        let title = NodeId::from("title");
+        let mut shell = demo_shell();
+        shell.editor_mut().selection.select(title.clone());
+        shell.follow_selection();
+        // The layers search hides every row, and the group around the title
+        // is folded again after it was shown.
+        shell.layer_query = "zzz".to_owned();
+        let document = std::sync::Arc::clone(shell.editor().document());
+        shell
+            .tree
+            .set_expanded(&document, &NodeId::from("card"), false);
+        assert!(layer_rows_of(&shell).is_empty());
+
+        shell.edit_command(&egui::Context::default(), CommandId::RenameLayer);
+        assert_eq!(shell.renaming.as_ref().map(|(id, _)| id), Some(&title));
+        assert!(
+            layer_rows_of(&shell).iter().any(|row| row.id == title),
+            "the field would be drawn in a row, and there is none"
+        );
+        assert!(shell.layer_query.is_empty());
     }
 
     fn span(shell: &Shell, id: &str) -> (f64, f64) {
