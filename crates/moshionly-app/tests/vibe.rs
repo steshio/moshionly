@@ -250,6 +250,92 @@ fn the_chat_that_is_not_set_up_says_so_under_vibe() {
     assert!(!harness.state().is_vibe_showing());
 }
 
+/// The demo in a window with a chat none of whose AIs is ready, as on a
+/// computer that never had one set up: Claude Code and Cursor Agent are
+/// installed but not signed in. The check for AIs has not run yet.
+fn harness_with_no_ai_ready() -> Harness<'static, Shell> {
+    let mut checked = statuses(&[]);
+    for status in &mut checked {
+        if matches!(status.info.id.as_str(), "claude-code" | "cursor-agent") {
+            status.readiness = moshionly_ai::Readiness::not_ready(
+                moshionly_ai::ReadyState::NotSignedIn,
+                "Installed but not signed in.",
+            );
+        }
+    }
+    let registry = moshionly_ai::ProviderRegistry::new(
+        moshionly_ai::AiSettings::default(),
+        Arc::new(moshionly_ai::MemoryKeyStore::new()),
+    );
+    let chat = Chat::with_source(registry, Arc::new(ScriptedSource::new(checked)), None);
+    let session = SessionHandle::open(DEMO).expect("the demo opens");
+    let renderer = Renderer::new(FontLibrary::bundled(), AssetLoader::default());
+    let mut shell = Shell::headless(floating(), session, renderer);
+    shell.set_chat(chat);
+    let mut harness = Harness::builder()
+        .with_size(vec2(1440.0, 900.0))
+        .with_step_dt(1.0 / 60.0)
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, shell: &mut Shell| {
+                shell.show(ui);
+            },
+            shell,
+        );
+    harness.run_steps(3);
+    harness
+}
+
+/// Frames until the chat has looked for its AIs, and a few more.
+fn wait_for_the_check(harness: &mut Harness<'_, Shell>) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while harness
+        .state()
+        .chat()
+        .is_some_and(|chat| chat.controller().statuses().is_none())
+    {
+        harness.run_steps(1);
+        assert!(Instant::now() < deadline, "the AIs were not checked");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    harness.run_steps(10);
+}
+
+#[test]
+fn opening_vibe_with_no_ai_set_up_leaves_the_ai_settings_closed() {
+    // Command J and a click on the Vibe tab both open Vibe.
+    for how in ["command j", "the tab"] {
+        let mut harness = harness_with_no_ai_ready();
+        match how {
+            "command j" => cmd_j(&mut harness),
+            _ => {
+                harness.get_by_label("Vibe").click();
+                harness.run_steps(2);
+            }
+        }
+        assert!(harness.state().is_vibe_showing(), "{how}");
+        wait_for_the_check(&mut harness);
+        assert!(
+            harness.query_by_label("Connect an AI to start").is_some(),
+            "{how}: the panel says an AI is needed"
+        );
+        let chat = harness.state().chat().expect("the window has a chat");
+        assert!(
+            !chat.is_settings_open(),
+            "{how}: the AI settings stayed closed"
+        );
+        assert!(
+            harness.query_by_label("Done").is_none(),
+            "{how}: no settings window over the canvas"
+        );
+        // Going away and coming back changes nothing.
+        cmd_j(&mut harness);
+        cmd_j(&mut harness);
+        harness.run_steps(5);
+        assert!(!harness.state().chat().unwrap().is_settings_open(), "{how}");
+    }
+}
+
 #[test]
 fn command_j_shows_vibe_and_goes_back_to_the_last_tab() {
     for start in [InspectorTab::Animate, InspectorTab::Design] {

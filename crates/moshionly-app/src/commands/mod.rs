@@ -29,6 +29,8 @@ pub enum Category {
     File,
     /// Changing the selection.
     Edit,
+    /// Lining the selected layers up and spacing them out.
+    Arrange,
     /// What the window shows.
     View,
     /// Playing the animation.
@@ -39,9 +41,10 @@ pub enum Category {
 
 impl Category {
     /// Every category, in menu order.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::File,
         Self::Edit,
+        Self::Arrange,
         Self::View,
         Self::Playback,
         Self::Tools,
@@ -52,6 +55,7 @@ impl Category {
         match self {
             Self::File => "File",
             Self::Edit => "Edit",
+            Self::Arrange => "Arrange",
             Self::View => "View",
             Self::Playback => "Playback",
             Self::Tools => "Tools",
@@ -67,6 +71,10 @@ const fn cmd(logical_key: Key) -> Option<KeyboardShortcut> {
     Some(KeyboardShortcut::new(Modifiers::COMMAND, logical_key))
 }
 
+const fn alt(logical_key: Key) -> Option<KeyboardShortcut> {
+    Some(KeyboardShortcut::new(Modifiers::ALT, logical_key))
+}
+
 const fn shift(logical_key: Key) -> Option<KeyboardShortcut> {
     Some(KeyboardShortcut::new(Modifiers::SHIFT, logical_key))
 }
@@ -76,6 +84,31 @@ const fn cmd_alt(logical_key: Key) -> Option<KeyboardShortcut> {
         Modifiers::COMMAND.plus(Modifiers::ALT),
         logical_key,
     ))
+}
+
+/// Control and Option (⌃⌥) on a Mac, Ctrl and Alt elsewhere, where the
+/// command key is Ctrl.
+const fn ctrl_alt(logical_key: Key) -> Option<KeyboardShortcut> {
+    let control = if cfg!(target_os = "macos") {
+        Modifiers::CTRL
+    } else {
+        Modifiers::COMMAND
+    };
+    Some(KeyboardShortcut::new(
+        control.plus(Modifiers::ALT),
+        logical_key,
+    ))
+}
+
+/// Control and Command (⌃⌘) on a Mac, Ctrl and Alt elsewhere, where the
+/// command key is Ctrl.
+const fn ctrl_cmd(logical_key: Key) -> Option<KeyboardShortcut> {
+    let modifiers = if cfg!(target_os = "macos") {
+        Modifiers::CTRL.plus(Modifiers::COMMAND)
+    } else {
+        Modifiers::COMMAND.plus(Modifiers::ALT)
+    };
+    Some(KeyboardShortcut::new(modifiers, logical_key))
 }
 
 const fn cmd_shift(logical_key: Key) -> Option<KeyboardShortcut> {
@@ -139,20 +172,37 @@ commands! {
     Cut: Edit, "Cut", None, cmd(Key::X);
     Copy: Edit, "Copy", Some(icons::COPY), cmd(Key::C);
     Paste: Edit, "Paste", None, cmd(Key::V);
+    // The new Edit commands below have no shortcut yet.
+    PasteHere: Edit, "Paste here", None, None;
     Duplicate: Edit, "Duplicate", None, cmd(Key::D);
     Delete: Edit, "Delete", Some(icons::TRASH), key(Key::Backspace);
     SelectAll: Edit, "Select all", Some(icons::SELECTION_ALL), cmd(Key::A);
     Deselect: Edit, "Deselect", None, key(Key::Escape);
     Group: Edit, "Group selection", Some(icons::FOLDER_SIMPLE), cmd(Key::G);
     Ungroup: Edit, "Ungroup", None, cmd_shift(Key::G);
+    UseAsMask: Edit, "Use as mask", Some(icons::MASK_HAPPY), ctrl_cmd(Key::M);
+    RemoveMask: Edit, "Remove mask", None, None;
     BringToFront: Edit, "Bring to front", Some(icons::STACK), cmd_alt(Key::CloseBracket);
     BringForward: Edit, "Bring forward", None, cmd(Key::CloseBracket);
     SendBackward: Edit, "Send backward", None, cmd(Key::OpenBracket);
     SendToBack: Edit, "Send to back", Some(icons::STACK_SIMPLE), cmd_alt(Key::OpenBracket);
+    ToggleHidden: Edit, "Show or hide layer", Some(icons::EYE), None;
+    ToggleLocked: Edit, "Lock or unlock layer", Some(icons::LOCK_SIMPLE), None;
+    RenameLayer: Edit, "Rename layer", Some(icons::PENCIL_SIMPLE), None;
     CreateComponent: Edit, "Create component", Some(icons::DIAMONDS_FOUR), cmd_alt(Key::K);
     InsertInstance: Edit, "Insert instance", Some(icons::DIAMOND), None;
     GoToMainComponent: Edit, "Go to main component", Some(icons::ARROW_SQUARE_OUT), None;
     DetachInstance: Edit, "Detach instance", Some(icons::LINK_SIMPLE_BREAK), cmd_alt(Key::B);
+
+    AlignLeft: Arrange, "Align left", Some(icons::ALIGN_LEFT), alt(Key::A);
+    AlignHorizontalCenter: Arrange, "Align horizontal center", Some(icons::ALIGN_CENTER_HORIZONTAL), alt(Key::H);
+    AlignRight: Arrange, "Align right", Some(icons::ALIGN_RIGHT), alt(Key::D);
+    AlignTop: Arrange, "Align top", Some(icons::ALIGN_TOP), alt(Key::W);
+    AlignVerticalCenter: Arrange, "Align vertical center", Some(icons::ALIGN_CENTER_VERTICAL), alt(Key::V);
+    AlignBottom: Arrange, "Align bottom", Some(icons::ALIGN_BOTTOM), alt(Key::S);
+    DistributeHorizontal: Arrange, "Distribute horizontal spacing", Some(icons::ARROWS_HORIZONTAL), ctrl_alt(Key::H);
+    DistributeVertical: Arrange, "Distribute vertical spacing", Some(icons::ARROWS_VERTICAL), ctrl_alt(Key::V);
+    TidyUp: Arrange, "Tidy up", Some(icons::GRID_FOUR), ctrl_alt(Key::T);
 
     ZoomIn: View, "Zoom in", Some(icons::MAGNIFYING_GLASS_PLUS), cmd(Key::Plus);
     ZoomOut: View, "Zoom out", Some(icons::MAGNIFYING_GLASS_MINUS), cmd(Key::Minus);
@@ -228,8 +278,9 @@ pub enum Keyboard {
     Editor,
     /// A text or number field being typed into, or the command palette:
     /// keys type there. Of the shortcuts only the app's own commands work,
-    /// those with ⌘ (Ctrl elsewhere) outside the Edit menu, such as Save
-    /// and the palette. ⌘Z, ⌘C and the like belong to the text.
+    /// those with ⌘ (Ctrl elsewhere) outside the Edit and Arrange menus,
+    /// such as Save and the palette. ⌘Z, ⌘C and the like belong to the
+    /// text.
     Typing,
 }
 
@@ -254,8 +305,13 @@ impl Keyboard {
     pub fn allows(self, id: CommandId, shortcut: &KeyboardShortcut) -> bool {
         match self {
             Self::Editor => true,
-            // Shift alone types: "<" is Shift and the comma key.
-            Self::Typing => shortcut.modifiers.command && id.category() != Category::Edit,
+            // Shift alone types: "<" is Shift and the comma key. The Arrange
+            // commands are about the selection, as the Edit ones are, and
+            // Ctrl and Alt together can be AltGr, which types.
+            Self::Typing => {
+                shortcut.modifiers.command
+                    && !matches!(id.category(), Category::Edit | Category::Arrange)
+            }
         }
     }
 }
@@ -269,6 +325,8 @@ pub struct CommandRegistry {
     reasons: HashMap<CommandId, String>,
     /// Names that say more than the fixed one right now: "Undo Move".
     labels: HashMap<CommandId, String>,
+    /// What an enabled command says when the pointer rests on it.
+    hints: HashMap<CommandId, String>,
     /// The text of the last paste event, which the platform hands over
     /// with ⌘V.
     pasted: Option<String>,
@@ -333,6 +391,28 @@ impl CommandRegistry {
             }
             None => {
                 self.labels.remove(&id);
+            }
+        }
+    }
+
+    /// What to say about `id` when the pointer rests on its line while it
+    /// can run, or `None` for nothing. Set with
+    /// [`set_hint`](Self::set_hint).
+    pub fn hint(&self, id: CommandId) -> Option<&str> {
+        self.hints.get(&id).map(String::as_str)
+    }
+
+    /// Gives an enabled command a line of explanation for its tooltip,
+    /// such as what it does in the Animate tab, or takes it away with
+    /// `None`. A disabled command says why it cannot run instead (see
+    /// [`set_disabled_reason`](Self::set_disabled_reason)).
+    pub fn set_hint(&mut self, id: CommandId, hint: Option<String>) {
+        match hint {
+            Some(hint) => {
+                self.hints.insert(id, hint);
+            }
+            None => {
+                self.hints.remove(&id);
             }
         }
     }
@@ -878,6 +958,169 @@ mod tests {
         );
         assert!(Keyboard::Editor.is_editor());
         assert!(!Keyboard::Typing.is_editor());
+    }
+
+    const ARRANGE_COMMANDS_FOR_TESTS: [CommandId; 3] = [
+        CommandId::AlignLeft,
+        CommandId::DistributeHorizontal,
+        CommandId::TidyUp,
+    ];
+
+    /// The modifiers a command's shortcut is pressed with.
+    fn modifiers_of(id: CommandId) -> Modifiers {
+        id.shortcut().expect("it has a shortcut").modifiers
+    }
+
+    #[test]
+    fn the_align_and_distribute_shortcuts_are_figmas() {
+        let ctx = Context::default();
+        let mut registry = CommandRegistry::new();
+        for (id, key) in [
+            (CommandId::AlignLeft, Key::A),
+            (CommandId::AlignRight, Key::D),
+            (CommandId::AlignTop, Key::W),
+            (CommandId::AlignBottom, Key::S),
+            (CommandId::AlignHorizontalCenter, Key::H),
+            (CommandId::AlignVerticalCenter, Key::V),
+            (CommandId::DistributeHorizontal, Key::H),
+            (CommandId::DistributeVertical, Key::V),
+            (CommandId::TidyUp, Key::T),
+        ] {
+            assert_eq!(id.category(), Category::Arrange, "{id:?}");
+            assert_eq!(
+                frame(&ctx, &mut registry, press(modifiers_of(id), key)),
+                [id],
+                "{id:?}"
+            );
+        }
+        // Option (Alt) alone aligns; with Control (Ctrl and Alt elsewhere) it
+        // distributes and tidies up.
+        assert_eq!(modifiers_of(CommandId::AlignLeft), Modifiers::ALT);
+        assert!(modifiers_of(CommandId::TidyUp).alt);
+        assert_ne!(
+            modifiers_of(CommandId::DistributeVertical),
+            modifiers_of(CommandId::AlignVerticalCenter)
+        );
+    }
+
+    #[test]
+    fn option_with_a_tool_key_aligns_and_leaves_the_tool_alone() {
+        let ctx = Context::default();
+        let mut registry = CommandRegistry::new();
+        // A, S and V are tools on their own.
+        for (alone, with_alt, align) in [
+            (Key::A, Key::A, CommandId::AlignLeft),
+            (Key::S, Key::S, CommandId::AlignBottom),
+            (Key::V, Key::V, CommandId::AlignVerticalCenter),
+        ] {
+            assert_eq!(
+                frame(&ctx, &mut registry, press(Modifiers::ALT, with_alt)),
+                [align]
+            );
+            assert_eq!(
+                frame(&ctx, &mut registry, press(Modifiers::NONE, alone)),
+                [command_for_key(alone).unwrap()]
+            );
+        }
+        // Even while the command cannot run, the tool does not take its key.
+        registry.set_enabled(CommandId::AlignLeft, false);
+        assert!(frame(&ctx, &mut registry, press(Modifiers::ALT, Key::A)).is_empty());
+    }
+
+    #[test]
+    fn the_arrange_shortcuts_type_when_a_field_has_the_keyboard() {
+        let ctx = Context::default();
+        let mut registry = CommandRegistry::new();
+        for id in [
+            CommandId::AlignLeft,
+            CommandId::DistributeHorizontal,
+            CommandId::TidyUp,
+        ] {
+            let mut triggered = Vec::new();
+            let input = egui::RawInput {
+                events: press(modifiers_of(id), id.shortcut().unwrap().logical_key),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                triggered = registry.triggered(ui.ctx(), Keyboard::Typing);
+            });
+            output.textures_delta.clear();
+            assert!(triggered.is_empty(), "{id:?} ran while typing");
+        }
+    }
+
+    #[test]
+    fn a_typed_in_field_keeps_every_arrange_shortcut_even_those_with_the_command_key() {
+        // Off a Mac the last three are Ctrl+Alt, which carries the command
+        // modifier: the rule must stop them as it stops the Edit commands.
+        let with_command = KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::ALT), Key::T);
+        for id in ARRANGE_COMMANDS_FOR_TESTS {
+            assert!(!Keyboard::Typing.allows(id, &with_command), "{id:?}");
+            assert!(Keyboard::Editor.allows(id, &with_command), "{id:?}");
+        }
+        // The app's own commands still work while typing.
+        assert!(Keyboard::Typing.allows(CommandId::Save, &cmd(Key::S).unwrap()));
+    }
+
+    #[test]
+    fn the_arrange_menu_comes_after_edit_and_the_palette_finds_its_commands() {
+        let order = Category::ALL;
+        let edit = order.iter().position(|c| *c == Category::Edit).unwrap();
+        assert_eq!(order[edit + 1], Category::Arrange);
+        assert_eq!(Category::Arrange.label(), "Arrange");
+        let registry = CommandRegistry::new();
+        assert_eq!(
+            registry.search("align"),
+            [
+                CommandId::AlignLeft,
+                CommandId::AlignHorizontalCenter,
+                CommandId::AlignRight,
+                CommandId::AlignTop,
+                CommandId::AlignVerticalCenter,
+                CommandId::AlignBottom
+            ]
+        );
+        assert_eq!(
+            registry.search("distribute"),
+            [
+                CommandId::DistributeHorizontal,
+                CommandId::DistributeVertical
+            ]
+        );
+        assert_eq!(registry.search("tidy"), [CommandId::TidyUp]);
+        assert_eq!(registry.search("arrange").len(), 9);
+        // "center" finds the two that align on a center.
+        assert!(
+            registry
+                .search("center")
+                .contains(&CommandId::AlignHorizontalCenter)
+        );
+    }
+
+    #[test]
+    fn the_arrange_shortcuts_read_the_way_each_platform_writes_them() {
+        let (left, distribute, tidy) = if cfg!(target_os = "macos") {
+            ("⌥A", "⌃⌥H", "⌃⌥T")
+        } else {
+            ("Alt+A", "Ctrl+Alt+H", "Ctrl+Alt+T")
+        };
+        assert_eq!(CommandId::AlignLeft.shortcut_label().as_deref(), Some(left));
+        assert_eq!(
+            CommandId::DistributeHorizontal.shortcut_label().as_deref(),
+            Some(distribute)
+        );
+        assert_eq!(CommandId::TidyUp.shortcut_label().as_deref(), Some(tidy));
+    }
+
+    #[test]
+    fn a_hint_is_kept_for_a_command_until_it_is_taken_away() {
+        let mut registry = CommandRegistry::new();
+        assert_eq!(registry.hint(CommandId::AlignLeft), None);
+        registry.set_hint(CommandId::AlignLeft, Some("Line up".to_owned()));
+        assert_eq!(registry.hint(CommandId::AlignLeft), Some("Line up"));
+        assert_eq!(registry.hint(CommandId::AlignTop), None);
+        registry.set_hint(CommandId::AlignLeft, None);
+        assert_eq!(registry.hint(CommandId::AlignLeft), None);
     }
 
     #[test]

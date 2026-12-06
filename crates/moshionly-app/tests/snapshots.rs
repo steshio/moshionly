@@ -1712,6 +1712,15 @@ fn home_card_menu() {
 /// The demo in a window of `size` that takes clicks and keys, as a
 /// person's would, and renders in `variant`.
 fn interactive(size: egui::Vec2, variant: Variant) -> egui_kittest::Harness<'static, Shell> {
+    interactive_with(size, variant, demo_shell())
+}
+
+/// [`interactive`] on `shell`.
+fn interactive_with(
+    size: egui::Vec2,
+    variant: Variant,
+    shell: Shell,
+) -> egui_kittest::Harness<'static, Shell> {
     let mut harness = egui_kittest::Harness::builder()
         .with_size(size)
         .with_pixels_per_point(variant.pixels_per_point)
@@ -1727,7 +1736,7 @@ fn interactive(size: egui::Vec2, variant: Variant) -> egui_kittest::Harness<'sta
             |ui, shell: &mut Shell| {
                 shell.show(ui);
             },
-            demo_shell(),
+            shell,
         );
     harness.run();
     harness
@@ -1805,4 +1814,476 @@ fn scene_rename() {
         harness.get_by_label("Scene name");
         save_render(&mut harness, "scene-rename", variant);
     }
+}
+
+/// The demo's scene is at the origin; this is where a point of it is on
+/// screen.
+fn on_screen(harness: &egui_kittest::Harness<'_, Shell>, world: egui::Pos2) -> egui::Pos2 {
+    let shell = harness.state();
+    let canvas = shell.canvas_rect().expect("the canvas has been drawn");
+    shell.camera().world_to_screen(canvas, world)
+}
+
+/// A right click at `at`, which opens the canvas menu.
+fn right_click_at(harness: &mut egui_kittest::Harness<'_, Shell>, at: egui::Pos2) {
+    harness.hover_at(at);
+    harness.step();
+    for pressed in [true, false] {
+        harness.event(egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.step();
+    }
+    harness.run_steps(6);
+}
+
+/// Opens a canvas menu as `open` does and writes the menu, cut out of the
+/// window, as `<name>-<variant>.png`. `open` returns labels of lines the cut
+/// must include.
+fn canvas_menu_picture(
+    name: &str,
+    open: impl Fn(&mut egui_kittest::Harness<'static, Shell>) -> Vec<&'static str>,
+) {
+    use egui_kittest::kittest::Queryable as _;
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1440.0, 1100.0);
+    for variant in Variant::ALL {
+        let mut harness = interactive(size, variant);
+        let labels = open(&mut harness);
+        // The cut takes in the nearest of each label: the menu's line.
+        let mut area: Option<egui::Rect> = None;
+        for label in labels {
+            for node in harness.get_all_by_label(label) {
+                let rect = node.rect();
+                area = Some(area.map_or(rect, |sum| sum.union(rect)));
+            }
+        }
+        let area = area.expect("the menu has lines").expand(28.0);
+        let image = harness.render().expect("render snapshot");
+        assert_rendered(&image, size, variant);
+        let ppp = variant.pixels_per_point;
+        let crop = image::imageops::crop_imm(
+            &image,
+            (area.left().max(0.0) * ppp) as u32,
+            (area.top().max(0.0) * ppp) as u32,
+            (area.width().min(size.x - area.left().max(0.0)) * ppp) as u32,
+            (area.height().min(size.y - area.top().max(0.0)) * ppp) as u32,
+        )
+        .to_image();
+        let path = common::output_dir().join(format!("{name}-{}.png", variant.suffix()));
+        crop.save(&path).expect("write snapshot");
+        println!("wrote {}", path.display());
+    }
+}
+
+/// The menu of a right click on a layer, in the Design tab.
+#[test]
+fn canvas_menu_layer() {
+    canvas_menu_picture("canvas-menu-layer", |harness| {
+        let at = on_screen(harness, egui::pos2(400.0, 650.0));
+        right_click_at(harness, at);
+        // The pointer rests away from the menu, so the picture shows it at
+        // rest.
+        harness.hover_at(egui::pos2(4.0, 1090.0));
+        harness.run_steps(4);
+        vec!["Cut", "Rename layer"]
+    });
+}
+
+/// The same menu with the pointer resting on a line that cannot run, which
+/// says why.
+#[test]
+fn canvas_menu_greyed_line() {
+    use egui_kittest::kittest::Queryable as _;
+    canvas_menu_picture("canvas-menu-reason", |harness| {
+        let at = on_screen(harness, egui::pos2(400.0, 650.0));
+        right_click_at(harness, at);
+        let line = harness.get_by_label("Detach instance").rect().center();
+        harness.hover_at(line);
+        harness.run_steps(40);
+        vec!["Send to back", "Select an instance to detach."]
+    });
+}
+
+/// The menu of a right click on a layer in the Animate tab, with the list
+/// of actions to add open beside its Add action line.
+#[test]
+fn canvas_menu_animate() {
+    use egui_kittest::kittest::Queryable as _;
+    canvas_menu_picture("canvas-menu-animate", |harness| {
+        harness.key_press(egui::Key::M);
+        harness.run();
+        harness.state_mut().editor_mut().set_playhead(2000.0);
+        harness.run();
+        let at = on_screen(harness, egui::pos2(400.0, 650.0));
+        right_click_at(harness, at);
+        // The line in the menu, not the button of the same name in the tab.
+        let line = harness
+            .get_all_by_label("Add action")
+            .map(|node| node.rect())
+            .min_by(|a, b| (a.left() - at.x).abs().total_cmp(&(b.left() - at.x).abs()))
+            .expect("Add action is in the menu");
+        harness.hover_at(line.center());
+        harness.run_steps(20);
+        vec!["Cut", "Rename layer", "Fade in", "Hide"]
+    });
+}
+
+/// The menu of a right click on a scene's name.
+#[test]
+fn canvas_menu_scene() {
+    canvas_menu_picture("canvas-menu-scene", |harness| {
+        let corner = {
+            let rect = harness
+                .state()
+                .editor()
+                .artboard_rect(&moshionly_core::NodeId::from("scene"))
+                .unwrap();
+            on_screen(harness, rect.min)
+        };
+        right_click_at(harness, egui::pos2(corner.x + 12.0, corner.y - 11.0));
+        harness.hover_at(egui::pos2(4.0, 1090.0));
+        harness.run_steps(4);
+        vec!["Rename scene", "Delete scene"]
+    });
+}
+
+/// The menu of a right click on the empty canvas.
+#[test]
+fn canvas_menu_empty_canvas() {
+    canvas_menu_picture("canvas-menu-canvas", |harness| {
+        let at = on_screen(harness, egui::pos2(100.0, 100.0));
+        right_click_at(harness, at);
+        harness.hover_at(egui::pos2(4.0, 1090.0));
+        harness.run_steps(4);
+        vec!["Paste here", "Zoom to fit"]
+    });
+}
+
+/// The menu of a right click inside two selected scenes: what takes one
+/// scene is greyed out, and the pointer rests on Export, which says why.
+#[test]
+fn canvas_menu_several_scenes() {
+    use egui_kittest::kittest::Queryable as _;
+    canvas_menu_picture("canvas-menu-several-scenes", |harness| {
+        // A second scene: the first one's copy.
+        let corner = {
+            let rect = harness
+                .state()
+                .editor()
+                .artboard_rect(&moshionly_core::NodeId::from("scene"))
+                .unwrap();
+            on_screen(harness, rect.min)
+        };
+        right_click_at(harness, egui::pos2(corner.x + 12.0, corner.y - 11.0));
+        harness.get_by_label("Duplicate scene").click();
+        harness.run_steps(6);
+        let scenes = harness.state().editor().document().artboards().to_vec();
+        harness
+            .state_mut()
+            .editor_mut()
+            .selection
+            .set(scenes.iter().cloned());
+        harness.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::Num1);
+        harness.run();
+        let inside = {
+            let rect = harness.state().editor().artboard_rect(&scenes[0]).unwrap();
+            on_screen(harness, rect.min + vec2(100.0, 100.0))
+        };
+        right_click_at(harness, inside);
+        let line = harness.get_by_label("Export this scene…").rect().center();
+        harness.hover_at(line);
+        harness.run_steps(40);
+        vec![
+            "Rename scene",
+            "Delete scene",
+            "Select one scene to export.",
+        ]
+    });
+}
+
+/// The Design tab with the row of align buttons at the top, for three layers
+/// of the card, in the whole docked window at the default width of the
+/// right panel and at its narrowest.
+///
+/// Pictures: `design-align-row-{default,min}-<variant>.png`.
+#[test]
+fn design_align_row() {
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1440.0, 900.0);
+    for variant in Variant::ALL {
+        for (name, narrow) in [("default", false), ("min", true)] {
+            let mut shell = demo_shell();
+            shell.editor_mut().selection.set(
+                ["title", "raised", "dot"]
+                    .map(moshionly_core::NodeId::from)
+                    .to_vec(),
+            );
+            let (path, image) = snapshot(
+                &format!("design-align-row-{name}"),
+                size,
+                variant,
+                move |ui| {
+                    if narrow {
+                        shell.panels_mut().right = Theme::of(ui).size.panel_min;
+                    }
+                    shell.show(ui);
+                },
+            );
+            assert_rendered(&image, size, variant);
+            println!("wrote {}", path.display());
+        }
+    }
+}
+
+/// The menu behind the row's last button with one layer selected: what
+/// spaces layers out is greyed out, and the pointer rests on a line that
+/// says why.
+#[test]
+fn design_align_more_menu() {
+    use egui_kittest::kittest::Queryable as _;
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1440.0, 900.0);
+    for variant in Variant::ALL {
+        let mut shell = demo_shell();
+        shell
+            .editor_mut()
+            .selection
+            .select(moshionly_core::NodeId::from("dot"));
+        let mut harness = interactive_with(size, variant, shell);
+        harness.get_by_label("Space out and tidy up").click();
+        harness.run_steps(8);
+        let line = harness
+            .get_by_label("Distribute vertical spacing")
+            .rect()
+            .center();
+        harness.hover_at(line);
+        harness.run_steps(40);
+        let labels = [
+            "Align left",
+            "Space out and tidy up",
+            "Tidy up",
+            "Select three or more layers to space out.",
+        ];
+        let mut area: Option<egui::Rect> = None;
+        for label in labels {
+            for node in harness.get_all_by_label(label) {
+                let rect = node.rect();
+                area = Some(area.map_or(rect, |sum| sum.union(rect)));
+            }
+        }
+        let area = area.expect("the menu has lines").expand(40.0);
+        let image = harness.render().expect("render snapshot");
+        assert_rendered(&image, size, variant);
+        let ppp = variant.pixels_per_point;
+        let crop = image::imageops::crop_imm(
+            &image,
+            (area.left().max(0.0) * ppp) as u32,
+            (area.top().max(0.0) * ppp) as u32,
+            (area.width().min(size.x - area.left().max(0.0)) * ppp) as u32,
+            (area.height().min(size.y - area.top().max(0.0)) * ppp) as u32,
+        )
+        .to_image();
+        let path = common::output_dir().join(format!("design-align-more-{}.png", variant.suffix()));
+        crop.save(&path).expect("write snapshot");
+        println!("wrote {}", path.display());
+    }
+}
+
+/// The menu of a right click on layers with its Arrange list open, three
+/// layers of the card selected, the pointer on a line that says what it
+/// does.
+#[test]
+fn canvas_menu_arrange() {
+    use egui_kittest::kittest::Queryable as _;
+    canvas_menu_picture("canvas-menu-arrange", |harness| {
+        harness.state_mut().editor_mut().selection.set(
+            ["title", "raised", "dot"]
+                .map(moshionly_core::NodeId::from)
+                .to_vec(),
+        );
+        harness.run_steps(4);
+        let on_title = on_screen(harness, egui::pos2(300.0, 425.0));
+        right_click_at(harness, on_title);
+        let arrange = harness.get_by_label("Arrange").rect().center();
+        harness.hover_at(arrange);
+        harness.run_steps(12);
+        // The line in the menu, not the button of the same name in the tab.
+        let line = harness
+            .get_all_by_label("Distribute horizontal spacing")
+            .next()
+            .expect("the list is open")
+            .rect()
+            .center();
+        harness.hover_at(line);
+        harness.run_steps(40);
+        vec![
+            "Cut",
+            "Rename layer",
+            "Tidy up",
+            "Make the gaps between the layers equal, from left to right. The outer two stay put.",
+        ]
+    });
+}
+
+/// The main menu on its Arrange page, three layers of the card selected,
+/// the pointer on the longest line: the lines of the page are as wide as
+/// each other, so the hover colour and the column of shortcuts end at the
+/// same edge.
+#[test]
+fn main_menu_arrange() {
+    use egui_kittest::kittest::Queryable as _;
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1440.0, 900.0);
+    for variant in Variant::ALL {
+        let mut shell = demo_shell();
+        shell.editor_mut().selection.set(
+            ["title", "raised", "dot"]
+                .map(moshionly_core::NodeId::from)
+                .to_vec(),
+        );
+        let mut harness = interactive_with(size, variant, shell);
+        harness.get_by_label_contains("Main menu:").click();
+        harness.run_steps(6);
+        let arrange = harness.get_by_label("Arrange").rect().center();
+        harness.hover_at(arrange);
+        harness.run_steps(6);
+        // The line in the menu, not the button of the same name in the tab.
+        let nearest = |harness: &egui_kittest::Harness<'_, Shell>, label: &str| {
+            harness
+                .get_all_by_label(label)
+                .min_by(|a, b| {
+                    let distance =
+                        |node: &egui_kittest::Node<'_>| node.rect().center().distance(arrange);
+                    distance(a).total_cmp(&distance(b))
+                })
+                .unwrap_or_else(|| panic!("no line called {label}"))
+                .rect()
+        };
+        // The pointer rests on the line for a moment, not long enough for
+        // its tooltip, which would cover the lines under it.
+        let line = nearest(&harness, "Distribute horizontal spacing").center();
+        harness.hover_at(line);
+        harness.run_steps(6);
+        let mut area = nearest(&harness, "File")
+            .union(nearest(&harness, "Tools"))
+            .union(nearest(&harness, "Align left"))
+            .union(nearest(&harness, "Tidy up"))
+            .expand(28.0);
+        // The menu is as tall as its longest page.
+        area.max.y += 160.0;
+        let image = harness.render().expect("render snapshot");
+        assert_rendered(&image, size, variant);
+        let ppp = variant.pixels_per_point;
+        let crop = image::imageops::crop_imm(
+            &image,
+            (area.left().max(0.0) * ppp) as u32,
+            (area.top().max(0.0) * ppp) as u32,
+            (area.width().min(size.x - area.left().max(0.0)) * ppp) as u32,
+            (area.height().min(size.y - area.top().max(0.0)) * ppp) as u32,
+        )
+        .to_image();
+        let path = common::output_dir().join(format!("main-menu-arrange-{}.png", variant.suffix()));
+        crop.save(&path).expect("write snapshot");
+        println!("wrote {}", path.display());
+    }
+}
+
+/// The layers panel after Use as mask on the demo's accent bar, which masks
+/// the layers above it in the card: the mask group is open, and the bar at
+/// its foot has the mask icon. Then the menu of a right click on the group's
+/// row, with Use as mask and Remove mask.
+///
+/// Pictures: `mask-layers-panel-<variant>.png`, `mask-layers-menu-<variant>.png`.
+#[test]
+fn mask_in_the_layers_panel() {
+    use egui_kittest::kittest::Queryable as _;
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1440.0, 900.0);
+    for variant in Variant::ALL {
+        let mut harness = interactive(size, variant);
+        harness
+            .state_mut()
+            .editor_mut()
+            .selection
+            .select(moshionly_core::NodeId::from("accent"));
+        harness.run_steps(4);
+        let shortcut = moshionly_app::commands::CommandId::UseAsMask
+            .shortcut()
+            .expect("it has a shortcut");
+        harness.key_press_modifiers(shortcut.modifiers, shortcut.logical_key);
+        harness.run_steps(6);
+        // The mask itself selected, as a click on its row would.
+        harness
+            .state_mut()
+            .editor_mut()
+            .selection
+            .select(moshionly_core::NodeId::from("accent"));
+        harness.run_steps(6);
+
+        // The rows of the layers panel, not the timeline's of the same names.
+        let row = |harness: &egui_kittest::Harness<'_, Shell>, label: &str| {
+            harness
+                .get_all_by_role_and_label(egui::accesskit::Role::ListItem, label)
+                .map(|node| node.rect())
+                .min_by(|a, b| a.top().total_cmp(&b.top()))
+                .unwrap_or_else(|| panic!("no row called {label}"))
+        };
+        let panel = row(&harness, "Launch day")
+            .union(row(&harness, "Accent"))
+            .expand2(vec2(12.0, 28.0));
+        save_crop(&mut harness, panel, size, variant, "mask-layers-panel");
+
+        let group = row(&harness, "Mask group").center();
+        right_click_at(&mut harness, group);
+        // From the group's row to the menu's last line, Delete, with room
+        // below it for the menu's bottom edge.
+        let menu = harness
+            .get_by_label("Remove mask")
+            .rect()
+            .union(harness.get_by_label("Duplicate").rect())
+            .union(harness.get_by_label("Send to back").rect())
+            .union(harness.get_by_label("Delete").rect())
+            .union(row(&harness, "Mask group"))
+            .expand(28.0);
+        save_crop(&mut harness, menu, size, variant, "mask-layers-menu");
+    }
+}
+
+/// Writes `area` of the window, rendered as `variant`, as
+/// `<name>-<variant>.png`.
+fn save_crop(
+    harness: &mut egui_kittest::Harness<'_, Shell>,
+    area: egui::Rect,
+    size: egui::Vec2,
+    variant: Variant,
+    name: &str,
+) {
+    let image = harness.render().expect("render snapshot");
+    assert_rendered(&image, size, variant);
+    let ppp = variant.pixels_per_point;
+    let crop = image::imageops::crop_imm(
+        &image,
+        (area.left().max(0.0) * ppp) as u32,
+        (area.top().max(0.0) * ppp) as u32,
+        (area.width().min(size.x - area.left().max(0.0)) * ppp) as u32,
+        (area.height().min(size.y - area.top().max(0.0)) * ppp) as u32,
+    )
+    .to_image();
+    let path = common::output_dir().join(format!("{name}-{}.png", variant.suffix()));
+    crop.save(&path).expect("write snapshot");
+    println!("wrote {}", path.display());
 }

@@ -197,6 +197,28 @@ pub(super) fn enable_component_commands(registry: &mut CommandRegistry, editor: 
     );
 }
 
+/// Why the component commands cannot run when they cannot, for the
+/// tooltip of their greyed-out lines in menus.
+pub(super) fn explain_component_commands(registry: &mut CommandRegistry) {
+    for (id, reason) in [
+        (
+            CommandId::CreateComponent,
+            "Select layers to make a component of. A scene, a component, or anything inside or holding a component cannot be made into one.",
+        ),
+        (
+            CommandId::InsertInstance,
+            "Select a main component to place an instance of.",
+        ),
+        (
+            CommandId::GoToMainComponent,
+            "Select an instance to go to its main component.",
+        ),
+        (CommandId::DetachInstance, "Select an instance to detach."),
+    ] {
+        registry.set_disabled_reason(id, Some(reason.to_owned()));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use moshionly_core::io;
@@ -239,6 +261,44 @@ mod tests {
         .into_iter()
         .filter(|id| registry.is_enabled(*id))
         .collect()
+    }
+
+    #[test]
+    fn create_component_says_why_for_each_selection_it_turns_down() {
+        let document = io::parse(
+            r##"{"format":"moshionly","version":2,"name":"Test","nodes":[
+            {"id":"ab","parent":null,"index":"a0","type":"artboard","width":1000,"height":1000},
+            {"id":"main","parent":"ab","index":"a0","type":"component","width":200,"height":100},
+            {"id":"dot","parent":"main","index":"a0","type":"ellipse","width":20,"height":20},
+            {"id":"bag","parent":"ab","index":"a1","type":"group"},
+            {"id":"held","parent":"bag","index":"a0","type":"component","width":50,"height":50}
+            ]}"##,
+        )
+        .unwrap();
+        let mut registry = CommandRegistry::new();
+        explain_component_commands(&mut registry);
+        registry.set_enabled(CommandId::CreateComponent, false);
+        let reason = registry
+            .disabled_reason(CommandId::CreateComponent)
+            .expect("a reason")
+            .to_lowercase();
+        // Each of these is turned down, and the reason names what it is.
+        for (selected, said) in [
+            ("ab", "a scene"),
+            ("main", "a component"),
+            ("dot", "inside"),
+            ("bag", "holding a component"),
+        ] {
+            let ids = [NodeId::from(selected)];
+            assert!(
+                build::make_component(&document, &ids).is_err(),
+                "{selected} can be made into a component"
+            );
+            assert!(
+                reason.contains(said),
+                "the reason does not say {said:?} cannot be one: {reason}"
+            );
+        }
     }
 
     #[test]

@@ -13,7 +13,7 @@ use moshionly_core::{Color, Edit, Node, NodeId, NodeType, schema};
 use serde_json::{Value, json};
 
 use super::{
-    Bind, component,
+    Bind, arrange, component,
     gradient::{Step, kind_row, outcome, paint_editor},
     media, numeric, text,
 };
@@ -97,6 +97,7 @@ fn value_of<T: serde::Serialize>(value: &T) -> Value {
 }
 
 pub(super) fn design_tab(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspected<'_>) {
+    arrange::arrange_row(ui, bind, inspected);
     component::component_section(ui, bind, inspected);
     if inspected.all_of(NodeType::Artboard) {
         artboard_section(ui, bind, inspected);

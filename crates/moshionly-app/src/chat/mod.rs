@@ -202,10 +202,9 @@ pub struct Chat {
     turn_ended: bool,
     images: images::ImageCache,
     settings: SettingsView,
+    /// Whether the AI settings window is open. Only the person opens it:
+    /// by a button, or a key on a button that has the keyboard.
     settings_open: bool,
-    /// The settings were opened by themselves once, because no AI was
-    /// ready. They are not opened by themselves again.
-    offered_settings: bool,
     /// What the panel keeps between frames.
     panel: PanelState,
     /// The selection is left out of the next message.
@@ -266,7 +265,6 @@ impl Chat {
             images: images::ImageCache::default(),
             settings: SettingsView::default(),
             settings_open: false,
-            offered_settings: false,
             panel: PanelState::default(),
             selection_off: false,
             announcement: None,
@@ -413,13 +411,6 @@ impl Chat {
     pub fn show(&mut self, ui: &mut egui::Ui, inputs: ChatInputs<'_>) -> ChatOutput {
         let mut output = self.poll(ui.ctx());
         self.controller.ensure_checked();
-        if !self.offered_settings && self.controller.statuses().is_some() {
-            self.offered_settings = true;
-            if self.controller.selected().is_none() && self.controller.runtime_problem().is_none() {
-                self.settings_open = true;
-            }
-        }
-
         self.expire_notice(ui.ctx());
         self.finish_the_turn(&inputs);
         let artboard = inputs.focus.artboard.and_then(|id| {

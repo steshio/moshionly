@@ -65,6 +65,10 @@ pub(super) struct Batch {
     /// Number of instances detached, by detach and by removing their
     /// component.
     pub detached: usize,
+    /// Number of layers lined up by `align`.
+    pub aligned: usize,
+    /// Number of layers spaced out by `distribute`.
+    pub distributed: usize,
     /// Things the model should know although nothing failed.
     pub warnings: Vec<String>,
 }
@@ -86,6 +90,8 @@ impl Batch {
             durations: 0,
             components: 0,
             detached: 0,
+            aligned: 0,
+            distributed: 0,
             warnings: Vec::new(),
         }
     }
@@ -384,6 +390,15 @@ impl Batch {
             parts.push(format!(
                 "detach {}",
                 count(self.detached, "instance", "instances")
+            ));
+        }
+        if self.aligned > 0 {
+            parts.push(format!("align {}", count(self.aligned, "layer", "layers")));
+        }
+        if self.distributed > 0 {
+            parts.push(format!(
+                "distribute {}",
+                count(self.distributed, "layer", "layers")
             ));
         }
         let mut summary = match parts.as_slice() {

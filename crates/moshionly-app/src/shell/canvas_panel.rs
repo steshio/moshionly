@@ -5,7 +5,7 @@ use egui::{Color32, FontId, Modifiers, Pos2, Rect, TextEdit, Ui, UiBuilder, Vec2
 use moshionly_core::NodeId;
 use moshionly_core::model::{Paint, TextAlign};
 
-use super::{Shell, Tool, parts, tool_bar, tool_cursor};
+use super::{Shell, Tool, canvas_menu::MenuTarget, parts, tool_bar, tool_cursor};
 use crate::{
     canvas::{RenderKey, plan},
     commands::CommandId,
@@ -252,14 +252,27 @@ impl Shell {
             self.finish_scene_rename(key, name.as_deref());
             return;
         }
+        // The press that closed the canvas menu was only for the menu; the
+        // right click that opens another menu is not.
+        if self.menu_swallow
+            && !matches!(
+                event,
+                ViewportEvent::SecondaryClicked { .. }
+                    | ViewportEvent::ArtboardNameSecondaryClicked { .. }
+            )
+        {
+            return;
+        }
         // Pressing anywhere on the canvas commits text being edited.
         if self.text_edit.is_some()
             && matches!(
                 event,
                 ViewportEvent::Clicked { .. }
+                    | ViewportEvent::SecondaryClicked { .. }
                     | ViewportEvent::DragStarted { .. }
                     | ViewportEvent::HandleDragStarted { .. }
                     | ViewportEvent::ArtboardNameClicked { .. }
+                    | ViewportEvent::ArtboardNameSecondaryClicked { .. }
                     | ViewportEvent::ArtboardNameDragStarted { .. }
             )
         {
@@ -297,14 +310,11 @@ impl Shell {
                 world,
                 modifiers,
             } => self.start_scene_drag(&key, world, modifiers),
-            ViewportEvent::SecondaryClicked { world, .. } => {
-                // A right click on something not selected selects it first.
-                let target = self.editor.layer_at(world, Pick::Normal, zoom);
-                if let Some(target) = target
-                    && !self.editor.selection.contains(&target)
-                {
-                    self.editor.selection.select(target);
-                }
+            ViewportEvent::SecondaryClicked { world, screen } => {
+                self.right_click(world, screen, zoom);
+            }
+            ViewportEvent::ArtboardNameSecondaryClicked { key, screen } => {
+                self.right_click_scene_name(&key, screen);
             }
             ViewportEvent::DragStarted { world, modifiers } => {
                 self.start_drag(world, modifiers, zoom);
@@ -332,6 +342,81 @@ impl Shell {
                 self.stop_drag();
             }
         }
+    }
+
+    /// A right click at `world` (`screen` on screen) opens the canvas menu.
+    /// A right click on a layer that is not selected selects it first; on
+    /// one that is selected, or inside the box around the selection, the
+    /// menu is for the whole selection; elsewhere it is the canvas's.
+    fn right_click(&mut self, world: Pos2, screen: Pos2, zoom: f32) {
+        // The pointer belongs to the drag in progress.
+        if self.drag.is_some() {
+            return;
+        }
+        let target = self.editor.layer_at(world, Pick::Normal, zoom);
+        let in_selection_box = self
+            .editor
+            .selection_box()
+            .is_some_and(|selection| selection.contains(world));
+        let menu = if let Some(target) = target {
+            if !self.editor.selection.contains(&target) {
+                self.editor.selection.select(target);
+            }
+            MenuTarget::Layers
+        } else if in_selection_box && !self.editor.selection.is_empty() {
+            MenuTarget::Layers
+        } else {
+            MenuTarget::Canvas
+        };
+        // What is selected may be only scenes, which have a menu of their own.
+        let document = self.editor.document();
+        let only_scenes = !self.editor.selection.is_empty()
+            && self.editor.selection.ids().iter().all(|id| {
+                document
+                    .get(id)
+                    .is_some_and(|node| node.node_type() == moshionly_core::NodeType::Artboard)
+            });
+        let menu = match menu {
+            MenuTarget::Layers if only_scenes => MenuTarget::Scene,
+            other => other,
+        };
+        if menu == MenuTarget::Canvas {
+            self.enter_scene_at(world);
+        }
+        self.open_canvas_menu(menu, screen);
+    }
+
+    /// A right click on the empty canvas is about the scene under the
+    /// pointer, as a click there is: it becomes the current scene, and a
+    /// selection that is not inside it is let go of, so that "Select all"
+    /// and "Paste here" work on this scene and not on the one that was
+    /// selected. Off every scene nothing changes.
+    fn enter_scene_at(&mut self, world: Pos2) {
+        let Some(scene) = self.editor.artboard_at(world) else {
+            return;
+        };
+        let document = self.editor.document();
+        let inside = self.editor.selection.ids().iter().all(|id| {
+            document
+                .artboard_of(id)
+                .is_some_and(|artboard| artboard.id == scene)
+        });
+        if !inside {
+            self.editor.selection.clear();
+        }
+        self.editor.set_artboard(Some(scene));
+    }
+
+    /// A right click on the name of the scene `key`: the scene is selected,
+    /// and its menu opens.
+    fn right_click_scene_name(&mut self, key: &Key, screen: Pos2) {
+        let id = NodeId::from(key.as_str());
+        if self.drag.is_some() || !self.editor.document().contains(&id) {
+            return;
+        }
+        self.editor.selection.select(id.clone());
+        self.editor.set_artboard(Some(id));
+        self.open_canvas_menu(MenuTarget::Scene, screen);
     }
 
     /// The drawing tools: a click places a layer at its default size, a drag
@@ -521,7 +606,7 @@ impl Shell {
     }
 
     /// Starts changing the name of the scene `key` in place.
-    fn start_scene_rename(&mut self, key: &Key) {
+    pub(super) fn start_scene_rename(&mut self, key: &Key) {
         let id = NodeId::from(key.as_str());
         if let Some(node) = self.editor.document().get(&id) {
             let name = crate::widgets::NameEdit::new(node.name());

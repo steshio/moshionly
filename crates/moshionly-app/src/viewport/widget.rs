@@ -73,6 +73,14 @@ pub enum ViewportEvent {
         /// The modifier keys held.
         modifiers: Modifiers,
     },
+    /// The name above an artboard was clicked with the secondary button:
+    /// time for the scene's context menu.
+    ArtboardNameSecondaryClicked {
+        /// The artboard.
+        key: Key,
+        /// Where, on screen.
+        screen: Pos2,
+    },
     /// The name above an artboard was double-clicked: time to rename it.
     /// Its first click was reported as
     /// [`ArtboardNameClicked`](Self::ArtboardNameClicked).
@@ -604,6 +612,12 @@ fn artboard_name(
     if response.double_clicked() {
         events.push(ViewportEvent::ArtboardNameDoubleClicked {
             key: artboard.key.clone(),
+        });
+    }
+    if response.secondary_clicked() {
+        events.push(ViewportEvent::ArtboardNameSecondaryClicked {
+            key: artboard.key.clone(),
+            screen: response.interact_pointer_pos().unwrap_or(hit.center()),
         });
     }
     events
