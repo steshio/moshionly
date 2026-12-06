@@ -346,6 +346,55 @@ fn an_agent_editing_from_another_thread_is_copied_too() {
 }
 
 #[test]
+fn an_agent_editing_while_the_window_is_hidden_is_copied_without_a_frame_being_drawn() {
+    let desk = Desk::new("hidden");
+    let teaser = desk.project("Teaser");
+    // No harness and no `show`: the window is minimized, and only the app's
+    // `logic` runs, which calls `keep_autosaving`.
+    let renderer = Renderer::new(FontLibrary::bundled(), AssetLoader::default());
+    let mut shell = Shell::headless(Settings::default(), untitled_session(), renderer);
+    shell.set_desktop(Box::new(desk.clone()));
+    shell.start(Some(&teaser));
+    let ctx = egui::Context::default();
+    shell.keep_autosaving(&ctx);
+
+    let session = shell.editor().session().clone();
+    let scene = shell.editor().document().artboards()[0].clone();
+    std::thread::spawn(move || {
+        session
+            .apply(
+                Origin::Agent,
+                "Agent edit",
+                &[Edit::set(scene, "fill", "#AA5500")],
+            )
+            .unwrap();
+    })
+    .join()
+    .unwrap();
+
+    // Not yet a quiet moment: nothing is written.
+    desk.advance(1.0);
+    shell.keep_autosaving(&ctx);
+    assert!(!shell.is_autosaving());
+    desk.advance(3.0);
+    // The timer's wake-up and the thread's report each run `logic` again.
+    let started = std::time::Instant::now();
+    while !shell.has_recovery_copy() {
+        shell.keep_autosaving(&ctx);
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "never copied while hidden"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!shell.is_autosaving(), "the report was taken too");
+    let copies = desk.copies();
+    assert_eq!(copies.len(), 1);
+    assert!(read(&copies[0]).contains("AA5500"));
+    shell.prepare_to_quit();
+}
+
+#[test]
 fn a_design_sent_from_figma_is_copied_too() {
     let desk = Desk::new("figma");
     let teaser = desk.project("Teaser");

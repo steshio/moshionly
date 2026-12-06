@@ -233,6 +233,16 @@ impl Shell {
         }
     }
 
+    /// Looks after the copy without the window being drawn. The app calls
+    /// this from its `logic`, which runs also while the window is minimized
+    /// or hidden, when [`show`](Self::show) does not: changes agents make
+    /// then are still copied, and the timer, the thread's report and the
+    /// retry go on. The wake-ups it asks for (and the writing thread's)
+    /// reach `logic` too.
+    pub fn keep_autosaving(&mut self, ctx: &Context) {
+        self.autosave_tick(ctx);
+    }
+
     /// Looks after the copy, once per frame: takes what the writing thread
     /// reported, removes the copy when the work is saved, and writes it
     /// when it is due (and no gesture is open).
