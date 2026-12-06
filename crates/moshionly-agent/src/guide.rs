@@ -56,6 +56,11 @@ animated, which makes the grain change every frame unless false) and directional
 along one angle: amount, angle; 0 smears across, 90 down). Set one with update, for example \
 {\"glow\": {\"color\": \"#0D99FF\", \"radius\": 24}}; remove it with null. On a group they \
 apply to everything in it. Lottie exports leave noise and a glow's spread out.
+- An artboard can list guides, lines to line things up with in the editor: {\"guides\": \
+[{\"axis\":\"vertical\",\"position\":96}]}, where a vertical guide is position pixels from \
+the artboard's left edge and a horizontal one position pixels from its top. Set the list with \
+update (it replaces the one there; null removes them all). Layers snap to guides in the editor; \
+guides are never drawn into screenshots or exports.
 - The layers as they are stored are the design at rest. Motion is kept apart from it: an \
 animation is a node that says \"from start to end, change this property of that layer\" (its \
 target). There are no keyframes. Animations sit in rows on their artboard's timeline; an \

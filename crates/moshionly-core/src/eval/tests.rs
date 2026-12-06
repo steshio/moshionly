@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::color::Color;
+use crate::edit::Edit;
 use crate::model::{BlendMode, DirectionalBlur, Glow, GradientStop, Noise, TextAlign};
 use crate::scene::TextUnit;
 use crate::text::MonospaceMeasurer;
@@ -1755,6 +1756,33 @@ fn counters_and_text_animations_work_on_the_same_layer() {
     assert_eq!(
         pieces(&document, 750.0),
         [piece("30", 1.0), piece("days", 0.5)]
+    );
+}
+
+#[test]
+fn an_artboards_guides_change_nothing_in_its_scene() {
+    let plain = document(json!([
+        { "id": "r", "type": "rect", "x": 40, "y": 30, "width": 100, "height": 50, "fill": "#FF0000" },
+        { "id": "m", "type": "move", "target": "r", "start": 0, "end": 1000, "to": { "x": 200 } }
+    ]));
+    let mut guided = plain.clone();
+    guided
+        .apply(&[Edit::set(
+            "ab",
+            "guides",
+            json!([
+                { "axis": "vertical", "position": 20 },
+                { "axis": "horizontal", "position": -40.5 }
+            ]),
+        )])
+        .unwrap();
+    assert_ne!(plain, guided, "the document does hold the guides");
+    for time in [0.0, 400.0, 1000.0] {
+        assert_eq!(at(&plain, time), at(&guided, time), "at {time}");
+    }
+    assert_eq!(
+        evaluate_at_rest(&plain, &id("ab"), &MonospaceMeasurer::default()).unwrap(),
+        evaluate_at_rest(&guided, &id("ab"), &MonospaceMeasurer::default()).unwrap()
     );
 }
 

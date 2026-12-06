@@ -25,8 +25,8 @@ pub use animation::{
 };
 pub use effect::{DirectionalBlur, Glow, Noise};
 pub use layer::{
-    Artboard, Component, EllipseLayer, Group, ImageFit, ImageLayer, Instance, LayerProps,
-    MaskGroup, PathLayer, RectLayer, StarLayer, TextLayer,
+    Artboard, Component, EllipseLayer, Group, Guide, GuideAxis, ImageFit, ImageLayer, Instance,
+    LayerProps, MAX_GUIDES, MaskGroup, PathLayer, RectLayer, StarLayer, TextLayer,
 };
 pub use media::{Audio, ClipTiming, VideoLayer};
 pub use node::{Family, Node, NodeData, NodeType};

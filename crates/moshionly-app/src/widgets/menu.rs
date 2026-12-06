@@ -135,7 +135,8 @@ impl Widget for MenuItem<'_> {
         let width = ui.available_width().max(natural);
         let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
         let name = self.accessible_name.unwrap_or(self.label);
-        response.widget_info(|| match self.check_column {
+        // A check mark is read out as a state too, not only painted.
+        response.widget_info(|| match self.check_column.or(self.checked) {
             Some(checked) => WidgetInfo::selected(egui::Role::Button, enabled, checked, name),
             None => WidgetInfo::labeled(egui::Role::Button, enabled, name),
         });

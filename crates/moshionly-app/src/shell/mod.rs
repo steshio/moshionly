@@ -63,6 +63,7 @@ use crate::{
         Editor,
         actions::{ActionError, targets_of, with_emptied_folders},
         clips::{ClipDrag, clip_key, clip_of},
+        guides::GuideRef,
         pen::Pen,
         playback::{Playback, step_frames},
         text::TextEditing,
@@ -73,7 +74,7 @@ use crate::{
     settings::Settings,
     theme::{self, Theme, ThemeMode},
     timeline::{BarCommand, Timeline, TimelineEvent, TimelineLayout, TimelineState},
-    viewport::Camera,
+    viewport::{Camera, Measurement},
     widgets::{Grow, Toast, Toasts, splitter},
 };
 
@@ -165,6 +166,18 @@ pub struct Shell {
     drag: Option<CanvasDrag>,
     /// Snapping guides to draw while dragging.
     guides: Vec<[Pos2; 2]>,
+    /// Whether the guide lines are drawn, and snapped to. Not remembered:
+    /// guides that were hidden last time would look lost.
+    show_guides: bool,
+    /// Guides cannot be moved, removed or added while this is on.
+    lock_guides: bool,
+    /// The guide that was clicked, which Delete removes.
+    selected_guide: Option<GuideRef>,
+    /// The guides the canvas was given in the last frame, in the order its
+    /// events number them.
+    guide_refs: Vec<GuideRef>,
+    /// The distances shown while a guide is dragged.
+    guide_measurements: Vec<Measurement>,
     /// The world position under the pointer, while it is over the canvas.
     pointer: Option<Pos2>,
     /// A path being drawn with the pen.
@@ -362,6 +375,11 @@ impl Shell {
             timeline_layout: None,
             drag: None,
             guides: Vec::new(),
+            show_guides: true,
+            lock_guides: false,
+            selected_guide: None,
+            guide_refs: Vec::new(),
+            guide_measurements: Vec::new(),
             pointer: None,
             pen: None,
             text_edit: None,
@@ -548,6 +566,21 @@ impl Shell {
         &mut self.commands
     }
 
+    /// Whether the guide lines are showing.
+    pub fn guides_shown(&self) -> bool {
+        self.show_guides
+    }
+
+    /// Whether the guides are locked.
+    pub fn guides_locked(&self) -> bool {
+        self.lock_guides
+    }
+
+    /// The guide that was clicked, if one is selected.
+    pub fn selected_guide(&self) -> Option<&GuideRef> {
+        self.selected_guide.as_ref()
+    }
+
     /// The command palette, for opening it from outside.
     pub fn palette_mut(&mut self) -> &mut Palette {
         &mut self.palette
@@ -655,6 +688,9 @@ impl Shell {
             system_theme_hint: (!theme::system_theme_known(&ctx))
                 .then_some(theme::SYSTEM_THEME_UNKNOWN),
             layout: self.settings.layout,
+            rulers: self.settings.view.rulers,
+            guides_shown: self.show_guides,
+            guides_locked: self.lock_guides,
             commands: &self.commands,
             leading_inset: self.title_inset.filter(|_| !fullscreen).unwrap_or(0.0),
             drags_window: self.title_inset.is_some(),
@@ -869,6 +905,7 @@ impl Shell {
                     | CanvasDrag::Gradient(_)
                     | CanvasDrag::Create(_)
                     | CanvasDrag::Animate(_)
+                    | CanvasDrag::Guide(_)
             )
         ) || self
             .text_edit
@@ -1466,10 +1503,19 @@ impl Shell {
         self.commands.set_enabled(CommandId::Redo, redo.is_some());
         self.commands.set_label(CommandId::Undo, undo);
         self.commands.set_label(CommandId::Redo, redo);
-        let selected = !self.editor.selection.is_empty();
+        let selected = !self.editor.selection.is_empty() || self.selected_guide.is_some();
         for id in [CommandId::Delete, CommandId::Deselect] {
             self.commands.set_enabled(id, selected);
         }
+        // Guides are cleared from the scene being worked on, unless locked.
+        let has_guides = self.editor.current_scene_has_guides();
+        self.commands
+            .set_enabled(CommandId::ClearGuides, has_guides && !self.lock_guides);
+        self.commands.set_disabled_reason(
+            CommandId::ClearGuides,
+            self.lock_guides
+                .then(|| "The guides are locked. Unlock them to clear them.".to_owned()),
+        );
         edit_commands::enable_edit_commands(&mut self.commands, &self.editor);
         component_commands::enable_component_commands(&mut self.commands, &self.editor);
         arrange_commands::enable_arrange_commands(
@@ -1614,6 +1660,10 @@ impl Shell {
     /// Playing and moving the playhead only make Animate the editing mode:
     /// someone watching what the chat made keeps the chat.
     fn show_actions(&mut self) {
+        // Actions are now what is selected, and Delete must reach them, not
+        // a guide that was selected before. (Layers selected with them clear
+        // the guide when the canvas is drawn, but sound has no layer.)
+        self.selected_guide = None;
         self.inspector.tab = InspectorTab::Animate;
         self.show_inspector();
     }
@@ -1686,6 +1736,17 @@ impl Shell {
             CommandId::ThemeDark => self.set_theme(ctx, ThemeMode::Dark),
             CommandId::LayoutFloating => self.set_layout(LayoutStyle::Floating),
             CommandId::LayoutDocked => self.set_layout(LayoutStyle::Docked),
+            CommandId::ShowRulers => self.set_rulers(!self.settings.view.rulers),
+            CommandId::ShowGuides => {
+                self.show_guides = !self.show_guides;
+                self.selected_guide = None;
+            }
+            CommandId::LockGuides => {
+                self.lock_guides = !self.lock_guides;
+                self.selected_guide = None;
+            }
+            CommandId::ClearGuides => self.clear_guides(),
+            CommandId::Delete if self.selected_guide.is_some() => self.delete_selected_guide(),
             CommandId::CommandPalette => self.palette.toggle(),
             CommandId::Undo => self.undo_or_redo(true),
             CommandId::Redo => self.undo_or_redo(false),
@@ -1714,6 +1775,7 @@ impl Shell {
             CommandId::Deselect => {
                 self.editor.selection.clear();
                 self.editor.set_actions([]);
+                self.selected_guide = None;
             }
             CommandId::PlayPause => self.set_playing(!self.playback.is_playing()),
             CommandId::JumpToStart => self.editor.set_playhead(0.0),
@@ -1791,6 +1853,9 @@ impl Shell {
         } else {
             self.editor.redo()
         };
+        // A step may add or take away guides, which moves the others to
+        // other places in the list.
+        self.selected_guide = None;
         if let Err(error) = result {
             self.toasts.push(Toast::error(format!(
                 "That step could not be {}: {}",
@@ -1947,11 +2012,17 @@ impl Shell {
             .filter(|rect| rect.width() > 8.0 && rect.height() > 8.0)
             .unwrap_or(canvas);
         let margin = theme.space.lg;
+        // The rulers cover the edges of the canvas.
+        let ruler = if self.settings.view.rulers {
+            theme.size.canvas_ruler
+        } else {
+            0.0
+        };
         // The scene's name is drawn in the 20 points above it.
-        let top = theme.space.xxxl;
+        let top = theme.space.xxxl + ruler;
         let bottom = theme.size.tool_bar + theme.size.tool_bar_inset + theme.space.md;
         let area = Rect::from_min_max(
-            pos2(clear.left() + margin, clear.top() + top),
+            pos2(clear.left() + margin + ruler, clear.top() + top),
             pos2(
                 clear.right() - margin,
                 (clear.bottom() - bottom).max(clear.top() + margin),
@@ -1968,6 +2039,14 @@ impl Shell {
     /// True once, after panel sizes or the layout changed, so they can be saved.
     pub fn take_settings_changed(&mut self) -> bool {
         std::mem::take(&mut self.settings_changed)
+    }
+
+    /// Shows or hides the rulers, and remembers it.
+    fn set_rulers(&mut self, shown: bool) {
+        if self.settings.view.rulers != shown {
+            self.settings.view.rulers = shown;
+            self.settings_changed = true;
+        }
     }
 
     fn set_layout(&mut self, style: LayoutStyle) {
@@ -2020,6 +2099,7 @@ fn ends_a_canvas_drag(id: CommandId) -> bool {
             | CommandId::ToggleLocked
             | CommandId::Duplicate
             | CommandId::Delete
+            | CommandId::ClearGuides
             | CommandId::Group
             | CommandId::Ungroup
             | CommandId::UseAsMask
@@ -2065,6 +2145,7 @@ fn tool_cursor(tool: Tool) -> CursorIcon {
 
 #[cfg(test)]
 mod tests {
+    use egui::vec2;
     use moshionly_render::AssetLoader;
 
     use super::*;
@@ -2138,6 +2219,40 @@ mod tests {
             .data
             .span()
             .unwrap()
+    }
+
+    #[test]
+    fn zoom_to_fit_with_rulers_on_keeps_the_content_clear_of_the_strips() {
+        let canvas = Rect::from_min_size(pos2(0.0, 0.0), vec2(1400.0, 900.0));
+        let ruler = Theme::light().size.canvas_ruler;
+        // A wide scene fills the room from side to side and a tall one from
+        // top to bottom, so each shows where its edge may start.
+        let wide = Rect::from_min_size(pos2(0.0, 0.0), vec2(4000.0, 100.0));
+        let tall = Rect::from_min_size(pos2(0.0, 0.0), vec2(100.0, 4000.0));
+        let corner = |rulers: bool, world: Rect| {
+            let mut shell = demo_shell();
+            shell.settings.view.rulers = rulers;
+            shell.fit(canvas, world);
+            shell.camera.world_to_screen(canvas, world.min)
+        };
+        let (on, off) = (corner(true, wide), corner(false, wide));
+        assert!(
+            on.x >= canvas.left() + ruler,
+            "{on:?} is under the left ruler"
+        );
+        assert!(
+            (on.x - off.x - ruler).abs() < 0.01,
+            "{on:?} against {off:?}"
+        );
+        let (on, off) = (corner(true, tall), corner(false, tall));
+        assert!(
+            on.y >= canvas.top() + ruler,
+            "{on:?} is under the top ruler"
+        );
+        assert!(
+            (on.y - off.y - ruler).abs() < 0.01,
+            "{on:?} against {off:?}"
+        );
     }
 
     #[test]
@@ -2519,6 +2634,53 @@ mod tests {
         // Delete then takes the sound away.
         assert!(shell.run(&Context::default(), CommandId::Delete));
         assert!(!shell.editor().document().contains(&NodeId::from("song")));
+    }
+
+    #[test]
+    fn delete_removes_the_sound_chosen_after_a_guide_not_the_guide() {
+        let document = moshionly_core::io::parse(
+            r##"{"format":"moshionly","version":5,"name":"Media","nodes":[
+            {"id":"ab","parent":null,"index":"a0","type":"artboard","duration":5000,
+             "guides":[{"axis":"vertical","position":96}]},
+            {"id":"song","parent":"ab","index":"a0","type":"audio","source":"/no/song.mp3",
+             "start":0,"end":2000}
+            ]}"##,
+        )
+        .unwrap();
+        type Choose = fn(&mut Shell);
+        let chosen: [(&str, Choose); 2] = [
+            ("the Sound row", |shell| {
+                shell.timeline_event(TimelineEvent::GroupClicked {
+                    key: Key::new(SOUND_GROUP),
+                });
+            }),
+            ("the sound's bar", |shell| {
+                shell.timeline_event(TimelineEvent::SelectionChanged {
+                    bars: vec![Key::new("song")],
+                });
+            }),
+        ];
+        for (what, choose) in chosen {
+            let renderer = Renderer::new(FontLibrary::bundled(), AssetLoader::default());
+            let mut shell = Shell::headless(
+                Settings::default(),
+                SessionHandle::from_document(document.clone()),
+                renderer,
+            );
+            let scene = NodeId::from("ab");
+            shell.selected_guide = Some(GuideRef {
+                scene: scene.clone(),
+                index: 0,
+            });
+            choose(&mut shell);
+            assert!(shell.selected_guide().is_none(), "{what}");
+            assert!(shell.run(&Context::default(), CommandId::Delete));
+            assert!(
+                !shell.editor().document().contains(&NodeId::from("song")),
+                "{what}: the sound goes"
+            );
+            assert_eq!(shell.editor().guides_of(&scene).len(), 1, "{what}");
+        }
     }
 
     #[test]

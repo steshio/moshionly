@@ -14,14 +14,16 @@ use crate::{
         create::{CreateDrag, CreateError, click_origin, tool_type},
         drag::Drag,
         gradient::GradientDrag,
+        guides::GuideDrag,
         inspect::{artboard_of, text_of},
         motion::MoveDrag,
         pen::{Pen, PenPress},
         selection,
+        view::union_of,
     },
     key::Key,
     theme::Theme,
-    viewport::{Artboard, Handle, Overlays, Viewport, ViewportEvent},
+    viewport::{Artboard, Handle, Overlays, Rulers, Viewport, ViewportEvent},
     widgets::Toast,
 };
 
@@ -48,9 +50,30 @@ pub(super) enum CanvasDrag {
     Create(CreateDrag),
     /// Pulling out the handles of the pen's newest anchor.
     PenHandles,
+    /// Making or moving a guide.
+    Guide(GuideDrag),
+}
+
+/// The part of the canvas the rulers mark: the box around the selection,
+/// or, while animating (when the selection has no handles), around its
+/// outlines.
+fn ruler_extent(overlays: &Overlays) -> Option<Rect> {
+    overlays
+        .selection
+        .map(|selection| selection.bounds())
+        .or_else(|| union_of(overlays.outlines.iter().copied()))
 }
 
 impl Shell {
+    /// The world point the rulers count from: the top-left corner of the
+    /// scene being worked on.
+    fn ruler_origin(&self) -> Pos2 {
+        self.editor
+            .artboard()
+            .and_then(|id| self.editor.artboard_rect(id))
+            .map_or(Pos2::ZERO, |rect| rect.min)
+    }
+
     /// Draws the canvas and the tool bar over it, and acts on what the
     /// pointer did. Returns the commands of the tool bar's buttons.
     pub(super) fn canvas_panel(
@@ -104,14 +127,46 @@ impl Shell {
                 }
             })
             .collect();
+        // A guide that was selected stays selected until something else is,
+        // or it is gone.
+        self.editor.guides_shown = self.show_guides;
+        if self.selected_guide.as_ref().is_some_and(|guide| {
+            self.editor.guide(guide).is_none() || !self.editor.selection.is_empty()
+        }) {
+            self.selected_guide = None;
+        }
+        let (refs, lines): (Vec<_>, Vec<_>) = if self.show_guides {
+            self.editor
+                .guide_lines(self.selected_guide.as_ref())
+                .into_iter()
+                .unzip()
+        } else {
+            (Vec::new(), Vec::new())
+        };
+        self.guide_refs = refs;
+        // Guides are grabbed with the select tool, and not while text or a
+        // path is being made.
+        let editable = !self.lock_guides
+            && self.editor.tool == Tool::Select
+            && self.pen.is_none()
+            && self.text_edit.is_none();
         let overlays = self.overlays();
         let tool = self.editor.tool;
         let keys = self.keyboard(ui.ctx()).is_editor();
+        let rulers = Rulers {
+            area: clear,
+            visible: self.settings.view.rulers,
+            origin: self.ruler_origin(),
+            extent: ruler_extent(&overlays),
+            guides: &lines,
+            editable,
+        };
         let renaming = &mut self.scene_rename;
         let (viewport, picked) = parts::panel(ui, "canvas", canvas, c.canvas, |ui| {
             let mut viewport = Viewport::new(&mut self.camera)
                 .artboards(&artboards)
                 .overlays(&overlays)
+                .rulers(&rulers)
                 .cursor(tool_cursor(tool))
                 .keys(keys);
             if let Some((id, name)) = renaming.as_mut() {
@@ -243,6 +298,7 @@ impl Shell {
             overlays.marquee = Some(Rect::from_two_pos(*start, *current));
         }
         overlays.guides.clone_from(&self.guides);
+        overlays.measurements.clone_from(&self.guide_measurements);
         overlays
     }
 
@@ -274,12 +330,35 @@ impl Shell {
                     | ViewportEvent::ArtboardNameClicked { .. }
                     | ViewportEvent::ArtboardNameSecondaryClicked { .. }
                     | ViewportEvent::ArtboardNameDragStarted { .. }
+                    | ViewportEvent::GuideClicked { .. }
+                    | ViewportEvent::GuideDragStarted { .. }
             )
         {
             self.finish_text_edit();
             if matches!(event, ViewportEvent::Clicked { .. }) {
                 return;
             }
+        }
+        // Pressing on anything else lets go of a selected guide.
+        if matches!(
+            event,
+            ViewportEvent::Clicked { .. }
+                | ViewportEvent::DragStarted { .. }
+                | ViewportEvent::HandleDragStarted { .. }
+                | ViewportEvent::ArtboardNameClicked { .. }
+                | ViewportEvent::ArtboardNameDragStarted { .. }
+        ) {
+            self.selected_guide = None;
+        }
+        if matches!(
+            event,
+            ViewportEvent::GuideClicked { .. }
+                | ViewportEvent::GuideDragStarted { .. }
+                | ViewportEvent::GuideDragged { .. }
+                | ViewportEvent::GuideDragStopped { .. }
+        ) {
+            self.guide_event(event, zoom);
+            return;
         }
         match self.editor.tool {
             Tool::Select | Tool::Image => self.select_event(event, zoom),
@@ -341,6 +420,127 @@ impl Shell {
             ViewportEvent::DragStopped { .. } | ViewportEvent::HandleDragStopped { .. } => {
                 self.stop_drag();
             }
+            // Taken before the tools see events.
+            ViewportEvent::GuideDragStarted { .. }
+            | ViewportEvent::GuideDragged { .. }
+            | ViewportEvent::GuideDragStopped { .. }
+            | ViewportEvent::GuideClicked { .. } => {}
+        }
+    }
+
+    /// Acts on a click on a guide, or a drag of a guide or from a ruler.
+    fn guide_event(&mut self, event: ViewportEvent, zoom: f32) {
+        match event {
+            ViewportEvent::GuideClicked { guide, .. } => {
+                if let Some(reference) = self.guide_refs.get(guide).cloned() {
+                    // A guide is selected instead of layers, not with them.
+                    self.editor.selection.clear();
+                    self.editor.set_actions([]);
+                    self.editor.set_artboard(Some(reference.scene.clone()));
+                    self.selected_guide = Some(reference);
+                }
+            }
+            ViewportEvent::GuideDragStarted { guide, axis, .. } => {
+                if self.lock_guides {
+                    return;
+                }
+                let reference = guide.and_then(|index| self.guide_refs.get(index).cloned());
+                if guide.is_some() && reference.is_none() {
+                    return;
+                }
+                match &reference {
+                    // Grabbing a guide selects it, for Delete.
+                    Some(reference) => {
+                        self.editor.selection.clear();
+                        self.editor.set_actions([]);
+                        self.editor.set_artboard(Some(reference.scene.clone()));
+                        self.selected_guide = Some(reference.clone());
+                    }
+                    // A new guide would not be seen while they are hidden.
+                    None => {
+                        self.show_guides = true;
+                        self.editor.guides_shown = true;
+                        self.selected_guide = None;
+                    }
+                }
+                self.drag = Some(CanvasDrag::Guide(self.editor.begin_guide(reference, axis)));
+            }
+            ViewportEvent::GuideDragged {
+                world,
+                modifiers,
+                off,
+            } => {
+                if let Some(CanvasDrag::Guide(drag)) = &mut self.drag {
+                    match self.editor.drag_guide(drag, world, modifiers, zoom, off) {
+                        Ok(shown) => self.guide_measurements = shown.measurements,
+                        Err(error) => self.abandon_guide_drag(&error.problem.message),
+                    }
+                }
+            }
+            ViewportEvent::GuideDragStopped {
+                world,
+                modifiers,
+                off,
+            } => {
+                if let Some(CanvasDrag::Guide(mut drag)) = self.drag.take() {
+                    // The pointer may have moved since the last step.
+                    match self
+                        .editor
+                        .drag_guide(&mut drag, world, modifiers, zoom, off)
+                    {
+                        Ok(_) => self.finish_guide_drag(drag),
+                        Err(error) => {
+                            self.drag = Some(CanvasDrag::Guide(drag));
+                            self.abandon_guide_drag(&error.problem.message);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Ends a guide drag: what it did stays, as one undo step.
+    fn finish_guide_drag(&mut self, drag: GuideDrag) {
+        let full = drag.found_full();
+        // The guides after a removed one move up, so a selection by place
+        // would name the wrong guide.
+        if drag.removes_a_guide() {
+            self.selected_guide = None;
+        }
+        self.editor.end_guide(drag);
+        self.guide_measurements.clear();
+        if full {
+            self.toasts
+                .push(Toast::warning("A scene can have 200 guides at most."));
+        }
+    }
+
+    /// Stops a guide drag that went wrong, with nothing changed.
+    fn abandon_guide_drag(&mut self, message: &str) {
+        self.toasts.push(Toast::error(message.to_owned()));
+        let _ = self.editor.cancel_gesture();
+        self.drag = None;
+        self.guide_measurements.clear();
+    }
+
+    /// Removes the selected guide as one undo step.
+    pub(super) fn delete_selected_guide(&mut self) {
+        if let Some(guide) = self.selected_guide.take()
+            && let Err(error) = self.editor.remove_guide(&guide)
+        {
+            self.toasts.push(Toast::error(error.problem.to_string()));
+        }
+    }
+
+    /// Removes every guide of the scene being worked on, as one undo step.
+    pub(super) fn clear_guides(&mut self) {
+        let Some(scene) = self.editor.artboard().cloned() else {
+            return;
+        };
+        self.selected_guide = None;
+        if let Err(error) = self.editor.clear_guides(&scene) {
+            self.toasts.push(Toast::error(error.problem.to_string()));
         }
     }
 
@@ -824,6 +1024,7 @@ impl Shell {
                 }
                 self.editor.tool = Tool::Select;
             }
+            Some(CanvasDrag::Guide(drag)) => self.finish_guide_drag(drag),
             Some(CanvasDrag::Marquee { .. }) | None => {}
             Some(pen @ CanvasDrag::PenHandles) => self.drag = Some(pen),
         }
@@ -871,4 +1072,79 @@ fn paint_color(paint: &Paint) -> Color32 {
             .map_or(moshionly_core::Color::WHITE, |stop| stop.color),
     };
     Color32::from_rgba_unmultiplied(color.r, color.g, color.b, color.a)
+}
+
+#[cfg(test)]
+mod tests {
+    use egui::pos2;
+    use moshionly_agent::SessionHandle;
+    use moshionly_render::{AssetLoader, FontLibrary, Renderer};
+
+    use super::*;
+    use crate::settings::Settings;
+
+    /// A scene at 0,0 and one far away at 4000,-200, the far one holding
+    /// two layers.
+    fn shell() -> Shell {
+        let document = moshionly_core::io::parse(
+            r##"{"format":"moshionly","version":5,"name":"Rulers","nodes":[
+            {"id":"home","parent":null,"index":"a0","type":"artboard","width":800,"height":600},
+            {"id":"far","parent":null,"index":"a1","type":"artboard","x":4000,"y":-200,
+             "width":800,"height":600},
+            {"id":"one","parent":"far","index":"a0","type":"rect","x":10,"y":20,
+             "width":100,"height":50},
+            {"id":"two","parent":"far","index":"a1","type":"rect","x":300,"y":200,
+             "width":40,"height":40}
+            ]}"##,
+        )
+        .unwrap();
+        let renderer = Renderer::new(FontLibrary::bundled(), AssetLoader::default());
+        let mut shell = Shell::headless(
+            Settings::default(),
+            SessionHandle::from_document(document),
+            renderer,
+        );
+        shell.editor_mut().set_artboard(Some(NodeId::from("far")));
+        shell
+    }
+
+    fn extent(shell: &mut Shell) -> Option<Rect> {
+        ruler_extent(&shell.overlays())
+    }
+
+    #[test]
+    fn the_rulers_count_from_the_corner_of_the_scene_being_worked_on() {
+        let mut shell = shell();
+        assert_eq!(shell.ruler_origin(), pos2(4000.0, -200.0));
+        shell.editor_mut().set_artboard(Some(NodeId::from("home")));
+        assert_eq!(shell.ruler_origin(), pos2(0.0, 0.0));
+        shell.editor_mut().set_artboard(None);
+        assert_eq!(shell.ruler_origin(), Pos2::ZERO, "no scene, no offset");
+    }
+
+    #[test]
+    fn the_rulers_mark_the_selection_whether_it_is_one_layer_several_or_a_scene() {
+        let mut shell = shell();
+        assert_eq!(extent(&mut shell), None, "nothing selected, nothing marked");
+
+        shell.editor_mut().selection.select(NodeId::from("one"));
+        let one = Rect::from_min_max(pos2(4010.0, -180.0), pos2(4110.0, -130.0));
+        assert_eq!(extent(&mut shell), Some(one));
+
+        shell
+            .editor_mut()
+            .selection
+            .set(vec![NodeId::from("one"), NodeId::from("two")]);
+        let both = Rect::from_min_max(pos2(4010.0, -180.0), pos2(4340.0, 40.0));
+        assert_eq!(extent(&mut shell), Some(both));
+        // Animating draws the layers' outlines instead of one box with
+        // handles, and the rulers mark the same part.
+        shell.editor_mut().set_animating(true);
+        assert_eq!(extent(&mut shell), Some(both));
+        shell.editor_mut().set_animating(false);
+
+        shell.editor_mut().selection.select(NodeId::from("far"));
+        let scene = Rect::from_min_max(pos2(4000.0, -200.0), pos2(4800.0, 400.0));
+        assert_eq!(extent(&mut shell), Some(scene));
+    }
 }

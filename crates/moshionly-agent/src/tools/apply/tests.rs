@@ -1007,3 +1007,64 @@ fn clips_that_run_past_the_timeline_are_warned_about() {
         "{warnings}"
     );
 }
+
+#[test]
+fn an_agent_reads_and_sets_the_guides_of_an_artboard() {
+    let tools = demo_tools();
+    // There are none to begin with, and the schema offers the field.
+    assert_eq!(
+        call(&tools, "get_node", json!({ "id": "scene" }))["node"].get("guides"),
+        None
+    );
+    let schema =
+        crate::tools::testing::call_text(&tools, "get_schema", json!({ "type": "artboard" }));
+    assert!(schema.contains("  guides: list of guide"), "{schema}");
+    assert!(schema.contains("\nguide — "), "{schema}");
+    assert!(
+        schema.contains("axis*: \"vertical\" | \"horizontal\""),
+        "{schema}"
+    );
+
+    let guides = json!([
+        { "axis": "vertical", "position": 96 },
+        { "axis": "horizontal", "position": 54 }
+    ]);
+    let result = apply(
+        &tools,
+        json!([{ "op": "update", "id": "scene", "set": { "guides": guides } }]),
+    );
+    assert_eq!(result["applied"], 1);
+    assert_eq!(
+        call(&tools, "get_node", json!({ "id": "scene" }))["node"]["guides"],
+        guides
+    );
+    assert_eq!(field(&tools, "scene", "guides"), guides);
+
+    // A list is replaced, and null takes them all away.
+    let one = json!([{ "axis": "horizontal", "position": 1026.5 }]);
+    apply(
+        &tools,
+        json!([{ "op": "update", "id": "scene", "set": { "guides": one } }]),
+    );
+    assert_eq!(field(&tools, "scene", "guides"), one);
+    apply(
+        &tools,
+        json!([{ "op": "update", "id": "scene", "set": { "guides": null } }]),
+    );
+    assert_eq!(field(&tools, "scene", "guides"), json!([]));
+
+    // Mistakes are explained, and nothing changes.
+    let error = refused(
+        &tools,
+        json!([{ "op": "update", "id": "scene", "set": {
+            "guides": [{ "axis": "diagonal", "position": 3 }] } }]),
+    );
+    assert!(error.to_string().contains("diagonal"), "{error}");
+    let error = refused(
+        &tools,
+        json!([{ "op": "update", "id": "badge", "set": {
+            "guides": [{ "axis": "vertical", "position": 3 }] } }]),
+    );
+    assert!(error.to_string().contains("guides"), "{error}");
+    assert_eq!(field(&tools, "scene", "guides"), json!([]));
+}

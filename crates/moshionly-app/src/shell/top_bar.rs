@@ -41,6 +41,12 @@ pub struct TopBar<'a> {
     pub system_theme_hint: Option<&'a str>,
     /// Floating or docked panels, for the check marks in the menu.
     pub layout: LayoutStyle,
+    /// Whether the rulers are showing, for the check mark in the menu.
+    pub rulers: bool,
+    /// Whether the guides are showing.
+    pub guides_shown: bool,
+    /// Whether the guides are locked.
+    pub guides_locked: bool,
     /// Which commands are enabled.
     pub commands: &'a CommandRegistry,
     /// Room to leave at the left edge for the window's own buttons.
@@ -399,11 +405,17 @@ fn main_menu(ui: &mut Ui, bar: &TopBar<'_>) -> Option<Chosen> {
                     CommandId::ThemeDark => Some(bar.theme_mode == ThemeMode::Dark),
                     CommandId::LayoutFloating => Some(bar.layout == LayoutStyle::Floating),
                     CommandId::LayoutDocked => Some(bar.layout == LayoutStyle::Docked),
+                    CommandId::ShowRulers => Some(bar.rulers),
+                    CommandId::ShowGuides => Some(bar.guides_shown),
+                    CommandId::LockGuides => Some(bar.guides_locked),
                     _ => None,
                 };
                 let row = command_row(ui, id, bar.commands, checked);
                 let row = match bar.system_theme_hint {
                     Some(hint) if id == CommandId::ThemeSystem => row.on_hover_text(hint),
+                    _ if id == CommandId::ShowRulers => row.on_hover_text(
+                        "Hides only the rulers. Guides stay until you hide them with Show guides.",
+                    ),
                     _ => row,
                 };
                 if row.clicked() {

@@ -40,10 +40,11 @@ pub const FORMAT: &str = "moshionly";
 ///
 /// Version 2 added the `component` and `instance` layer types, version 3
 /// the `video` layer and the `audio` timeline item, version 4 the `glow`,
-/// `noise` and `directional_blur` effects and their animations, and version
-/// 5 the `repeat`, `alternate` and `repeat_gap` fields of animations.
-/// Older files read as they are; an older build asked to open a newer file
-/// says to update Moshionly instead of failing on an unknown type or field.
+/// `noise` and `directional_blur` effects and their animations, and
+/// version 5 the `repeat`, `alternate` and `repeat_gap` fields of animations
+/// and the `guides` of an artboard. Older files read as they are; an older
+/// build asked to open a newer file says to update Moshionly instead of
+/// failing on an unknown type or field.
 pub const VERSION: u32 = 5;
 
 /// The file extension of project files, without the dot.
@@ -571,6 +572,58 @@ mod tests {
         );
         assert_eq!(parse(&text).unwrap(), document);
         assert_eq!(from_value(to_value(&document)).unwrap(), document);
+    }
+
+    #[test]
+    fn guides_are_saved_after_the_fill_and_only_when_there_are_some() {
+        let mut document = parse(EXAMPLE).unwrap();
+        assert!(!to_string(&document).contains("guides"));
+        document
+            .apply(&[Edit::set(
+                "ab12",
+                "guides",
+                json!([
+                    { "axis": "vertical", "position": 96 },
+                    { "axis": "horizontal", "position": 54.5 }
+                ]),
+            )])
+            .unwrap();
+        let text = to_string(&document);
+        assert!(
+            text.contains(
+                r##""fill":"#FFFFFF","guides":[{"axis":"vertical","position":96},{"axis":"horizontal","position":54.5}]}"##
+            ),
+            "{text}"
+        );
+        assert_eq!(parse(&text).unwrap(), document);
+        // Taking them all away leaves the field out again.
+        document
+            .apply(&[Edit::update("ab12", [("guides", Value::Null)])])
+            .unwrap();
+        assert_eq!(to_string(&document), to_string(&parse(EXAMPLE).unwrap()));
+    }
+
+    #[test]
+    fn a_version_4_file_has_no_guides_and_a_file_with_guides_needs_version_5() {
+        let old = EXAMPLE.replace("\"version\": 5", "\"version\": 4");
+        let document = parse(&old).unwrap();
+        let artboard = document.get(&"ab12".into()).unwrap();
+        let crate::model::NodeData::Artboard(artboard) = &artboard.data else {
+            panic!("an artboard");
+        };
+        assert!(artboard.guides.is_empty());
+        // The next version after this one is refused with a message that
+        // asks to update, not with a complaint about an unknown field.
+        let newer = EXAMPLE
+            .replace("\"version\": 5", &format!("\"version\": {}", VERSION + 1))
+            .replace(
+                "\"name\": \"Scene 1\",",
+                "\"name\": \"Scene 1\", \"guides\": [{ \"axis\": \"future\", \"position\": 1 }],",
+            );
+        assert!(matches!(
+            parse(&newer).unwrap_err(),
+            LoadError::NewerVersion { .. }
+        ));
     }
 
     #[test]

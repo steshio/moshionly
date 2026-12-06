@@ -637,6 +637,7 @@ fn duplicate_id(node: &Node, existing: &Node) -> Problem {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::{GuideAxis, NodeData};
     use serde_json::json;
 
     fn id(text: &str) -> NodeId {
@@ -732,6 +733,83 @@ mod tests {
         let inverse = round_trip(&mut document, &[Edit::remove("new")]);
         assert_eq!(inverse.len(), 1);
         assert!(matches!(&inverse[0], Edit::Add { node } if node.id == id("new")));
+    }
+
+    #[test]
+    fn guides_are_replaced_as_a_whole_and_undone_with_the_edit() {
+        let mut document = sample();
+        let guides = |document: &Document| -> Vec<(GuideAxis, f64)> {
+            match &document.get(&id("ab")).unwrap().data {
+                NodeData::Artboard(artboard) => artboard
+                    .guides
+                    .iter()
+                    .map(|guide| (guide.axis, guide.position))
+                    .collect(),
+                _ => panic!("an artboard"),
+            }
+        };
+        assert!(guides(&document).is_empty());
+
+        let inverse = round_trip(
+            &mut document,
+            &[update(
+                "ab",
+                json!({ "guides": [
+                    { "axis": "vertical", "position": 10 },
+                    { "axis": "horizontal", "position": 20 }
+                ] }),
+            )],
+        );
+        // Going back means taking the list away again.
+        assert_eq!(inverse, [update("ab", json!({ "guides": null }))]);
+        assert_eq!(
+            guides(&document),
+            [(GuideAxis::Vertical, 10.0), (GuideAxis::Horizontal, 20.0)]
+        );
+
+        // A list replaces the one there; it is not merged into it.
+        let inverse = round_trip(
+            &mut document,
+            &[update(
+                "ab",
+                json!({ "guides": [{ "axis": "horizontal", "position": 5 }] }),
+            )],
+        );
+        assert_eq!(guides(&document), [(GuideAxis::Horizontal, 5.0)]);
+        assert_eq!(
+            inverse,
+            [update(
+                "ab",
+                json!({ "guides": [
+                    { "axis": "vertical", "position": 10 },
+                    { "axis": "horizontal", "position": 20 }
+                ] })
+            )]
+        );
+
+        // `null` takes them all away.
+        round_trip(&mut document, &[update("ab", json!({ "guides": null }))]);
+        assert!(guides(&document).is_empty());
+
+        // Nothing is applied when a guide is not a number or is not allowed.
+        let before = document.clone();
+        for bad in [
+            json!([{ "axis": "vertical", "position": "left" }]),
+            json!([{ "axis": "sideways", "position": 1 }]),
+            json!([{ "position": 1 }]),
+        ] {
+            assert!(
+                document
+                    .apply(&[update("ab", json!({ "guides": bad }))])
+                    .is_err()
+            );
+        }
+        assert!(
+            document
+                .apply(&[update("r1", json!({ "guides": [] }))])
+                .is_err()
+        );
+        assert_eq!(document, before);
     }
 
     #[test]
