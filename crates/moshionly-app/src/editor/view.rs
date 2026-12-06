@@ -61,6 +61,19 @@ impl Editor {
             .cloned()
     }
 
+    /// The artboard under a point, or when the point is off every artboard,
+    /// the one nearest to it.
+    pub fn artboard_near(&self, world: Pos2) -> Option<NodeId> {
+        self.artboard_at(world).or_else(|| {
+            self.document
+                .artboards()
+                .iter()
+                .filter_map(|id| Some((id, self.artboard_rect(id)?.distance_to_pos(world))))
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|(id, _)| id.clone())
+        })
+    }
+
     /// The scene a drag should move when it hits no layer: the unlocked
     /// scene under `world`, when it is selected or has no layers yet.
     ///

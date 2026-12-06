@@ -25,7 +25,7 @@ The reference tables in the middle of this document are generated from the code 
 | Field | Value | Meaning |
 |---|---|---|
 | `format` | `"moshionly"` | Says what the file is. Anything else is refused as "not a Moshionly project". |
-| `version` | whole number | The version of the format. This document describes version 5, which added `guides` to artboards; version 4 added the `glow`, `noise` and `directional_blur` effects and their animations, version 3 video and sound (`video` and `audio`), and version 2 components (`component` and `instance`). Older files are read as they are. |
+| `version` | whole number | The version of the format. This document describes version 5, which added repeating actions (`repeat`, `alternate` and `repeat_gap` on animations) and scene guides (`guides` on artboards); version 4 added the `glow`, `noise` and `directional_blur` effects and their animations, version 3 video and sound (`video` and `audio`), and version 2 components (`component` and `instance`). Older files are read as they are. |
 | `name` | string | The name of the project. May be left out. |
 | `nodes` | list of nodes | Everything in the project, as a flat list. |
 
@@ -258,6 +258,9 @@ Every animation that runs over time has these. `show`, `hide`, `audio` and `anim
 | `start` | number | required | When the animation starts, in milliseconds from the start of the artboard, 0 or more. |
 | `end` | number | required | When the animation ends, in milliseconds from the start of the artboard. Not before `start`; equal to `start` makes it instant. |
 | `easing` | [easing](#easing) | `{"type":"smooth","intensity":50}` | How progress is paced between `start` and `end`. |
+| `repeat` | [repeat](#repeat) | `1` | How many times the action plays, from `start` to `end` each time: a whole number, or `"forever"` for until the end of the scene. 1 plays it once. Has no effect on an action without length. |
+| `alternate` | boolean | `false` | Whether every other play runs backwards, with its easing played backwards too. Without it each play starts over. |
+| `repeat_gap` | number | `0` | The pause between one play and the next, in milliseconds, 0 or more. |
 
 ### Property animations
 
@@ -960,6 +963,13 @@ With `"type": "bezier"`: A cubic Bezier curve from (0, 0) to (1, 1), as in CSS `
 | `x2` | number | required | Horizontal position of the second control point, 0 to 1. |
 | `y2` | number | required | Vertical position of the second control point. May leave 0 to 1. |
 
+#### `repeat`
+
+How many times an action plays: a whole number, or "forever".
+
+- whole number: Plays this many times in all; 1 plays once.
+- `"forever"`: Plays again and again until the end of the scene.
+
 #### `offset`
 
 A distance on both axes, in pixels.
@@ -1228,6 +1238,36 @@ Recognised are thousands separators (`,`, a space, `'`, or `.` with a decimal co
 
 `bezier` takes the four numbers of a CSS `cubic-bezier`.
 
+### Repeating an action
+
+An action with a length plays once, from `start` to `end`. Three fields make it play more than once:
+
+| Field | Meaning |
+|---|---|
+| `repeat` | How many times it plays in all: `3` plays it three times, `"forever"` plays it again and again until the end of the scene. Left out, or `1`, it plays once. |
+| `alternate` | `true` makes every other play run backwards. Left out, every play starts over. |
+| `repeat_gap` | A pause in milliseconds between one play and the next. Left out, the plays follow each other at once. |
+
+`start` and `end` always describe the first play, so a play lasts `end - start`, and the next one starts `end - start + repeat_gap` after the one before. Changing `end` changes the length of every play. An action without a length (`end` equal to `start`) cannot repeat. `show`, `hide`, `audio` and `video` do not repeat. Every other action does: property animations, presets, text animations and counters.
+
+How a play looks:
+
+- **Replacing animations** (everything but `move` and `rotate`) start over in every play, from their `from` (or, when there is none, the value the property had when the action started) to their `to`. After the last play the value stays at where that play ended.
+- **Additive animations** (`move` and `rotate`) go on from where the play before ended, so every play adds its change once more: a `rotate` `to` 360 that plays 3 times turns 1080 degrees, and a `move` `to` `{ "x": 100 }` that plays 3 times ends 300 pixels further on. Between plays they hold.
+- **Back and forth** (`alternate`) plays the second play, the fourth and so on in reverse: the same motion backwards, with the easing played backwards too. An `accelerate` easing that starts slowly there ends slowly on the way back. Nothing piles up: a `move` or `rotate` that goes back and forth stays between its two ends. After an even number of plays it has come back to where it began; after an odd number it stays at the far end.
+- **Pauses** (`repeat_gap`) hold the value where the play before ended: its `to`, or, after a play that ran backwards, its `from`.
+- **Text animations** play as a whole: every letter, word or line comes in (or goes out) again in each play, and with `alternate` the second play runs the first one backwards. **Counters** count again in each play.
+
+A repeating action is as old as its first play: it stays the most recently started one on its property through all its plays, so another action that starts in the middle of it takes over (from the value at that moment) and the repeating one does not come back. A second action that starts later on the same property therefore ends a loop; put the loop on a layer of its own, or in a group, to keep it going.
+
+A table of a layer at `opacity: 100` with an `opacity` animation from 0 to 100 between 0 and 1000, linear, `repeat` 3 and `alternate`:
+
+| Time | 250 | 1000 | 1250 | 2000 | 2250 | 3000 | later |
+|---|---|---|---|---|---|---|---|
+| opacity | 25 | 100 | 75 | 0 | 25 | 100 | 100 |
+
+Without `alternate` the same action reads 25, 0, 25, 0, 25, 100, 100: it starts over at 1000 and at 2000.
+
 ### The length of the timeline
 
 An artboard's `duration` is the length of its timeline. Animations, videos and sound may end after it; export stops at the duration. A frame can be asked for at any time, also past the end.
@@ -1255,7 +1295,7 @@ What an instance shows at a moment is what the component's own type draws (its f
 
 The rules: an instance's `component` must name a `component` layer; a component cannot be inside another component; and no component may show itself, by holding an instance of itself or of a component that shows it. Instances of other components inside a component are fine. Removing a component that instances still show is refused; the editor and the agents' `remove` first *detach* those instances, replacing each with a `group` that looks the same, with copies of the component's layers and of their animations (except that a group from an instance resized out of proportion keeps stroke widths and font sizes, and one from an instance with a negative `time_offset` squeezes the animations under way at 0 ms into what is left of them; the agents' tools warn when that happens). A `group` and a `component` have the same fields, so an update can turn one into the other by setting `type`.
 
-Version 2 of the format added `component` and `instance`, version 3 added `video` and `audio`, version 4 the effects `glow`, `noise` and `directional_blur`, and version 5 the `guides` of an artboard. An older file is read as it is and saved as the current version.
+Version 2 of the format added `component` and `instance`, version 3 added `video` and `audio`, version 4 the effects `glow`, `noise` and `directional_blur`, and version 5 added repeating actions and scene guides. An older file is read as it is and saved as the current version.
 
 ## Effects
 

@@ -80,12 +80,18 @@ pub(super) fn late(batch: &mut Batch, id: &NodeId) {
 }
 
 /// When an animation, a sound or a video clip ends on its timeline, in
-/// milliseconds. `None` for everything else.
+/// milliseconds. `None` for everything else. An animation that plays
+/// several times ends with its last play; one that repeats forever, with
+/// its first, as it has no last.
 pub(super) fn end_of(node: &Node) -> Option<f64> {
-    node.data
-        .span()
-        .map(|(_, end)| end)
-        .or_else(|| node.data.clip().map(|clip| clip.end))
+    match node.data.timing() {
+        Some(timing) => Some(timing.last_end().unwrap_or(timing.end)),
+        None => node
+            .data
+            .span()
+            .map(|(_, end)| end)
+            .or_else(|| node.data.clip().map(|clip| clip.end)),
+    }
 }
 
 /// Why the group a detached instance became does not look quite the same,

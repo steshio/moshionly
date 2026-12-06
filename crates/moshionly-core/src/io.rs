@@ -41,9 +41,10 @@ pub const FORMAT: &str = "moshionly";
 /// Version 2 added the `component` and `instance` layer types, version 3
 /// the `video` layer and the `audio` timeline item, version 4 the `glow`,
 /// `noise` and `directional_blur` effects and their animations, and
-/// version 5 the `guides` of an artboard. Older files read as they are; an
-/// older build asked to open a newer file says to update Moshionly instead
-/// of failing on an unknown type or field.
+/// version 5 the `repeat`, `alternate` and `repeat_gap` fields of animations
+/// and the `guides` of an artboard. Older files read as they are; an older
+/// build asked to open a newer file says to update Moshionly instead of
+/// failing on an unknown type or field.
 pub const VERSION: u32 = 5;
 
 /// The file extension of project files, without the dot.

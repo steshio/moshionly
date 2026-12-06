@@ -352,7 +352,7 @@ impl<'a> Converter<'a> {
                         TextOrder::Forward => position,
                         TextOrder::Backward => pieces.len() - 1 - position,
                     };
-                    let (start, end) = slot(
+                    let (first, last) = slot(
                         effect.start,
                         effect.end,
                         effect.animation.stagger,
@@ -360,11 +360,29 @@ impl<'a> Converter<'a> {
                         pieces.len(),
                     );
                     let clock = self.timeline.clock;
-                    atom_hints.add(
-                        clock.frame(start),
-                        clock.frame(end),
-                        effect.animation.timing.easing,
-                    );
+                    // The piece's share of every play: later plays start
+                    // later, and a play that runs backwards has it
+                    // mirrored in time.
+                    let length = effect.end - effect.start;
+                    for play in self.timeline.plays(&effect.animation.timing) {
+                        let (start, end) = if play.backwards {
+                            (
+                                play.start + length - (last - effect.start),
+                                play.start + length - (first - effect.start),
+                            )
+                        } else {
+                            (
+                                play.start + (first - effect.start),
+                                play.start + (last - effect.start),
+                            )
+                        };
+                        atom_hints.add_play(
+                            clock.frame(start),
+                            clock.frame(end),
+                            effect.animation.timing.easing,
+                            play.backwards,
+                        );
+                    }
                 }
                 let (piece, blur) = self.piece_transform(&poses, index, &atom_hints);
                 blurred |= blur;

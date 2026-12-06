@@ -26,7 +26,10 @@ use moshionly_app::{
     shell::{InspectorTab, LayersTab, LayoutStyle, Shell},
     theme::{Theme, icons},
     timeline::{Timeline, TimelineState},
-    viewport::{Artboard, Camera, Measurement, OrientedBox, Overlays, PenOverlay, Viewport},
+    viewport::{
+        Artboard, Camera, GradientHandle, GradientHandles, Measurement, OrientedBox, Overlays,
+        PenOverlay, Viewport,
+    },
     widgets::*,
 };
 
@@ -615,7 +618,7 @@ fn guide_being_dragged() {
         return;
     }
     for variant in Variant::ALL {
-        let mut harness = interactive_in(
+        let mut harness = interactive_with(
             vec2(1100.0, 720.0),
             variant,
             guided_shell(LayoutStyle::Docked),
@@ -765,6 +768,160 @@ fn narrow_inspector_with_a_gradient() {
             .select(moshionly_core::NodeId::from("accent"));
         let (path, image) = snapshot("narrow-inspector-gradient", size, variant, move |ui| {
             shell.panels_mut().right = moshionly_app::theme::Theme::of(ui).size.panel_min;
+            shell.show(ui);
+        });
+        assert_rendered(&image, size, variant);
+        println!("wrote {}", path.display());
+    }
+}
+
+/// A gradient being edited: the card filled with a three-colour gradient at
+/// a slant, selected, with its bar, direction and stops in the Fill section
+/// and its handles on the canvas.
+#[test]
+fn editing_a_gradient() {
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1440.0, 900.0);
+    for variant in Variant::ALL {
+        let mut shell = demo_shell();
+        let fill = serde_json::json!({
+            "type": "linear_gradient",
+            "start": [0.1, 0.0],
+            "end": [0.9, 1.0],
+            "stops": [
+                {"offset": 0, "color": "#FFB547"},
+                {"offset": 0.45, "color": "#F0447C"},
+                {"offset": 1, "color": "#7B61FF"},
+            ],
+        });
+        shell
+            .editor_mut()
+            .apply("Test", &[moshionly_core::Edit::set("card", "fill", fill)])
+            .unwrap();
+        shell
+            .editor_mut()
+            .selection
+            .select(moshionly_core::NodeId::from("card"));
+        let (path, image) = snapshot("gradient-editing", size, variant, move |ui| {
+            shell.show(ui);
+        });
+        assert_rendered(&image, size, variant);
+        println!("wrote {}", path.display());
+    }
+}
+
+/// Two layers of different shapes that share a gradient, both selected: the
+/// Fill section edits it for both, and says whose shape the angle fits.
+#[test]
+fn a_gradient_shared_by_layers_of_different_shapes() {
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1440.0, 900.0);
+    for variant in Variant::ALL {
+        let mut shell = demo_shell();
+        let accent = serde_json::to_value(
+            shell
+                .editor()
+                .document()
+                .get(&moshionly_core::NodeId::from("accent"))
+                .and_then(|node| node.data.fill().cloned())
+                .unwrap(),
+        )
+        .unwrap();
+        shell
+            .editor_mut()
+            .apply("Test", &[moshionly_core::Edit::set("card", "fill", accent)])
+            .unwrap();
+        shell.editor_mut().selection.set([
+            moshionly_core::NodeId::from("accent"),
+            moshionly_core::NodeId::from("card"),
+        ]);
+        let (path, image) = snapshot("gradient-shared-shapes", size, variant, move |ui| {
+            shell.show(ui);
+        });
+        assert_rendered(&image, size, variant);
+        println!("wrote {}", path.display());
+    }
+}
+
+/// A fill action whose From and To are gradients, selected in the Animate
+/// tab: each end has the bar, direction and stops of the Design tab's Fill.
+#[test]
+fn a_fill_action_with_gradients() {
+    if !can_render() {
+        return;
+    }
+    // Tall, so that the whole of the Values section shows.
+    let size = vec2(1440.0, 1100.0);
+    for variant in Variant::ALL {
+        let document = moshionly_core::io::parse(
+            r##"{"format":"moshionly","version":4,"name":"Tint","nodes":[
+            {"id":"ab","parent":null,"index":"a0","type":"artboard","width":600,"height":400,"duration":2000},
+            {"id":"box","parent":"ab","index":"a0","type":"rect","name":"Box","x":100,"y":100,"width":400,"height":200,"fill":"#FF0000"},
+            {"id":"tint","parent":"ab","index":"a0","type":"fill","name":"Tint","target":"box","start":0,"end":1000,
+             "from":{"type":"linear_gradient","stops":[{"offset":0,"color":"#FFB547"},{"offset":1,"color":"#F0447C"}]},
+             "to":{"type":"radial_gradient","center":[0.5,0.5],"radius":[0.5,0.5],"stops":[{"offset":0,"color":"#FFFFFF"},{"offset":0.6,"color":"#0D99FF"},{"offset":1,"color":"#7B61FF"}]}}
+            ]}"##,
+        )
+        .unwrap();
+        let renderer = moshionly_render::Renderer::new(
+            moshionly_render::FontLibrary::bundled(),
+            moshionly_render::AssetLoader::default(),
+        );
+        let mut shell = Shell::headless(
+            Settings::default(),
+            moshionly_agent::SessionHandle::from_document(document),
+            renderer,
+        );
+        shell
+            .editor_mut()
+            .selection
+            .select(moshionly_core::NodeId::from("box"));
+        shell
+            .editor_mut()
+            .set_actions([moshionly_core::NodeId::from("tint")]);
+        shell.inspector_mut().tab = InspectorTab::Animate;
+        let (path, image) = snapshot("fill-action-gradients", size, variant, move |ui| {
+            shell.show(ui);
+        });
+        assert_rendered(&image, size, variant);
+        println!("wrote {}", path.display());
+    }
+}
+
+/// A radial gradient being edited, with its centre and two radii on the
+/// canvas.
+#[test]
+fn editing_a_radial_gradient() {
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1440.0, 900.0);
+    for variant in Variant::ALL {
+        let mut shell = demo_shell();
+        let fill = serde_json::json!({
+            "type": "radial_gradient",
+            "center": [0.35, 0.4],
+            "radius": [0.45, 0.3],
+            "rotation": 20,
+            "stops": [
+                {"offset": 0, "color": "#FFFFFF"},
+                {"offset": 0.5, "color": "#0D99FF"},
+                {"offset": 1, "color": "#7B61FF"},
+            ],
+        });
+        shell
+            .editor_mut()
+            .apply("Test", &[moshionly_core::Edit::set("card", "fill", fill)])
+            .unwrap();
+        shell
+            .editor_mut()
+            .selection
+            .select(moshionly_core::NodeId::from("card"));
+        let (path, image) = snapshot("gradient-editing-radial", size, variant, move |ui| {
             shell.show(ui);
         });
         assert_rendered(&image, size, variant);
@@ -1008,6 +1165,128 @@ fn animate_move() {
             .expect("the move is set");
         editor.set_playhead(2400.0);
         let (path, image) = snapshot("animate-move", size, variant, move |ui| {
+            shell.show(ui);
+        });
+        assert_rendered(&image, size, variant);
+        println!("wrote {}", path.display());
+    }
+}
+
+/// An action that plays again: the Animate tab's Repeat rows (four plays,
+/// back and forth, with a pause) and the faint copies of its bar on the
+/// timeline, with an arrow on the plays that run backwards. At the default
+/// width of the right panel and at the narrowest.
+///
+/// Pictures: `animate-repeat-{default,min}-<variant>.png`.
+#[test]
+fn animate_repeat() {
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1440.0, 900.0);
+    let sizes = &Theme::light().size;
+    for variant in Variant::ALL {
+        for (width_name, right) in [
+            ("default", moshionly_app::shell::PanelSizes::default().right),
+            ("min", sizes.panel_min),
+        ] {
+            let mut shell = demo_shell_in(Settings {
+                panels: moshionly_app::shell::PanelSizes {
+                    right,
+                    ..moshionly_app::shell::PanelSizes::default()
+                },
+                ..Settings::default()
+            });
+            shell.inspector_mut().tab = InspectorTab::Animate;
+            let editor = shell.editor_mut();
+            editor.selection.select(moshionly_core::NodeId::from("dot"));
+            let pop = moshionly_core::NodeId::from("dotin");
+            editor
+                .apply(
+                    "Repeat",
+                    &[
+                        moshionly_core::Edit::set(pop.clone(), "repeat", serde_json::json!(4)),
+                        moshionly_core::Edit::set(
+                            pop.clone(),
+                            "alternate",
+                            serde_json::json!(true),
+                        ),
+                        moshionly_core::Edit::set(
+                            pop.clone(),
+                            "repeat_gap",
+                            serde_json::json!(250),
+                        ),
+                    ],
+                )
+                .expect("the repeat is set");
+            // A spinner that never stops, to see a loop to the end.
+            let spin = editor
+                .add_actions(moshionly_core::NodeType::Rotate, 0.0)
+                .expect("a turn is added");
+            editor
+                .apply(
+                    "Spin",
+                    &[
+                        moshionly_core::Edit::set(spin[0].clone(), "to", serde_json::json!(360)),
+                        moshionly_core::Edit::set(
+                            spin[0].clone(),
+                            "repeat",
+                            serde_json::json!("forever"),
+                        ),
+                        moshionly_core::Edit::set(
+                            spin[0].clone(),
+                            "easing",
+                            serde_json::json!({"type": "linear"}),
+                        ),
+                    ],
+                )
+                .expect("the turn is set");
+            editor.set_actions([pop]);
+            editor.set_playhead(2300.0);
+            let name = format!("animate-repeat-{width_name}");
+            let (path, image) = snapshot(&name, size, variant, move |ui| {
+                shell.show(ui);
+            });
+            assert_rendered(&image, size, variant);
+            println!("wrote {}", path.display());
+        }
+    }
+}
+
+/// An action with no length cannot repeat: where the Repeat rows would be,
+/// a line says it needs a length. At the narrowest right panel.
+///
+/// Pictures: `animate-repeat-no-length-<variant>.png`.
+#[test]
+fn animate_repeat_without_length() {
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1440.0, 900.0);
+    for variant in Variant::ALL {
+        let mut shell = demo_shell_in(Settings {
+            panels: moshionly_app::shell::PanelSizes {
+                right: Theme::light().size.panel_min,
+                ..moshionly_app::shell::PanelSizes::default()
+            },
+            ..Settings::default()
+        });
+        shell.inspector_mut().tab = InspectorTab::Animate;
+        let editor = shell.editor_mut();
+        editor.selection.select(moshionly_core::NodeId::from("dot"));
+        let pop = moshionly_core::NodeId::from("dotin");
+        editor
+            .apply(
+                "Length",
+                &[moshionly_core::Edit::set(
+                    pop.clone(),
+                    "end",
+                    serde_json::json!(1400),
+                )],
+            )
+            .expect("the length is set");
+        editor.set_actions([pop]);
+        let (path, image) = snapshot("animate-repeat-no-length", size, variant, move |ui| {
             shell.show(ui);
         });
         assert_rendered(&image, size, variant);
@@ -1263,6 +1542,22 @@ fn viewport() {
                     closing: false,
                 }),
                 editing: None,
+                gradient: Some(GradientHandles {
+                    points: vec![
+                        (
+                            GradientHandle::Start,
+                            egui::pos2(380.0, 230.0),
+                            egui::Color32::from_rgb(0xFF, 0xB5, 0x47),
+                        ),
+                        (
+                            GradientHandle::End,
+                            egui::pos2(800.0, 450.0),
+                            egui::Color32::from_rgb(0x7B, 0x61, 0xFF),
+                        ),
+                    ],
+                    lines: vec![[egui::pos2(380.0, 230.0), egui::pos2(800.0, 450.0)]],
+                    ellipse: Vec::new(),
+                }),
                 paths: vec![(
                     (0..=24)
                         .map(|n| {
@@ -1678,11 +1973,11 @@ fn home_card_menu() {
 /// The demo in a window of `size` that takes clicks and keys, as a
 /// person's would, and renders in `variant`.
 fn interactive(size: egui::Vec2, variant: Variant) -> egui_kittest::Harness<'static, Shell> {
-    interactive_in(size, variant, demo_shell())
+    interactive_with(size, variant, demo_shell())
 }
 
 /// [`interactive`] on `shell`.
-fn interactive_in(
+fn interactive_with(
     size: egui::Vec2,
     variant: Variant,
     shell: Shell,
@@ -1780,4 +2075,636 @@ fn scene_rename() {
         harness.get_by_label("Scene name");
         save_render(&mut harness, "scene-rename", variant);
     }
+}
+/// The demo whose headline is set in `family`, a font nobody has here, and
+/// which draws with `fonts`.
+fn demo_with_a_missing_font(fonts: moshionly_render::FontLibrary) -> Shell {
+    demo_with_a_missing_font_in(fonts, Settings::default())
+}
+
+/// [`demo_with_a_missing_font`] with these settings.
+fn demo_with_a_missing_font_in(fonts: moshionly_render::FontLibrary, settings: Settings) -> Shell {
+    let session = moshionly_agent::SessionHandle::open(DEMO).expect("the demo file opens");
+    let renderer = moshionly_render::Renderer::new(fonts, moshionly_render::AssetLoader::default());
+    let mut shell = Shell::headless(settings, session, renderer);
+    // Two fonts a client might send that this computer does not have.
+    for (id, family, weight) in [
+        ("title", "Brand Serif Display", 700),
+        ("raised", "Brand Script", 400),
+    ] {
+        shell
+            .editor_mut()
+            .apply(
+                "Change font",
+                &[moshionly_core::Edit::set(
+                    id,
+                    "font",
+                    serde_json::json!({ "family": family, "weight": weight }),
+                )],
+            )
+            .expect("the font changes");
+    }
+    shell
+}
+
+/// The Font field's picker, open on the demo's headline with the fonts
+/// installed on this computer, each name drawn in its own typeface. What a
+/// computer has differs, and so does the picture; it shows the layout.
+#[test]
+fn font_picker() {
+    use egui_kittest::kittest::Queryable as _;
+    if !can_render() {
+        return;
+    }
+    for (name, typed, arrows) in [("font-picker", "", 0), ("font-picker-search", "mono", 1)] {
+        for variant in Variant::ALL {
+            let mut shell = demo_shell_in_system_fonts();
+            shell
+                .editor_mut()
+                .selection
+                .select(moshionly_core::NodeId::from("title"));
+            // Fonts picked lately, as far as this computer has them.
+            shell.inspector_mut().set_recent_fonts(
+                ["Helvetica Neue", "Georgia", "Menlo"]
+                    .map(String::from)
+                    .to_vec(),
+            );
+            let mut harness = interactive_with(vec2(1100.0, 760.0), variant, shell);
+            harness.get_by_label("Font: Inter").click();
+            harness.run_steps(6);
+            if !typed.is_empty() {
+                harness.get_by_label("Search fonts").type_text(typed);
+                harness.run_steps(6);
+            }
+            for _ in 0..arrows {
+                harness.key_press(egui::Key::ArrowDown);
+                harness.run_steps(2);
+            }
+            // The names that were on screen have had time to be drawn.
+            harness.run_steps(12);
+            save_render(&mut harness, name, variant);
+        }
+    }
+}
+
+/// The demo with the fonts installed on this computer.
+fn demo_shell_in_system_fonts() -> Shell {
+    let session = moshionly_agent::SessionHandle::open(DEMO).expect("the demo file opens");
+    let renderer = moshionly_render::Renderer::new(
+        moshionly_render::FontLibrary::with_system_fonts(),
+        moshionly_render::AssetLoader::default(),
+    );
+    Shell::headless(Settings::default(), session, renderer)
+}
+
+/// The notice over the canvas when the project uses fonts this computer
+/// lacks, and the dialog it opens, once with one replacement chosen.
+#[test]
+fn missing_fonts() {
+    use egui_kittest::kittest::Queryable as _;
+    if !can_render() {
+        return;
+    }
+    for variant in Variant::ALL {
+        let shell = demo_with_a_missing_font(moshionly_render::FontLibrary::bundled());
+        let mut harness = interactive_with(vec2(1100.0, 720.0), variant, shell);
+        harness.get_by_label("2 fonts are missing");
+        save_render(&mut harness, "missing-fonts-notice", variant);
+
+        // The notice stays out of the way of a scene's name and of the
+        // tool bar in the floating layout and in the least window, too, and
+        // a message stacks above it.
+        for (name, size, layout) in [
+            (
+                "missing-fonts-notice-floating",
+                vec2(1100.0, 720.0),
+                LayoutStyle::Floating,
+            ),
+            (
+                "missing-fonts-notice-least",
+                vec2(960.0, 600.0),
+                LayoutStyle::Docked,
+            ),
+        ] {
+            let settings = Settings {
+                layout,
+                ..Settings::default()
+            };
+            let shell =
+                demo_with_a_missing_font_in(moshionly_render::FontLibrary::bundled(), settings);
+            let mut other = interactive_with(size, variant, shell);
+            other
+                .state_mut()
+                .toast(moshionly_app::widgets::Toast::info("Saved to Documents"));
+            other.run_steps(4);
+            save_render(&mut other, name, variant);
+        }
+
+        harness.get_by_label("Replace fonts…").click();
+        harness.run_steps(4);
+        save_render(&mut harness, "replace-fonts", variant);
+
+        harness
+            .get_by_label_contains("Replacement for Brand Serif Display")
+            .click();
+        harness.run_steps(4);
+        harness.get_by_label("Search fonts").type_text("inter");
+        harness.run_steps(4);
+        harness.key_press(egui::Key::Enter);
+        harness.run_steps(4);
+        save_render(&mut harness, "replace-fonts-chosen", variant);
+    }
+}
+
+/// The picker inside the Replace fonts dialog, with the fonts installed on
+/// this computer.
+#[test]
+fn replace_fonts_picker() {
+    use egui_kittest::kittest::Queryable as _;
+    if !can_render() {
+        return;
+    }
+    for variant in Variant::ALL {
+        let shell = demo_with_a_missing_font(moshionly_render::FontLibrary::with_system_fonts());
+        let mut harness = interactive_with(vec2(1100.0, 900.0), variant, shell);
+        harness.get_by_label("Replace fonts…").click();
+        harness.run_steps(4);
+        harness
+            .get_by_label_contains("Replacement for Brand Script")
+            .click();
+        harness.run_steps(16);
+        save_render(&mut harness, "replace-fonts-picker", variant);
+    }
+}
+
+/// The demo's scene is at the origin; this is where a point of it is on
+/// screen.
+fn on_screen(harness: &egui_kittest::Harness<'_, Shell>, world: egui::Pos2) -> egui::Pos2 {
+    let shell = harness.state();
+    let canvas = shell.canvas_rect().expect("the canvas has been drawn");
+    shell.camera().world_to_screen(canvas, world)
+}
+
+/// A right click at `at`, which opens the canvas menu.
+fn right_click_at(harness: &mut egui_kittest::Harness<'_, Shell>, at: egui::Pos2) {
+    harness.hover_at(at);
+    harness.step();
+    for pressed in [true, false] {
+        harness.event(egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.step();
+    }
+    harness.run_steps(6);
+}
+
+/// Opens a canvas menu as `open` does and writes the menu, cut out of the
+/// window, as `<name>-<variant>.png`. `open` returns labels of lines the cut
+/// must include.
+fn canvas_menu_picture(
+    name: &str,
+    open: impl Fn(&mut egui_kittest::Harness<'static, Shell>) -> Vec<&'static str>,
+) {
+    use egui_kittest::kittest::Queryable as _;
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1440.0, 1100.0);
+    for variant in Variant::ALL {
+        let mut harness = interactive(size, variant);
+        let labels = open(&mut harness);
+        // The cut takes in the nearest of each label: the menu's line.
+        let mut area: Option<egui::Rect> = None;
+        for label in labels {
+            for node in harness.get_all_by_label(label) {
+                let rect = node.rect();
+                area = Some(area.map_or(rect, |sum| sum.union(rect)));
+            }
+        }
+        let area = area.expect("the menu has lines").expand(28.0);
+        let image = harness.render().expect("render snapshot");
+        assert_rendered(&image, size, variant);
+        let ppp = variant.pixels_per_point;
+        let crop = image::imageops::crop_imm(
+            &image,
+            (area.left().max(0.0) * ppp) as u32,
+            (area.top().max(0.0) * ppp) as u32,
+            (area.width().min(size.x - area.left().max(0.0)) * ppp) as u32,
+            (area.height().min(size.y - area.top().max(0.0)) * ppp) as u32,
+        )
+        .to_image();
+        let path = common::output_dir().join(format!("{name}-{}.png", variant.suffix()));
+        crop.save(&path).expect("write snapshot");
+        println!("wrote {}", path.display());
+    }
+}
+
+/// The menu of a right click on a layer, in the Design tab.
+#[test]
+fn canvas_menu_layer() {
+    canvas_menu_picture("canvas-menu-layer", |harness| {
+        let at = on_screen(harness, egui::pos2(400.0, 650.0));
+        right_click_at(harness, at);
+        // The pointer rests away from the menu, so the picture shows it at
+        // rest.
+        harness.hover_at(egui::pos2(4.0, 1090.0));
+        harness.run_steps(4);
+        vec!["Cut", "Rename layer"]
+    });
+}
+
+/// The same menu with the pointer resting on a line that cannot run, which
+/// says why.
+#[test]
+fn canvas_menu_greyed_line() {
+    use egui_kittest::kittest::Queryable as _;
+    canvas_menu_picture("canvas-menu-reason", |harness| {
+        let at = on_screen(harness, egui::pos2(400.0, 650.0));
+        right_click_at(harness, at);
+        let line = harness.get_by_label("Detach instance").rect().center();
+        harness.hover_at(line);
+        harness.run_steps(40);
+        vec!["Send to back", "Select an instance to detach."]
+    });
+}
+
+/// The menu of a right click on a layer in the Animate tab, with the list
+/// of actions to add open beside its Add action line.
+#[test]
+fn canvas_menu_animate() {
+    use egui_kittest::kittest::Queryable as _;
+    canvas_menu_picture("canvas-menu-animate", |harness| {
+        harness.key_press(egui::Key::M);
+        harness.run();
+        harness.state_mut().editor_mut().set_playhead(2000.0);
+        harness.run();
+        let at = on_screen(harness, egui::pos2(400.0, 650.0));
+        right_click_at(harness, at);
+        // The line in the menu, not the button of the same name in the tab.
+        let line = harness
+            .get_all_by_label("Add action")
+            .map(|node| node.rect())
+            .min_by(|a, b| (a.left() - at.x).abs().total_cmp(&(b.left() - at.x).abs()))
+            .expect("Add action is in the menu");
+        harness.hover_at(line.center());
+        harness.run_steps(20);
+        vec!["Cut", "Rename layer", "Fade in", "Hide"]
+    });
+}
+
+/// The menu of a right click on a scene's name.
+#[test]
+fn canvas_menu_scene() {
+    canvas_menu_picture("canvas-menu-scene", |harness| {
+        let corner = {
+            let rect = harness
+                .state()
+                .editor()
+                .artboard_rect(&moshionly_core::NodeId::from("scene"))
+                .unwrap();
+            on_screen(harness, rect.min)
+        };
+        right_click_at(harness, egui::pos2(corner.x + 12.0, corner.y - 11.0));
+        harness.hover_at(egui::pos2(4.0, 1090.0));
+        harness.run_steps(4);
+        vec!["Rename scene", "Delete scene"]
+    });
+}
+
+/// The menu of a right click on the empty canvas.
+#[test]
+fn canvas_menu_empty_canvas() {
+    canvas_menu_picture("canvas-menu-canvas", |harness| {
+        let at = on_screen(harness, egui::pos2(100.0, 100.0));
+        right_click_at(harness, at);
+        harness.hover_at(egui::pos2(4.0, 1090.0));
+        harness.run_steps(4);
+        vec!["Paste here", "Zoom to fit"]
+    });
+}
+
+/// The menu of a right click inside two selected scenes: what takes one
+/// scene is greyed out, and the pointer rests on Export, which says why.
+#[test]
+fn canvas_menu_several_scenes() {
+    use egui_kittest::kittest::Queryable as _;
+    canvas_menu_picture("canvas-menu-several-scenes", |harness| {
+        // A second scene: the first one's copy.
+        let corner = {
+            let rect = harness
+                .state()
+                .editor()
+                .artboard_rect(&moshionly_core::NodeId::from("scene"))
+                .unwrap();
+            on_screen(harness, rect.min)
+        };
+        right_click_at(harness, egui::pos2(corner.x + 12.0, corner.y - 11.0));
+        harness.get_by_label("Duplicate scene").click();
+        harness.run_steps(6);
+        let scenes = harness.state().editor().document().artboards().to_vec();
+        harness
+            .state_mut()
+            .editor_mut()
+            .selection
+            .set(scenes.iter().cloned());
+        harness.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::Num1);
+        harness.run();
+        let inside = {
+            let rect = harness.state().editor().artboard_rect(&scenes[0]).unwrap();
+            on_screen(harness, rect.min + vec2(100.0, 100.0))
+        };
+        right_click_at(harness, inside);
+        let line = harness.get_by_label("Export this scene…").rect().center();
+        harness.hover_at(line);
+        harness.run_steps(40);
+        vec![
+            "Rename scene",
+            "Delete scene",
+            "Select one scene to export.",
+        ]
+    });
+}
+
+/// The Design tab with the row of align buttons at the top, for three layers
+/// of the card, in the whole docked window at the default width of the
+/// right panel and at its narrowest.
+///
+/// Pictures: `design-align-row-{default,min}-<variant>.png`.
+#[test]
+fn design_align_row() {
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1440.0, 900.0);
+    for variant in Variant::ALL {
+        for (name, narrow) in [("default", false), ("min", true)] {
+            let mut shell = demo_shell();
+            shell.editor_mut().selection.set(
+                ["title", "raised", "dot"]
+                    .map(moshionly_core::NodeId::from)
+                    .to_vec(),
+            );
+            let (path, image) = snapshot(
+                &format!("design-align-row-{name}"),
+                size,
+                variant,
+                move |ui| {
+                    if narrow {
+                        shell.panels_mut().right = Theme::of(ui).size.panel_min;
+                    }
+                    shell.show(ui);
+                },
+            );
+            assert_rendered(&image, size, variant);
+            println!("wrote {}", path.display());
+        }
+    }
+}
+
+/// The menu behind the row's last button with one layer selected: what
+/// spaces layers out is greyed out, and the pointer rests on a line that
+/// says why.
+#[test]
+fn design_align_more_menu() {
+    use egui_kittest::kittest::Queryable as _;
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1440.0, 900.0);
+    for variant in Variant::ALL {
+        let mut shell = demo_shell();
+        shell
+            .editor_mut()
+            .selection
+            .select(moshionly_core::NodeId::from("dot"));
+        let mut harness = interactive_with(size, variant, shell);
+        harness.get_by_label("Space out and tidy up").click();
+        harness.run_steps(8);
+        let line = harness
+            .get_by_label("Distribute vertical spacing")
+            .rect()
+            .center();
+        harness.hover_at(line);
+        harness.run_steps(40);
+        let labels = [
+            "Align left",
+            "Space out and tidy up",
+            "Tidy up",
+            "Select three or more layers to space out.",
+        ];
+        let mut area: Option<egui::Rect> = None;
+        for label in labels {
+            for node in harness.get_all_by_label(label) {
+                let rect = node.rect();
+                area = Some(area.map_or(rect, |sum| sum.union(rect)));
+            }
+        }
+        let area = area.expect("the menu has lines").expand(40.0);
+        let image = harness.render().expect("render snapshot");
+        assert_rendered(&image, size, variant);
+        let ppp = variant.pixels_per_point;
+        let crop = image::imageops::crop_imm(
+            &image,
+            (area.left().max(0.0) * ppp) as u32,
+            (area.top().max(0.0) * ppp) as u32,
+            (area.width().min(size.x - area.left().max(0.0)) * ppp) as u32,
+            (area.height().min(size.y - area.top().max(0.0)) * ppp) as u32,
+        )
+        .to_image();
+        let path = common::output_dir().join(format!("design-align-more-{}.png", variant.suffix()));
+        crop.save(&path).expect("write snapshot");
+        println!("wrote {}", path.display());
+    }
+}
+
+/// The menu of a right click on layers with its Arrange list open, three
+/// layers of the card selected, the pointer on a line that says what it
+/// does.
+#[test]
+fn canvas_menu_arrange() {
+    use egui_kittest::kittest::Queryable as _;
+    canvas_menu_picture("canvas-menu-arrange", |harness| {
+        harness.state_mut().editor_mut().selection.set(
+            ["title", "raised", "dot"]
+                .map(moshionly_core::NodeId::from)
+                .to_vec(),
+        );
+        harness.run_steps(4);
+        let on_title = on_screen(harness, egui::pos2(300.0, 425.0));
+        right_click_at(harness, on_title);
+        let arrange = harness.get_by_label("Arrange").rect().center();
+        harness.hover_at(arrange);
+        harness.run_steps(12);
+        // The line in the menu, not the button of the same name in the tab.
+        let line = harness
+            .get_all_by_label("Distribute horizontal spacing")
+            .next()
+            .expect("the list is open")
+            .rect()
+            .center();
+        harness.hover_at(line);
+        harness.run_steps(40);
+        vec![
+            "Cut",
+            "Rename layer",
+            "Tidy up",
+            "Make the gaps between the layers equal, from left to right. The outer two stay put.",
+        ]
+    });
+}
+
+/// The main menu on its Arrange page, three layers of the card selected,
+/// the pointer on the longest line: the lines of the page are as wide as
+/// each other, so the hover colour and the column of shortcuts end at the
+/// same edge.
+#[test]
+fn main_menu_arrange() {
+    use egui_kittest::kittest::Queryable as _;
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1440.0, 900.0);
+    for variant in Variant::ALL {
+        let mut shell = demo_shell();
+        shell.editor_mut().selection.set(
+            ["title", "raised", "dot"]
+                .map(moshionly_core::NodeId::from)
+                .to_vec(),
+        );
+        let mut harness = interactive_with(size, variant, shell);
+        harness.get_by_label_contains("Main menu:").click();
+        harness.run_steps(6);
+        let arrange = harness.get_by_label("Arrange").rect().center();
+        harness.hover_at(arrange);
+        harness.run_steps(6);
+        // The line in the menu, not the button of the same name in the tab.
+        let nearest = |harness: &egui_kittest::Harness<'_, Shell>, label: &str| {
+            harness
+                .get_all_by_label(label)
+                .min_by(|a, b| {
+                    let distance =
+                        |node: &egui_kittest::Node<'_>| node.rect().center().distance(arrange);
+                    distance(a).total_cmp(&distance(b))
+                })
+                .unwrap_or_else(|| panic!("no line called {label}"))
+                .rect()
+        };
+        // The pointer rests on the line for a moment, not long enough for
+        // its tooltip, which would cover the lines under it.
+        let line = nearest(&harness, "Distribute horizontal spacing").center();
+        harness.hover_at(line);
+        harness.run_steps(6);
+        let mut area = nearest(&harness, "File")
+            .union(nearest(&harness, "Tools"))
+            .union(nearest(&harness, "Align left"))
+            .union(nearest(&harness, "Tidy up"))
+            .expand(28.0);
+        // The menu is as tall as its longest page.
+        area.max.y += 160.0;
+        let image = harness.render().expect("render snapshot");
+        assert_rendered(&image, size, variant);
+        let ppp = variant.pixels_per_point;
+        let crop = image::imageops::crop_imm(
+            &image,
+            (area.left().max(0.0) * ppp) as u32,
+            (area.top().max(0.0) * ppp) as u32,
+            (area.width().min(size.x - area.left().max(0.0)) * ppp) as u32,
+            (area.height().min(size.y - area.top().max(0.0)) * ppp) as u32,
+        )
+        .to_image();
+        let path = common::output_dir().join(format!("main-menu-arrange-{}.png", variant.suffix()));
+        crop.save(&path).expect("write snapshot");
+        println!("wrote {}", path.display());
+    }
+}
+
+/// The layers panel after Use as mask on the demo's accent bar, which masks
+/// the layers above it in the card: the mask group is open, and the bar at
+/// its foot has the mask icon. Then the menu of a right click on the group's
+/// row, with Use as mask and Remove mask.
+///
+/// Pictures: `mask-layers-panel-<variant>.png`, `mask-layers-menu-<variant>.png`.
+#[test]
+fn mask_in_the_layers_panel() {
+    use egui_kittest::kittest::Queryable as _;
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1440.0, 900.0);
+    for variant in Variant::ALL {
+        let mut harness = interactive(size, variant);
+        harness
+            .state_mut()
+            .editor_mut()
+            .selection
+            .select(moshionly_core::NodeId::from("accent"));
+        harness.run_steps(4);
+        let shortcut = moshionly_app::commands::CommandId::UseAsMask
+            .shortcut()
+            .expect("it has a shortcut");
+        harness.key_press_modifiers(shortcut.modifiers, shortcut.logical_key);
+        harness.run_steps(6);
+        // The mask itself selected, as a click on its row would.
+        harness
+            .state_mut()
+            .editor_mut()
+            .selection
+            .select(moshionly_core::NodeId::from("accent"));
+        harness.run_steps(6);
+
+        // The rows of the layers panel, not the timeline's of the same names.
+        let row = |harness: &egui_kittest::Harness<'_, Shell>, label: &str| {
+            harness
+                .get_all_by_role_and_label(egui::accesskit::Role::ListItem, label)
+                .map(|node| node.rect())
+                .min_by(|a, b| a.top().total_cmp(&b.top()))
+                .unwrap_or_else(|| panic!("no row called {label}"))
+        };
+        let panel = row(&harness, "Launch day")
+            .union(row(&harness, "Accent"))
+            .expand2(vec2(12.0, 28.0));
+        save_crop(&mut harness, panel, size, variant, "mask-layers-panel");
+
+        let group = row(&harness, "Mask group").center();
+        right_click_at(&mut harness, group);
+        // From the group's row to the menu's last line, Delete, with room
+        // below it for the menu's bottom edge.
+        let menu = harness
+            .get_by_label("Remove mask")
+            .rect()
+            .union(harness.get_by_label("Duplicate").rect())
+            .union(harness.get_by_label("Send to back").rect())
+            .union(harness.get_by_label("Delete").rect())
+            .union(row(&harness, "Mask group"))
+            .expand(28.0);
+        save_crop(&mut harness, menu, size, variant, "mask-layers-menu");
+    }
+}
+
+/// Writes `area` of the window, rendered as `variant`, as
+/// `<name>-<variant>.png`.
+fn save_crop(
+    harness: &mut egui_kittest::Harness<'_, Shell>,
+    area: egui::Rect,
+    size: egui::Vec2,
+    variant: Variant,
+    name: &str,
+) {
+    let image = harness.render().expect("render snapshot");
+    assert_rendered(&image, size, variant);
+    let ppp = variant.pixels_per_point;
+    let crop = image::imageops::crop_imm(
+        &image,
+        (area.left().max(0.0) * ppp) as u32,
+        (area.top().max(0.0) * ppp) as u32,
+        (area.width().min(size.x - area.left().max(0.0)) * ppp) as u32,
+        (area.height().min(size.y - area.top().max(0.0)) * ppp) as u32,
+    )
+    .to_image();
+    let path = common::output_dir().join(format!("{name}-{}.png", variant.suffix()));
+    crop.save(&path).expect("write snapshot");
+    println!("wrote {}", path.display());
 }

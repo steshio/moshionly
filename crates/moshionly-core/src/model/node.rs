@@ -576,6 +576,19 @@ impl NodeData {
         }
     }
 
+    /// Whether an animation or an audio item is running at `time_ms`. A
+    /// repeating animation runs during each of its plays and not between
+    /// them. Instants run only at their moment. `false` for layers and
+    /// animation groups.
+    pub fn runs_at(&self, time_ms: f64) -> bool {
+        match self.timing() {
+            Some(timing) => timing.runs_at(time_ms),
+            None => self
+                .span()
+                .is_some_and(|(start, end)| start <= time_ms && time_ms <= end),
+        }
+    }
+
     /// When a video layer or an audio item plays, from where in its file,
     /// and how loud. `None` for every other node.
     pub fn clip(&self) -> Option<&ClipTiming> {
@@ -794,7 +807,7 @@ impl Node {
 mod tests {
     use super::*;
     use crate::color::Color;
-    use crate::model::{AutoSize, TextAlign};
+    use crate::model::{AutoSize, Repeat, TextAlign};
     use serde_json::json;
 
     #[test]
@@ -1023,13 +1036,59 @@ mod tests {
         );
     }
 
+    #[test]
+    fn repeat_settings_are_read_and_only_written_when_they_are_set() {
+        let read = |extra: Value| {
+            let mut fields = json!({
+                "id": "mv", "parent": "ab12", "index": "a0", "type": "move",
+                "target": "cd34", "start": 100, "end": 600
+            });
+            fields
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            Node::from_value(fields).unwrap()
+        };
+        // Old files have none of them: the action plays once.
+        let plain = read(json!({}));
+        let timing = plain.data.timing().unwrap();
+        assert_eq!(timing.repeat, Repeat::Times(1));
+        assert!(!timing.alternate && timing.repeat_gap == 0.0 && timing.cycles().is_none());
+        assert_eq!(timing.last_end(), Some(600.0));
+        assert!(plain.to_value().get("repeat").is_none());
+        assert!(plain.to_value().get("alternate").is_none());
+        assert!(plain.to_value().get("repeat_gap").is_none());
+
+        let three = read(json!({ "repeat": 3, "alternate": true, "repeat_gap": 100 }));
+        let timing = three.data.timing().unwrap();
+        assert_eq!(timing.repeat, Repeat::Times(3));
+        // Three plays of 500 ms with two pauses of 100 ms.
+        assert_eq!(timing.last_end(), Some(100.0 + 3.0 * 500.0 + 2.0 * 100.0));
+        assert_eq!(three.to_value()["repeat"], json!(3));
+        assert_eq!(three.to_value()["alternate"], json!(true));
+        assert_eq!(three.to_value()["repeat_gap"], json!(100));
+
+        let forever = read(json!({ "repeat": "forever" }));
+        assert_eq!(forever.data.timing().unwrap().last_end(), None);
+        assert_eq!(forever.to_value()["repeat"], json!("forever"));
+        assert!(forever.data.runs_at(1_000_000.0 + 150.0));
+        // Something that is not a count is refused with a message.
+        let wrong = Node::from_value(json!({
+            "id": "mv", "parent": "ab12", "index": "a0", "type": "move",
+            "target": "cd34", "start": 100, "end": 600, "repeat": "often"
+        }))
+        .unwrap_err();
+        assert!(wrong.to_string().contains("forever"), "{wrong}");
+    }
+
     /// One example of every animation type with non-default settings.
     fn animation_examples() -> Vec<Value> {
         let gradient = json!({ "type": "linear_gradient", "stops": [
             { "offset": 0, "color": "#FF0000" }, { "offset": 1, "color": "#0000FF" } ] });
         vec![
             json!({ "type": "move", "from": { "x": -200 }, "to": { "y": 40 } }),
-            json!({ "type": "rotate", "from": -90, "to": 180 }),
+            json!({ "type": "rotate", "from": -90, "to": 180, "repeat": "forever", "alternate": true,
+                    "repeat_gap": 250 }),
             json!({ "type": "scale", "from": 0, "to": 1.2 }),
             json!({ "type": "opacity", "from": 0, "to": 80 }),
             json!({ "type": "resize", "from": { "width": 10 }, "to": { "width": 300, "height": 50 },
@@ -1045,7 +1104,7 @@ mod tests {
             json!({ "type": "show" }),
             json!({ "type": "hide", "name": "Cut" }),
             json!({ "type": "fade_in" }),
-            json!({ "type": "fade_out", "easing": { "type": "linear" } }),
+            json!({ "type": "fade_out", "easing": { "type": "linear" }, "repeat": 3 }),
             json!({ "type": "slide_in", "direction": "left", "distance": 240, "fade": false }),
             json!({ "type": "slide_out", "direction": "down" }),
             json!({ "type": "grow_in", "scale": 0.2 }),

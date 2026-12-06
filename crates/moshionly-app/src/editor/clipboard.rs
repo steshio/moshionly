@@ -442,6 +442,32 @@ mod tests {
     }
 
     #[test]
+    fn a_pasted_animation_keeps_its_repeat_settings() {
+        let mut doc = document();
+        doc.apply(&[Edit::update(
+            NodeId::from("fade"),
+            [
+                ("repeat", serde_json::json!("forever")),
+                ("alternate", serde_json::json!(true)),
+                ("repeat_gap", serde_json::json!(200)),
+            ],
+        )])
+        .unwrap();
+        let nodes = read(&copy(&doc, &[NodeId::from("card")], None).unwrap())
+            .unwrap()
+            .nodes;
+        let (edits, roots) = paste(&doc, &nodes, Some(&NodeId::from("ab")), &Place::Last).unwrap();
+        doc.apply(&edits).unwrap();
+        let pasted = doc.animations_targeting(&roots[0])[0]
+            .data
+            .timing()
+            .unwrap();
+        assert_eq!(pasted.repeat, moshionly_core::model::Repeat::Forever);
+        assert!(pasted.alternate);
+        assert_eq!(pasted.repeat_gap, 200.0);
+    }
+
+    #[test]
     fn layers_paste_into_another_document_and_artboards_beside_the_others() {
         let source = document();
         let mut target = io::parse(

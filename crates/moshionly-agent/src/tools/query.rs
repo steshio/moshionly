@@ -250,11 +250,15 @@ impl Filter {
             return false;
         }
         if let Some((from, to)) = self.time {
-            let overlaps = node
-                .data
-                .span()
-                .or_else(|| node.data.clip().map(|clip| (clip.start, clip.end)))
-                .is_some_and(|(start, end)| start <= to && end >= from);
+            // A repeating animation runs until its last play, or for ever.
+            let span = match node.data.timing() {
+                Some(timing) => Some((timing.start, timing.last_end().unwrap_or(f64::INFINITY))),
+                None => node
+                    .data
+                    .span()
+                    .or_else(|| node.data.clip().map(|clip| (clip.start, clip.end))),
+            };
+            let overlaps = span.is_some_and(|(start, end)| start <= to && end >= from);
             if !overlaps {
                 return false;
             }
@@ -620,6 +624,38 @@ mod tests {
             json!({ "time_from": 900, "time_to": 100 }),
         );
         assert!(error.contains("is after \"time_to\""), "{error}");
+    }
+
+    #[test]
+    fn a_time_range_finds_repeating_animations_until_their_last_play() {
+        use crate::host::Host;
+        use crate::session::{Session, SessionHandle};
+        use crate::tools::Tools;
+        let document = moshionly_core::io::parse(
+            r##"{"format":"moshionly","version":5,"name":"Loops","nodes":[
+            {"id":"ab","parent":null,"index":"a0","type":"artboard","width":400,"height":300},
+            {"id":"r","parent":"ab","index":"a0","type":"rect"},
+            {"id":"thrice","parent":"ab","index":"a0","type":"rotate","target":"r","start":0,
+             "end":1000,"to":90,"repeat":3},
+            {"id":"always","parent":"ab","index":"a1","type":"blur","target":"r","start":200,
+             "end":400,"to":4,"repeat":"forever"},
+            {"id":"once","parent":"ab","index":"a2","type":"opacity","target":"r","start":0,
+             "end":1000,"to":50}
+            ]}"##,
+        )
+        .unwrap();
+        let tools = Tools::new(SessionHandle::new(Session::new(document)), Host::new());
+        let at = |from: i64, to: i64| {
+            call(
+                &tools,
+                "query_nodes",
+                json!({ "time_from": from, "time_to": to, "family": "animation" }),
+            )
+        };
+        assert_eq!(ids(&at(2500, 2600)), ["thrice", "always"]);
+        assert_eq!(ids(&at(3500, 3600)), ["always"]);
+        assert_eq!(ids(&at(900_000, 900_100)), ["always"]);
+        assert_eq!(ids(&at(1500, 1600)), ["thrice", "always"]);
     }
 
     #[test]

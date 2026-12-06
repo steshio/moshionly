@@ -800,6 +800,42 @@ fn a_mask_group_masks_with_its_first_child() {
     assert!(at(&document, 1000.0).nodes.is_empty());
 }
 
+#[test]
+fn a_mask_made_by_grouping_is_the_backmost_layer_and_a_move_on_it_moves_the_window() {
+    let mut document = document(json!([
+        { "id": "bar", "type": "rect", "x": 0, "y": 100, "width": 50, "height": 40 },
+        { "id": "title", "type": "rect", "x": 100, "y": 100, "width": 200, "height": 40 },
+        { "id": "slide", "type": "move", "target": "bar", "start": 0, "end": 1000,
+          "to": { "x": 200 }, "easing": linear() }
+    ]));
+    // Listed front first: the layer behind is the mask whatever the order of
+    // the selection.
+    let (group, edits) = crate::build::group(
+        &document,
+        &[id("title"), id("bar")],
+        crate::build::GroupKind::Mask,
+    )
+    .unwrap();
+    document.apply(&edits).unwrap();
+    let scene = at(&document, 0.0);
+    let shown = node(&scene, group.as_str());
+    assert_eq!(shown.mask.as_deref().map(|mask| &mask.id), Some(&id("bar")));
+    let children: Vec<&str> = shown.children().iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(children, ["title"]);
+    // The animation on the mask layer slides the window; the title stays.
+    let window = |time: f64| {
+        let scene = at(&document, time);
+        let shown = node(&scene, group.as_str());
+        let corner = |node: &SceneNode| node.transform.apply(Point::ZERO).x;
+        (
+            corner(shown.mask.as_deref().unwrap()),
+            corner(&shown.children()[0]),
+        )
+    };
+    assert!(close(window(1000.0).0 - window(0.0).0, 200.0));
+    assert!(close(window(1000.0).1, window(0.0).1));
+}
+
 fn text_node(extra: Value) -> Document {
     let mut text = json!({
         "id": "t", "type": "text", "content": "Hello\nworld!", "x": 100, "y": 50, "width": 200, "height": 80,
@@ -1752,3 +1788,4 @@ fn an_artboards_guides_change_nothing_in_its_scene() {
 
 mod components;
 mod media;
+mod repeat;

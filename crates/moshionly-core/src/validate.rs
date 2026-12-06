@@ -22,7 +22,8 @@ use crate::index;
 use crate::model::{
     BlendMode, ClipTiming, CornerRadius, DirectionalBlur, DirectionalBlurChange, Family, Glow,
     GlowChange, Gradient, Guide, LayerProps, MAX_GUIDES, Node, NodeData, NodeType, Noise,
-    NoiseChange, Paint, PathData, Shadow, ShadowChange, SizeChange, Stroke, StrokeChange, Timing,
+    NoiseChange, Paint, PathData, Repeat, Shadow, ShadowChange, SizeChange, Stroke, StrokeChange,
+    Timing,
 };
 
 /// What kind of rule a [`Problem`] is about.
@@ -543,7 +544,22 @@ impl Values<'_> {
                 ),
             ));
         }
+        self.repeat(timing)?;
         self.easing(&timing.easing)
+    }
+
+    /// The repeat settings of an animation: at least one play, and a pause
+    /// that is not negative.
+    fn repeat(&self, timing: &Timing) -> Result<(), Problem> {
+        if timing.repeat == Repeat::Times(0) {
+            return Err(self.fail(
+                "repeat",
+                "is 0, but an action plays at least once; use 1 for once, a larger number for \
+                 more, or \"forever\""
+                    .into(),
+            ));
+        }
+        self.not_negative("repeat_gap", timing.repeat_gap)
     }
 
     /// The `source` of a video or an audio item: a file path. Media files
@@ -1306,6 +1322,8 @@ mod tests {
             (json!({ "type": "grow_in", "scale": -1 }), "scale"),
             (json!({ "type": "blur_out", "blur": -1 }), "blur"),
             (json!({ "type": "text_in", "stagger": -1 }), "stagger"),
+            (json!({ "type": "fade_in", "repeat": 0 }), "repeat"),
+            (json!({ "type": "move", "repeat_gap": -10 }), "repeat_gap"),
         ];
         for (fields, field) in cases {
             let problem = animation(fields.clone());
@@ -1313,6 +1331,13 @@ mod tests {
         }
         let backwards = animation(json!({ "type": "move", "end": 50 }));
         assert!(backwards.message.contains("at least 100"), "{backwards}");
+        let never = animation(json!({ "type": "move", "repeat": 0 }));
+        assert!(never.message.contains("plays at least once"), "{never}");
+        for fine in [json!(1), json!(8), json!("forever")] {
+            let fields =
+                json!({ "type": "move", "target": "x", "start": 0, "end": 10, "repeat": fine });
+            assert!(check_values(&node(fields)).is_ok());
+        }
     }
 
     #[test]
