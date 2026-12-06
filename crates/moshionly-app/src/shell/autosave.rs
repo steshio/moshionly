@@ -471,7 +471,7 @@ impl Shell {
     }
 
     /// Closes the question without an answer: nothing is thrown away, and
-    /// the person is told how to be asked again (Home has no File menu).
+    /// the person is told how to be asked again (Home has no Actions panel).
     fn recover_later(&mut self) {
         self.autosave.later = true;
         let way = if self.home.showing {
@@ -620,7 +620,7 @@ impl Shell {
             Some(false) => self.discard_recovery(),
             // Closed without an answer (Escape, the close button): nothing
             // is thrown away. The work stays where it is, to be asked about
-            // from the File menu, and at the next launch.
+            // from File in the Actions panel, and at the next launch.
             None if shown.close_requested => self.recover_later(),
             None => {}
         }

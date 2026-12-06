@@ -793,7 +793,7 @@ fn closing_the_question_decides_nothing_and_it_is_asked_again_at_the_next_launch
         harness
             .query_by_label_contains("open a project, then choose File, Recover unsaved changes")
             .is_some(),
-        "Home has no File menu: the person is told to open a project first"
+        "Home has no Actions panel: the person is told to open a project first"
     );
     assert_eq!(harness.state().recovery_offers(), 1, "and kept");
     assert_eq!(desk.copies().len(), 1, "nothing was thrown away");

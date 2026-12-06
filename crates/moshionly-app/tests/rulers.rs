@@ -179,7 +179,7 @@ fn show_guides_reads_as_the_key_it_is() {
     );
 }
 
-/// Opens the main menu on its View commands, and says whether the check
+/// Opens the Actions panel (⌘P) on its View commands, and says whether the check
 /// marks of Show rulers, Show guides and Lock guides are on.
 fn view_checks(harness: &mut Harness<'_, Shell>) -> [bool; 3] {
     if harness.query_by_label("Show rulers").is_none() {

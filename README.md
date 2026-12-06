@@ -46,7 +46,7 @@ Signed releases are not published yet. Until they are, a `.dmg` someone shares w
 
 Moshionly runs on Macs with Apple silicon (M1 and later). It is built for macOS 11 or later and tested on the latest macOS. Intel Macs are not supported (macOS 27 itself runs only on Apple silicon).
 
-Double-clicking a `.moshi` file does not open it in Moshionly yet: open projects from Home or the File menu.
+Double-clicking a `.moshi` file does not open it in Moshionly yet: open projects from Home, or from File, Open… in the Actions panel (⌘P).
 
 The `moshionly` command line comes inside the app, for agents and scripts:
 
