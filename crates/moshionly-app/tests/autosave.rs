@@ -11,7 +11,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use egui::{Key, Modifiers, vec2};
-use egui_kittest::{Harness, kittest::Queryable as _};
+use egui_kittest::{
+    Harness,
+    kittest::{NodeT as _, Queryable as _},
+};
 use moshionly_agent::Origin;
 use moshionly_app::{
     home::Desktop,
@@ -713,22 +716,44 @@ fn discard_throws_the_work_away_for_good() {
     assert_eq!(harness.state().recovery_offers(), 0, "asked once");
 }
 
-#[test]
-fn closing_the_question_decides_nothing_and_it_is_asked_again_at_the_next_launch() {
-    let desk = Desk::new("later");
+/// A click at `at`, on whatever is there.
+fn click_at(harness: &mut Harness<'_, Shell>, at: egui::Pos2) {
+    harness.hover_at(at);
+    harness.step();
+    for pressed in [true, false] {
+        harness.event(egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+        harness.step();
+    }
+    harness.run_steps(3);
+}
+
+/// A desk where an earlier run crashed with unsaved work on `Teaser`.
+fn crashed_on_teaser(name: &str) -> (Desk, PathBuf) {
+    let desk = Desk::new(name);
     let teaser = desk.project("Teaser");
     let mut harness = started(&desk, Some(&teaser));
     change(&mut harness, "#336699");
     pass(&desk, &mut harness, 3.0);
     drop(harness);
+    (desk, teaser)
+}
 
-    // Escape, the close button and a click beside the question are the same.
+#[test]
+fn closing_the_question_decides_nothing_and_it_is_asked_again_at_the_next_launch() {
+    let (desk, _teaser) = crashed_on_teaser("later");
+
+    // Escape and the close button are the same: not now.
     let mut harness = started(&desk, None);
     assert!(harness.query_by_label("Recover").is_some());
     harness.key_press(Key::Escape);
     harness.run_steps(3);
-    assert_eq!(harness.state().recovery_offers(), 0);
-    assert!(harness.query_by_label("Recover").is_none());
+    assert!(harness.query_by_label("Recover").is_none(), "put off");
+    assert_eq!(harness.state().recovery_offers(), 1, "and kept");
     assert_eq!(desk.copies().len(), 1, "nothing was thrown away");
     drop(harness);
 
@@ -736,8 +761,102 @@ fn closing_the_question_decides_nothing_and_it_is_asked_again_at_the_next_launch
     assert_eq!(harness.state().recovery_offers(), 1, "asked again");
     harness.get_by_label("Close").click();
     harness.run_steps(3);
-    assert_eq!(harness.state().recovery_offers(), 0);
+    assert!(harness.query_by_label("Recover").is_none());
+    assert_eq!(harness.state().recovery_offers(), 1);
     assert_eq!(desk.copies().len(), 1);
+}
+
+#[test]
+fn a_click_beside_the_question_is_not_an_answer_and_does_not_close_it() {
+    let (desk, _teaser) = crashed_on_teaser("stray-click");
+    let mut harness = started(&desk, None);
+    assert!(harness.query_by_label("Recover").is_some());
+
+    // Beside the question: on the dimmed window around it.
+    for spot in [egui::pos2(40.0, 40.0), egui::pos2(1400.0, 860.0)] {
+        click_at(&mut harness, spot);
+        assert!(
+            harness.query_by_label("Recover").is_some(),
+            "still asking after a click at {spot:?}"
+        );
+        assert_eq!(harness.state().recovery_offers(), 1);
+    }
+    assert!(
+        harness.state().is_home_showing(),
+        "and nothing behind it was hit"
+    );
+    assert_eq!(desk.copies().len(), 1, "nothing was thrown away");
+}
+
+#[test]
+fn after_closing_the_question_file_recover_unsaved_changes_asks_again() {
+    let (desk, _teaser) = crashed_on_teaser("way-back");
+    let launch = desk.project("Launch");
+    let mut harness = started(&desk, Some(&launch));
+    assert!(harness.query_by_label("Recover").is_some());
+    harness.key_press(Key::Escape);
+    harness.run_steps(3);
+    assert!(harness.query_by_label("Recover").is_none());
+    assert!(
+        harness
+            .query_by_label_contains("To be asked again, choose File, Recover unsaved changes")
+            .is_some(),
+        "the person is told the way back"
+    );
+
+    harness.get_by_label("Main menu: Launch").click();
+    harness.run_steps(3);
+    harness.get_by_label("Recover unsaved changes…").click();
+    harness.run_steps(3);
+    assert!(harness.query_by_label("Recover").is_some(), "asked again");
+    assert!(harness.query_by_label_contains("“Teaser”").is_some());
+    harness.get_by_label("Recover").click();
+    harness.run_steps(3);
+    assert_eq!(harness.state().recovery_offers(), 0);
+    assert!(harness.state().editor().has_unsaved_changes());
+}
+
+#[test]
+fn the_file_menu_has_nothing_to_recover_when_nothing_waits() {
+    let desk = Desk::new("nothing-waits");
+    let teaser = desk.project("Teaser");
+    let mut harness = started(&desk, Some(&teaser));
+    harness.get_by_label("Main menu: Teaser").click();
+    harness.run_steps(3);
+    let item = harness.get_by_label("Recover unsaved changes…");
+    assert!(item.accesskit_node().is_disabled());
+}
+
+#[test]
+fn saving_the_project_a_closed_question_is_about_asks_again_first() {
+    let (desk, teaser) = crashed_on_teaser("save-asks");
+    let launch = desk.project("Launch");
+    let mut harness = started(&desk, None);
+    harness.key_press(Key::Escape);
+    harness.run_steps(3);
+    assert!(harness.query_by_label("Recover").is_none());
+
+    // Another project saved: the work on Teaser is not in the way.
+    harness.state_mut().open_path(&launch);
+    change(&mut harness, "#990033");
+    key(&mut harness, Modifiers::COMMAND, Key::S);
+    assert!(read(&launch).contains("990033"));
+    assert!(harness.query_by_label("Recover").is_none(), "not asked");
+    assert_eq!(harness.state().recovery_offers(), 1);
+
+    // Teaser itself saved: its copy would be older than the file, and gone
+    // at the next launch without anyone having decided. Asked now.
+    harness.state_mut().open_path(&teaser);
+    change(&mut harness, "#112233");
+    assert!(
+        harness.query_by_label("Recover").is_none(),
+        "unsaved work first"
+    );
+    key(&mut harness, Modifiers::COMMAND, Key::S);
+    assert!(read(&teaser).contains("112233"));
+    assert!(harness.query_by_label("Recover").is_some(), "asked first");
+    assert!(harness.query_by_label_contains("“Teaser”").is_some());
+    assert_eq!(harness.state().recovery_offers(), 1);
 }
 
 #[test]

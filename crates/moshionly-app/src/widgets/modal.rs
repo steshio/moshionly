@@ -25,6 +25,7 @@ pub struct ModalFrame<'a> {
     title: &'a str,
     width: f32,
     id: Id,
+    backdrop_closes: bool,
 }
 
 /// What a [`ModalFrame`] reports back.
@@ -32,7 +33,8 @@ pub struct ModalFrameResponse<R> {
     /// What the body closure returned.
     pub inner: R,
     /// True when the user asked to close the dialog: the close button, a
-    /// click on the backdrop or Escape.
+    /// click on the backdrop (unless [`ModalFrame::backdrop_closes`] turned
+    /// that off) or Escape.
     pub close_requested: bool,
 }
 
@@ -43,7 +45,16 @@ impl<'a> ModalFrame<'a> {
             title,
             width: 400.0,
             id: Id::unique(("moshionly-modal", title)),
+            backdrop_closes: true,
         }
+    }
+
+    /// Whether a click beside the dialog closes it, as it does by default.
+    /// Turn it off for a question a stray click must not wave away; the
+    /// close button and Escape still close it.
+    pub fn backdrop_closes(mut self, closes: bool) -> Self {
+        self.backdrop_closes = closes;
+        self
     }
 
     /// The width of the dialog's body.
@@ -102,8 +113,11 @@ impl<'a> ModalFrame<'a> {
                     .inner
             });
 
+        // Read before `should_close`, which may take Escape.
+        let stray_click = response.backdrop_response.clicked();
+        let closed = response.should_close() && (self.backdrop_closes || !stray_click);
         ModalFrameResponse {
-            close_requested: close_clicked || response.should_close(),
+            close_requested: close_clicked || closed,
             inner: response.inner,
         }
     }

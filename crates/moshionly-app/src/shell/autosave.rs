@@ -131,6 +131,13 @@ pub(super) struct Autosave {
     /// Work from runs that did not end normally, the next one to be asked
     /// about first.
     offers: VecDeque<Leftover>,
+    /// The question was closed without an answer. The work stays in
+    /// `offers`, untouched, until File, Recover unsaved changes… asks
+    /// again, or the project it is of is saved (which would make the copy
+    /// no use at the next launch).
+    later: bool,
+    /// The window held unsaved changes the last time it was looked at.
+    was_unsaved: bool,
     /// Work just recovered, whose old copy is kept until this run's copy
     /// of it is on disk, or the work is saved: a crash right after
     /// recovering loses nothing, with autosave on or off.
@@ -148,6 +155,8 @@ impl Autosave {
             stale: false,
             failing: false,
             offers: VecDeque::new(),
+            later: false,
+            was_unsaved: false,
             recovered: None,
         }
     }
@@ -172,6 +181,7 @@ impl Shell {
             Ok((recovery, found)) => {
                 state.recovery = Some(recovery);
                 state.offers = found.into();
+                state.later = false;
             }
             Err(why) => self.toasts.push(Toast::warning(format!(
                 "Autosave can’t start, so changes won’t be kept if Moshionly closes \
@@ -258,6 +268,7 @@ impl Shell {
             .editor
             .session()
             .read(|s| (s.revision(), s.has_unsaved_changes(), s.in_gesture()));
+        self.ask_again_if_saved(unsaved);
         // The copy keeps unsaved work safe: with nothing unsaved, or the
         // person having switched it off, there is nothing to keep.
         if !(unsaved && self.settings.autosave) {
@@ -287,6 +298,29 @@ impl Shell {
             ctx.request_repaint_after(GESTURE_POLL);
         } else {
             self.start_copy(ctx, now);
+        }
+    }
+
+    /// Work was just saved while a closed question waits about the very
+    /// project that was saved: the copy is about to be of no use (it is
+    /// older than the file), so the question comes back now.
+    fn ask_again_if_saved(&mut self, unsaved: bool) {
+        let state = &mut self.autosave;
+        let saved_now = std::mem::replace(&mut state.was_unsaved, unsaved) && !unsaved;
+        if !(saved_now && state.later) {
+            return;
+        }
+        let path = self
+            .editor
+            .session()
+            .read(|s| s.path().map(ToOwned::to_owned));
+        if path.is_some()
+            && state
+                .offers
+                .iter()
+                .any(|offer| offer.project.as_deref() == path.as_deref())
+        {
+            state.later = false;
         }
     }
 
@@ -428,7 +462,35 @@ impl Shell {
     /// waits while the window holds unsaved changes, such as work just
     /// recovered, so that answering it can never replace them.
     pub(super) fn is_recovery_asking(&self) -> bool {
-        !self.autosave.offers.is_empty() && !self.editor.has_unsaved_changes()
+        !self.autosave.offers.is_empty()
+            && !self.autosave.later
+            && !self.editor.has_unsaved_changes()
+    }
+
+    /// Closes the question without an answer: nothing is thrown away, and
+    /// the person is told how to be asked again.
+    fn recover_later(&mut self) {
+        self.autosave.later = true;
+        self.toasts.push(Toast::info(
+            "The unsaved changes are kept. To be asked again, choose File, Recover unsaved \
+             changes…",
+        ));
+    }
+
+    /// File, Recover unsaved changes…: asks again about work kept from an
+    /// earlier run, after the question was closed. While the window holds
+    /// unsaved changes the question waits for them, as it always does.
+    pub fn ask_recovery_again(&mut self) {
+        if self.autosave.offers.is_empty() {
+            return;
+        }
+        self.autosave.later = false;
+        if self.editor.has_unsaved_changes() {
+            self.toasts.push(Toast::info(
+                "Save the changes in this window first. Then Moshionly asks about the work it \
+                 kept.",
+            ));
+        }
     }
 
     /// Answers the question with Recover: the work takes the place of the
@@ -502,8 +564,11 @@ impl Shell {
         let ago = ago.trim_start_matches("Edited ");
         let waiting = self.autosave.offers.len() - 1;
         let mut answer = None;
+        // A click beside it is not an answer: only the close button and
+        // Escape put it off.
         let shown = ModalFrame::new("Recover unsaved changes")
             .width(420.0)
+            .backdrop_closes(false)
             .show(ctx, |ui| {
                 ui.label(
                     RichText::new(format!(
@@ -534,9 +599,9 @@ impl Shell {
             Some(true) => self.recover(),
             Some(false) => self.discard_recovery(),
             // Closed without an answer (Escape, the close button): nothing
-            // is thrown away. The work stays where it is and is asked
-            // about again at the next launch.
-            None if shown.close_requested => self.autosave.offers.clear(),
+            // is thrown away. The work stays where it is, to be asked about
+            // from the File menu, and at the next launch.
+            None if shown.close_requested => self.recover_later(),
             None => {}
         }
     }

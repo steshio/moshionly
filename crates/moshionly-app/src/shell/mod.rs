@@ -296,6 +296,11 @@ impl Shell {
             CommandId::ImportMedia,
             Some(crate::media::FFMPEG_NEEDED.to_owned()),
         );
+        // Shown while no work from an earlier run waits for an answer.
+        commands.set_disabled_reason(
+            CommandId::RecoverUnsaved,
+            Some("No unsaved changes are waiting from an earlier run.".to_owned()),
+        );
         let home = projects::HomeState::new(renderer.fonts().clone());
         Self {
             settings,
@@ -1411,6 +1416,8 @@ impl Shell {
                 .to_owned(),
             ),
         );
+        self.commands
+            .set_enabled(CommandId::RecoverUnsaved, self.recovery_offers() > 0);
         self.commands.set_enabled(CommandId::Undo, undo.is_some());
         self.commands.set_enabled(CommandId::Redo, redo.is_some());
         self.commands.set_label(CommandId::Undo, undo);
@@ -1675,6 +1682,7 @@ impl Shell {
             CommandId::AskAi => self.show_vibe(),
             CommandId::ConnectAgent => self.connect_open = true,
             CommandId::ToggleAutosave => self.set_autosave(!self.settings.autosave),
+            CommandId::RecoverUnsaved => self.ask_recovery_again(),
             CommandId::Export => self.open_export_dialog(),
             CommandId::ImportImage => self.import_image_dialog(),
             CommandId::ImportMedia => self.import_media_dialog(),
