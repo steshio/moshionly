@@ -770,6 +770,8 @@ The outline of a layer.
 | `position` | `"inside"`, `"center"` or `"outside"` | `"center"` | Whether the outline sits inside, on, or outside the edge. |
 | `cap` | `"butt"`, `"round"` or `"square"` | `"butt"` | Shape of the ends of open paths. |
 | `join` | `"miter"`, `"round"` or `"bevel"` | `"miter"` | Shape of corners. |
+| `start_style` | [end_style](#end_style) | `"none"` | What is drawn at the first anchor of every open path: nothing, or an arrowhead or a marker. Its size follows `width`. |
+| `end_style` | [end_style](#end_style) | `"none"` | What is drawn at the last anchor of every open path. |
 
 #### `stroke_position`
 
@@ -800,6 +802,20 @@ The shape of a stroke's corners.
 | `"miter"` | A sharp corner. |
 | `"round"` | A rounded corner. |
 | `"bevel"` | A corner cut off flat. |
+
+#### `end_style`
+
+What is drawn at one end of an open stroked path, on top of its `cap`. Every style is drawn in the stroke's paint and scales with the stroke's width: its size is four times the width. The tip or centre sits on the end point of the path.
+
+| Value | Meaning |
+|---|---|
+| `"none"` | Nothing: the stroke ends as its `cap` says. |
+| `"line_arrow"` | An open arrowhead: two short lines meeting at the end point. |
+| `"triangle_arrow"` | A filled triangle that points away from the path. |
+| `"reversed_triangle"` | A filled triangle that points back along the path: its flat side is at the end point. |
+| `"circle"` | A filled circle centred on the end point. |
+| `"square"` | A filled square centred on the end point and turned with the path. |
+| `"diamond"` | A filled diamond centred on the end point. |
 
 #### `corner_radius`
 
@@ -1296,6 +1312,24 @@ What an instance shows at a moment is what the component's own type draws (its f
 The rules: an instance's `component` must name a `component` layer; a component cannot be inside another component; and no component may show itself, by holding an instance of itself or of a component that shows it. Instances of other components inside a component are fine. Removing a component that instances still show is refused; the editor and the agents' `remove` first *detach* those instances, replacing each with a `group` that looks the same, with copies of the component's layers and of their animations (except that a group from an instance resized out of proportion keeps stroke widths and font sizes, and one from an instance with a negative `time_offset` squeezes the animations under way at 0 ms into what is left of them; the agents' tools warn when that happens). A `group` and a `component` have the same fields, so an update can turn one into the other by setting `type`.
 
 Version 2 of the format added `component` and `instance`, version 3 added `video` and `audio`, version 4 the effects `glow`, `noise` and `directional_blur`, and version 5 added repeating actions and scene guides. An older file is read as it is and saved as the current version.
+
+## Lines and arrowheads
+
+A straight line or an arrow is a `path` layer of one open subpath with two anchors and no curve handles. It has no fill, so it has a stroke and nothing else, and no layer type of its own. Anchors are fractions of the layer's box, so a box 300 wide and 1 high with the anchors `[0, 0]` and `[1, 0]` is a flat line 300 pixels long, and a box as wide and as high as the line with the anchors `[0, 0]` and `[1, 1]` is a slanted one. A line that is flat or plumb is given a box of one pixel across, which the editor does; a box of 0 also works, as every anchor on that axis is then at 0.
+
+The stroke's `start_style` and `end_style` say what is drawn at the first and the last anchor of every open subpath of the layer. They are optional: a stroke without them has none, and a file written before they existed is read as it is, so they need no new `version`. Closed subpaths have no ends and ignore them.
+
+| Style | What is drawn |
+|---|---|
+| `none` | Nothing: the stroke ends as its `cap` says. |
+| `line_arrow` | Two lines meeting at the end point, 35° each side of the path: an open arrowhead. |
+| `triangle_arrow` | A filled triangle, its tip on the end point, pointing away from the path. |
+| `reversed_triangle` | A filled triangle with its flat side on the end point and its tip toward the path. |
+| `circle` | A filled disc centred on the end point. |
+| `square` | A filled square centred on the end point, turned with the path. |
+| `diamond` | A filled diamond centred on the end point. |
+
+Each is four times the stroke's `width` across (a square is 0.8 of that), drawn in the stroke's paint, so thicker strokes get larger heads and an animated `width` grows them. Where a head would otherwise show the square end of the stroke past its tip, the stroke stops short under it. The stroke and its heads are painted as one shape, so a see-through stroke is not darker where they meet. The fill of a path, when it has one, follows the whole path, not the shortened stroke. Heads are part of what is drawn, so they count for selecting, bounds and every export. Lottie draws them as small filled shapes and strokes the lines of a `line_arrow` with round ends, and shortens the stroke under them, all keyframed with the path; in a see-through stroke the overlap of the stroke and a head is a little darker there, because Lottie paints them separately.
 
 ## Effects
 

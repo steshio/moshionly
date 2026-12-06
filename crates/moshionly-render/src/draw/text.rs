@@ -191,7 +191,7 @@ fn stroke_pieces(
 #[cfg(test)]
 mod tests {
     use moshionly_core::model::{
-        BlendMode, Font, GradientStop, StrokeCap, StrokeJoin, TextAlign, TextSplit,
+        BlendMode, EndStyle, Font, GradientStop, StrokeCap, StrokeJoin, TextAlign, TextSplit,
     };
     use moshionly_core::scene::{Content, Scene, SceneNode, ScenePaint, TextStyle};
     use moshionly_core::text::{TextMeasurer, TextRequest, split};
@@ -338,6 +338,8 @@ mod tests {
                 position: StrokePosition::Outside,
                 cap: StrokeCap::Butt,
                 join: StrokeJoin::Round,
+                start_style: EndStyle::None,
+                end_style: EndStyle::None,
             }),
             ..content(units)
         };
@@ -451,6 +453,8 @@ mod tests {
                     position,
                     cap: StrokeCap::Butt,
                     join: StrokeJoin::Miter,
+                    start_style: EndStyle::None,
+                    end_style: EndStyle::None,
                 }),
                 ..content(whole())
             });

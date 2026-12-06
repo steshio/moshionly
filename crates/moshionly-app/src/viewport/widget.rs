@@ -7,7 +7,7 @@ use egui::{
 
 use super::{
     camera::Camera,
-    handles::{Handle, HandleMetrics, handle_cursor, hit_gradient},
+    handles::{Handle, HandleMetrics, handle_cursor, hit_gradient, hit_line_end},
     overlay::{self, Overlays},
     rulers::{self, GuideAxis, Rulers},
 };
@@ -357,12 +357,18 @@ impl<'a> Viewport<'a> {
             rotate_zone: theme.size.rotate_zone,
         };
         let selection = self.overlays.and_then(|overlays| overlays.selection);
+        let line = self.overlays.and_then(|overlays| overlays.line);
         let gradient = self
             .overlays
             .and_then(|overlays| overlays.gradient.as_ref());
-        // The points of a gradient being edited sit on the box, often on its
-        // handles, and win them there.
         let handle_at = |camera: &Camera, screen: Pos2| {
+            // A selected line is held by its two ends, not by a box.
+            if let Some(ends) = line {
+                let on_screen = ends.map(|end| camera.world_to_screen(rect, end));
+                return hit_line_end(on_screen, screen, metrics);
+            }
+            // The points of a gradient being edited sit on the box, often on
+            // its handles, and win them there.
             let points: Vec<_> = gradient
                 .iter()
                 .flat_map(|gradient| &gradient.points)

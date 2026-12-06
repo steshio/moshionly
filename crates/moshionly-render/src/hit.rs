@@ -172,7 +172,9 @@ impl Geometry<'_> {
                             .parts()
                             .map(|part| stroke_reach(stroke, part.closed))
                             .fold(0.0, f64::max);
-                        Some(outset(&shape(), reach))
+                        // Arrowheads can stick out past a short path.
+                        let heads = stroke::heads_bounds(&outline, stroke).map(|b| rect(&b));
+                        union(Some(outset(&shape(), reach)), heads)
                     }
                 });
                 union(filled, stroked)
@@ -238,6 +240,11 @@ fn touches(node: &SceneNode, point: Point, reach: f64) -> bool {
             let inside = outline.path.contains(at);
             match (fill, stroke) {
                 (Some(_), _) if inside => true,
+                // Markers are found with the stroke they sit on.
+                (_, Some(stroke)) if outline.marked.is_some() => {
+                    let wide = widened(stroke, reach, outline.closed);
+                    stroke::area(&outline, &wide).is_some_and(|area| area.contains(at))
+                }
                 (_, Some(stroke)) => outline.parts().any(|part| {
                     let wide = widened(stroke, reach, part.closed);
                     stroke::area(part, &wide).is_some_and(|area| area.contains(at))
@@ -343,7 +350,9 @@ fn intersection(a: &Rect, b: &Rect) -> Option<Rect> {
 mod tests {
     use super::*;
     use crate::{AssetLoader, Renderer};
-    use moshionly_core::model::{BlendMode, Font, Shadow, StrokeCap, StrokePosition, TextAlign};
+    use moshionly_core::model::{
+        BlendMode, EndStyle, Font, Shadow, StrokeCap, StrokePosition, TextAlign,
+    };
     use moshionly_core::scene::{ScenePaint, TextContent, TextStyle, TextUnit};
     use moshionly_core::{Color, NodeId};
 
@@ -390,6 +399,8 @@ mod tests {
             position,
             cap: StrokeCap::Butt,
             join: StrokeJoin::Miter,
+            start_style: EndStyle::None,
+            end_style: EndStyle::None,
         })
     }
 
@@ -638,6 +649,50 @@ mod tests {
                 .bounds_of(&scene(Vec::new()), &NodeId::from("bar"))
                 .is_none()
         );
+    }
+
+    #[test]
+    fn arrowheads_are_hit_and_bounded_with_their_line() {
+        use moshionly_core::model::{Anchor, PathData, Subpath};
+        // A line 40 long and 4 wide whose arrowhead is 16 across, at (100, 100).
+        let arrow = |end_style| {
+            let mut stroke = outline(4.0, StrokePosition::Center).unwrap();
+            stroke.end_style = end_style;
+            let content = Content::Path {
+                path: PathData {
+                    subpaths: vec![Subpath {
+                        anchors: vec![Anchor::corner(0.0, 0.0), Anchor::corner(40.0, 0.0)],
+                        closed: false,
+                    }],
+                    ..PathData::default()
+                },
+                fill: None,
+                stroke: Some(stroke),
+            };
+            scene(vec![node(
+                "arrow",
+                Affine::translate(100.0, 100.0),
+                40.0,
+                0.0,
+                content,
+            )])
+        };
+        // A point beside the line, in the wing of the head, farther from the
+        // line than the hit tolerance reaches.
+        let in_the_wing = |scene: &Scene| hit(scene, 128.0, 105.5);
+        assert!(in_the_wing(&arrow(EndStyle::None)).is_empty());
+        assert_eq!(in_the_wing(&arrow(EndStyle::TriangleArrow)), ["arrow"]);
+
+        let renderer = renderer();
+        let height = |end| {
+            let bounds = renderer
+                .bounds_of(&arrow(end), &NodeId::from("arrow"))
+                .unwrap();
+            bounds.visual.unwrap().height
+        };
+        assert!((height(EndStyle::None) - 4.0).abs() < 0.1);
+        assert!((height(EndStyle::TriangleArrow) - 16.0).abs() < 0.1);
+        assert!(height(EndStyle::Circle) >= 16.0 - 0.1);
     }
 
     #[test]

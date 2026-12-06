@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::color::Color;
 use crate::edit::Edit;
-use crate::model::{BlendMode, DirectionalBlur, Glow, GradientStop, Noise, TextAlign};
+use crate::model::{BlendMode, DirectionalBlur, EndStyle, Glow, GradientStop, Noise, TextAlign};
 use crate::scene::TextUnit;
 use crate::text::MonospaceMeasurer;
 
@@ -177,6 +177,37 @@ fn every_shape_carries_its_geometry() {
     // Layers come back to front.
     let order: Vec<&str> = scene.nodes.iter().map(|node| node.id.as_str()).collect();
     assert_eq!(order, ["e", "s", "p", "i"]);
+}
+
+#[test]
+fn a_stroke_carries_its_end_styles_into_the_scene() {
+    let document = document(json!([
+        { "id": "arrow", "type": "path", "width": 100, "height": 1,
+          "stroke": { "width": 2, "end_style": "triangle_arrow", "start_style": "circle" },
+          "path": { "subpaths": [{ "anchors": [{ "point": [0, 0] }, { "point": [1, 0] }] }] } },
+        { "id": "plain", "type": "path", "width": 100, "height": 1, "stroke": { "width": 2 },
+          "path": { "subpaths": [{ "anchors": [{ "point": [0, 0] }, { "point": [1, 0] }] }] } },
+        { "id": "fade", "type": "stroke", "target": "arrow", "start": 0, "end": 500, "to": { "width": 4 } }
+    ]));
+    let ends = |scene: &Scene, name: &str| match &node(scene, name).content {
+        Content::Path { stroke, .. } => stroke.as_ref().map(|s| (s.start_style, s.end_style)),
+        _ => panic!(),
+    };
+    let scene = at(&document, 0.0);
+    assert_eq!(
+        ends(&scene, "arrow"),
+        Some((EndStyle::Circle, EndStyle::TriangleArrow))
+    );
+    assert_eq!(
+        ends(&scene, "plain"),
+        Some((EndStyle::None, EndStyle::None))
+    );
+    // A stroke animation changes the width and keeps the ends.
+    let scene = at(&document, 500.0);
+    assert_eq!(
+        ends(&scene, "arrow"),
+        Some((EndStyle::Circle, EndStyle::TriangleArrow))
+    );
 }
 
 #[test]

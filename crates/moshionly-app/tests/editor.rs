@@ -673,6 +673,62 @@ fn the_rectangle_tool_draws_and_hands_back_to_select() {
 }
 
 #[test]
+fn the_arrow_tool_draws_an_arrow_whose_ends_can_be_dragged() {
+    use moshionly_app::shell::Tool;
+    use moshionly_core::model::{EndStyle, NodeData};
+
+    let mut harness = harness();
+    // Shift and L is the arrow, as in Figma; L alone is still loop playback.
+    harness.key_press_modifiers(Modifiers::SHIFT, Key::L);
+    harness.run();
+    assert_eq!(harness.state().tool(), Tool::Arrow);
+    assert_eq!(harness.state().shape_tool(), Tool::Arrow);
+
+    let from = screen(&harness, pos2(60.0, 60.0));
+    let to = screen(&harness, pos2(200.0, 160.0));
+    drag(&mut harness, from, to);
+    assert_eq!(harness.state().tool(), Tool::Select);
+    let id = harness
+        .state()
+        .editor()
+        .selection
+        .single()
+        .cloned()
+        .unwrap();
+    let document = harness.state().editor().document().clone();
+    let NodeData::Path(path) = &document.get(&id).unwrap().data else {
+        panic!("an arrow is a path");
+    };
+    assert_eq!(
+        path.stroke.as_ref().unwrap().end_style,
+        EndStyle::TriangleArrow
+    );
+    let ends = harness.state().editor().selected_line().unwrap();
+    assert!((ends.start - pos2(60.0, 60.0)).length() < 1.0, "{ends:?}");
+    assert!((ends.end - pos2(200.0, 160.0)).length() < 1.0, "{ends:?}");
+
+    // Dragging its end moves that end; the start stays.
+    let grab = screen(&harness, ends.end);
+    let drop = screen(&harness, pos2(300.0, 100.0));
+    drag(&mut harness, grab, drop);
+    let moved = harness.state().editor().selected_line().unwrap();
+    assert!((moved.start - ends.start).length() < 0.05, "{moved:?}");
+    // Snapping to the edges of the card may pull it a few pixels.
+    assert!(
+        (moved.end - pos2(300.0, 100.0)).length() < 15.0,
+        "{moved:?}"
+    );
+    assert!(
+        (moved.end - ends.end).length() > 50.0,
+        "it moved: {moved:?}"
+    );
+    assert_eq!(
+        harness.state().editor().undo_label().as_deref(),
+        Some("Undo Move line end")
+    );
+}
+
+#[test]
 fn the_text_tool_places_text_to_type_into() {
     let mut harness = harness();
     harness.key_press(Key::T);
@@ -2548,6 +2604,480 @@ fn colours_menus_and_sliders_show_mixed_values_too() {
     };
     assert_eq!(stroke("title").map(|s| s.width), Some(4.0));
     assert_eq!(stroke("raised"), None);
+}
+
+/// A line from (100, 100) to (200, 100) in the demo's artboard, selected.
+fn with_a_selected_line(harness: &mut Harness<'_, Shell>) -> NodeId {
+    let editor = harness.state_mut().editor_mut();
+    let artboard = editor.artboard_at(pos2(100.0, 100.0)).unwrap();
+    let id = editor
+        .add_line(
+            moshionly_app::shell::Tool::Line,
+            pos2(100.0, 100.0),
+            pos2(200.0, 100.0),
+            Some(&artboard),
+        )
+        .unwrap();
+    editor.selection.select(id.clone());
+    harness.run();
+    id
+}
+
+#[test]
+fn a_selected_line_has_a_length_and_an_angle_instead_of_a_size() {
+    let mut harness = harness();
+    let id = with_a_selected_line(&mut harness);
+    for gone in ["Width", "Height", "Rotation"] {
+        assert!(harness.query_by_label(gone).is_none(), "{gone}");
+    }
+    let number = |harness: &Harness<'_, Shell>, name: &str| {
+        field(harness, name).accesskit_node().numeric_value()
+    };
+    assert_eq!(number(&harness, "Length"), Some(100.0));
+    assert_eq!(number(&harness, "Angle"), Some(0.0));
+
+    // Typing a length moves the end and keeps the start and the angle.
+    type_into(&mut harness, "Length", "250");
+    let line = harness.state().editor().line_ends(&id).unwrap();
+    assert_eq!(line.start, pos2(100.0, 100.0));
+    assert_eq!(line.length(), 250.0);
+    assert_eq!(number(&harness, "Length"), Some(250.0));
+    // Typing an angle turns the line about its start.
+    type_into(&mut harness, "Angle", "90");
+    let line = harness.state().editor().line_ends(&id).unwrap();
+    assert_eq!(line.start, pos2(100.0, 100.0));
+    assert!((line.end - pos2(100.0, 350.0)).length() < 0.01, "{line:?}");
+    assert_eq!(number(&harness, "Angle"), Some(90.0));
+    assert_eq!(
+        harness.state().editor().undo_label().as_deref(),
+        Some("Undo Change angle")
+    );
+
+    // Other layers keep their width, height and rotation.
+    harness
+        .state_mut()
+        .editor_mut()
+        .selection
+        .select(NodeId::from("title"));
+    harness.run();
+    assert!(harness.query_by_label("Rotation").is_some());
+    assert!(harness.query_by_label("Length").is_none());
+}
+
+#[test]
+fn the_stroke_of_an_open_path_has_a_start_and_an_end_style_that_can_be_swapped() {
+    use moshionly_core::model::EndStyle;
+
+    let mut harness = harness();
+    let id = with_a_selected_line(&mut harness);
+    let styles = |harness: &Harness<'_, Shell>| {
+        let document = harness.state().editor().document().clone();
+        let stroke = document.get(&id).unwrap().data.stroke().cloned().unwrap();
+        (stroke.start_style, stroke.end_style)
+    };
+    assert_eq!(styles(&harness), (EndStyle::None, EndStyle::None));
+
+    // Choose from the end's menu.
+    harness
+        .get_by_label("End of the line: None")
+        .click_accesskit();
+    harness.run();
+    harness.get_by_label("Triangle arrow").click_accesskit();
+    harness.run();
+    assert_eq!(styles(&harness), (EndStyle::None, EndStyle::TriangleArrow));
+    harness
+        .get_by_label("Start of the line: None")
+        .click_accesskit();
+    harness.run();
+    harness.get_by_label("Circle").click_accesskit();
+    harness.run();
+    assert_eq!(
+        styles(&harness),
+        (EndStyle::Circle, EndStyle::TriangleArrow)
+    );
+
+    // Swapping turns the arrow round, in one undo step.
+    harness.get_by_label("Swap start and end").click_accesskit();
+    harness.run();
+    assert_eq!(
+        styles(&harness),
+        (EndStyle::TriangleArrow, EndStyle::Circle)
+    );
+    assert_eq!(
+        harness.state().editor().undo_label().as_deref(),
+        Some("Undo Swap line ends")
+    );
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    harness.run();
+    assert_eq!(
+        styles(&harness),
+        (EndStyle::Circle, EndStyle::TriangleArrow)
+    );
+
+    // A closed shape has no ends to style.
+    harness
+        .state_mut()
+        .editor_mut()
+        .selection
+        .select(NodeId::from("title"));
+    harness.run();
+    assert!(harness.query_by_label("Swap start and end").is_none());
+    assert!(
+        harness
+            .query_by_label_contains("Start of the line")
+            .is_none()
+    );
+}
+
+/// The stroke of `id` as the document has it.
+fn stroke_of(harness: &Harness<'_, Shell>, id: &NodeId) -> moshionly_core::model::Stroke {
+    let document = harness.state().editor().document().clone();
+    document.get(id).unwrap().data.stroke().cloned().unwrap()
+}
+
+#[test]
+fn start_and_end_styles_of_an_arrow_selected_with_a_rectangle_change_only_the_arrow() {
+    use moshionly_core::model::EndStyle;
+
+    let mut harness = harness();
+    let arrow = with_a_selected_line(&mut harness);
+    let dot = NodeId::from("dot");
+    let editor = harness.state_mut().editor_mut();
+    editor
+        .apply(
+            "Style",
+            &[
+                moshionly_core::Edit::set(
+                    arrow.clone(),
+                    "stroke",
+                    serde_json::json!({ "end_style": "triangle_arrow" }),
+                ),
+                moshionly_core::Edit::set(
+                    dot.clone(),
+                    "stroke",
+                    serde_json::json!({ "paint": "#FF0000", "width": 3 }),
+                ),
+            ],
+        )
+        .unwrap();
+    let dot_stroke = {
+        let document = editor.document().clone();
+        document.get(&dot).unwrap().data.stroke().cloned().unwrap()
+    };
+    editor.selection.set(vec![arrow.clone(), dot.clone()]);
+    harness.run();
+
+    // The rows show the arrow's styles: the closed shape has none to mix in.
+    harness
+        .get_by_label("Start of the line: None")
+        .click_accesskit();
+    harness.run();
+    harness.get_by_label("Diamond").click_accesskit();
+    harness.run();
+    assert_eq!(stroke_of(&harness, &arrow).start_style, EndStyle::Diamond);
+    assert_eq!(
+        stroke_of(&harness, &arrow).end_style,
+        EndStyle::TriangleArrow
+    );
+    harness
+        .get_by_label("End of the line: Triangle arrow")
+        .click_accesskit();
+    harness.run();
+    harness.get_by_label("Circle").click_accesskit();
+    harness.run();
+    assert_eq!(stroke_of(&harness, &arrow).end_style, EndStyle::Circle);
+    // Swapping turns the arrow round, and leaves the rectangle alone.
+    harness.get_by_label("Swap start and end").click_accesskit();
+    harness.run();
+    let swapped = stroke_of(&harness, &arrow);
+    assert_eq!(
+        (swapped.start_style, swapped.end_style),
+        (EndStyle::Circle, EndStyle::Diamond)
+    );
+    assert_eq!(stroke_of(&harness, &dot), dot_stroke);
+    // The rectangle's width and colour are still changed with the arrow's.
+    assert_eq!(
+        harness.state().editor().undo_label().as_deref(),
+        Some("Undo Swap line ends")
+    );
+}
+
+#[test]
+fn lines_with_different_styles_show_mixed_and_swap_each_on_its_own() {
+    use moshionly_core::model::EndStyle;
+
+    let mut harness = harness();
+    let first = with_a_selected_line(&mut harness);
+    let editor = harness.state_mut().editor_mut();
+    let artboard = editor.artboard_at(pos2(100.0, 100.0)).unwrap();
+    let second = editor
+        .add_line(
+            moshionly_app::shell::Tool::Line,
+            pos2(100.0, 200.0),
+            pos2(200.0, 200.0),
+            Some(&artboard),
+        )
+        .unwrap();
+    editor
+        .apply(
+            "Style",
+            &[
+                moshionly_core::Edit::set(
+                    first.clone(),
+                    "stroke",
+                    serde_json::json!({ "end_style": "triangle_arrow" }),
+                ),
+                moshionly_core::Edit::set(
+                    second.clone(),
+                    "stroke",
+                    serde_json::json!({ "start_style": "circle" }),
+                ),
+            ],
+        )
+        .unwrap();
+    editor.selection.set(vec![first.clone(), second.clone()]);
+    harness.run();
+    let styles = |harness: &Harness<'_, Shell>, id: &NodeId| {
+        let stroke = stroke_of(harness, id);
+        (stroke.start_style, stroke.end_style)
+    };
+
+    // Both menus say the lines differ.
+    assert!(harness.query_by_label("Start of the line: Mixed").is_some());
+    assert!(harness.query_by_label("End of the line: Mixed").is_some());
+    // Choosing sets it on every line.
+    harness
+        .get_by_label("Start of the line: Mixed")
+        .click_accesskit();
+    harness.run();
+    harness.get_by_label("Square").click_accesskit();
+    harness.run();
+    assert_eq!(
+        styles(&harness, &first),
+        (EndStyle::Square, EndStyle::TriangleArrow)
+    );
+    assert_eq!(
+        styles(&harness, &second),
+        (EndStyle::Square, EndStyle::None)
+    );
+    assert!(
+        harness
+            .query_by_label("Start of the line: Square")
+            .is_some()
+    );
+    // Swapping exchanges the two ends of each line, not the lines' styles.
+    harness.get_by_label("Swap start and end").click_accesskit();
+    harness.run();
+    assert_eq!(
+        styles(&harness, &first),
+        (EndStyle::TriangleArrow, EndStyle::Square)
+    );
+    assert_eq!(
+        styles(&harness, &second),
+        (EndStyle::None, EndStyle::Square)
+    );
+}
+
+#[test]
+fn the_start_and_end_menus_have_the_whole_width_at_the_narrowest_inspector() {
+    let mut harness = harness();
+    let narrowest = theme::Theme::of_ctx(&harness.ctx).size.panel_min;
+    harness.state_mut().panels_mut().right = narrowest;
+    with_a_selected_line(&mut harness);
+    harness.run();
+    let inspector = {
+        let theme = theme::Theme::of_ctx(&harness.ctx);
+        let shell = harness.state();
+        moshionly_app::shell::ShellLayout::arrange(
+            harness.ctx.content_rect(),
+            &shell.settings().panels,
+            &theme.size,
+            shell.settings().layout,
+        )
+        .right
+    };
+    assert_eq!(inspector.width(), narrowest);
+
+    let position = harness.get_by_label_contains("Stroke position").rect();
+    let start = harness.get_by_label_contains("Start of the line").rect();
+    let end = harness.get_by_label_contains("End of the line").rect();
+    let swap = harness.get_by_label("Swap start and end").rect();
+    // Each menu is as wide as the other menus of the panel, so as much of a
+    // style's name shows as the panel allows.
+    for (name, menu) in [("start", start), ("end", end)] {
+        assert!(
+            (menu.width() - position.width()).abs() < 0.5,
+            "the {name} menu is as wide as the position menu: {menu:?} {position:?}"
+        );
+        assert!(inspector.contains_rect(menu), "{name}: {menu:?}");
+    }
+    // The swap button is in the labels' column, between the two rows, out of
+    // the menus' way.
+    assert!(inspector.contains_rect(swap), "{swap:?} in {inspector:?}");
+    assert!(!swap.intersects(start) && !swap.intersects(end), "{swap:?}");
+    assert!(
+        start.center().y < swap.center().y && swap.center().y < end.center().y,
+        "between the rows: {start:?} {swap:?} {end:?}"
+    );
+    assert!(swap.right() < start.left(), "a gap short of the menus");
+}
+
+#[test]
+fn a_hidden_line_that_is_selected_shows_no_handles_and_cannot_be_dragged() {
+    let mut harness = harness();
+    let id = with_a_selected_line(&mut harness);
+    let shown = harness.state().editor().line_ends(&id).unwrap();
+    harness
+        .state_mut()
+        .editor_mut()
+        .apply(
+            "Hide",
+            &[moshionly_core::Edit::set(id.clone(), "hidden", true)],
+        )
+        .unwrap();
+    harness.run();
+    // It stays selected, and its length and angle can still be typed.
+    assert_eq!(selection(&harness), [id.to_string()]);
+    assert_eq!(
+        field(&harness, "Length").accesskit_node().numeric_value(),
+        Some(100.0)
+    );
+    // But it is not drawn, and its end is no handle: no drag from where the
+    // end was moves it.
+    for grab in [shown.end, shown.start] {
+        let from = screen(&harness, grab);
+        let to = screen(&harness, grab + vec2(90.0, 60.0));
+        harness.hover_at(from);
+        harness.run();
+        assert_eq!(harness.state().editor().line_ends(&id).unwrap(), shown);
+        drag(&mut harness, from, to);
+        assert_eq!(
+            harness.state().editor().line_ends(&id).unwrap(),
+            shown,
+            "the hidden line did not move"
+        );
+        assert_ne!(
+            harness.state().editor().undo_label().as_deref(),
+            Some("Undo Move line end")
+        );
+        // Selecting it again, since the drag may have started a marquee.
+        harness
+            .state_mut()
+            .editor_mut()
+            .selection
+            .select(id.clone());
+        harness.run();
+    }
+    // Shown again, the end is a handle again.
+    harness
+        .state_mut()
+        .editor_mut()
+        .apply(
+            "Show",
+            &[moshionly_core::Edit::set(id.clone(), "hidden", false)],
+        )
+        .unwrap();
+    harness.run();
+    let from = screen(&harness, shown.end);
+    let to = screen(&harness, shown.end + vec2(90.0, 60.0));
+    drag(&mut harness, from, to);
+    let moved = harness.state().editor().line_ends(&id).unwrap();
+    assert!((moved.end - shown.end).length() > 50.0, "{moved:?}");
+    assert_eq!(moved.start, shown.start);
+}
+
+#[test]
+fn a_drag_that_starts_on_the_end_of_the_selected_arrow_draws_the_next_arrow() {
+    use moshionly_app::shell::Tool;
+    use moshionly_core::NodeType;
+
+    let mut harness = harness();
+    harness.key_press_modifiers(Modifiers::SHIFT, Key::L);
+    harness.run();
+    let from = screen(&harness, pos2(60.0, 60.0));
+    let to = screen(&harness, pos2(200.0, 160.0));
+    drag(&mut harness, from, to);
+    let first = harness
+        .state()
+        .editor()
+        .selection
+        .single()
+        .cloned()
+        .unwrap();
+    let tip = harness.state().editor().selected_line().unwrap().end;
+    assert_eq!(
+        layers_of(&harness, NodeType::Path),
+        std::slice::from_ref(&first)
+    );
+
+    // The arrow is still selected, its end a handle for the select tool. With
+    // the arrow tool armed again, a drag from exactly its tip draws.
+    harness.key_press_modifiers(Modifiers::SHIFT, Key::L);
+    harness.run();
+    assert_eq!(harness.state().tool(), Tool::Arrow);
+    let grab = screen(&harness, tip);
+    let drop = screen(&harness, pos2(300.0, 100.0));
+    drag(&mut harness, grab, drop);
+    let paths = layers_of(&harness, NodeType::Path);
+    assert_eq!(paths.len(), 2, "a second arrow was drawn: {paths:?}");
+    assert_eq!(harness.state().tool(), Tool::Select);
+    let second = harness
+        .state()
+        .editor()
+        .selection
+        .single()
+        .cloned()
+        .unwrap();
+    assert_ne!(second, first);
+    let ends = harness.state().editor().selected_line().unwrap();
+    // It starts at the tip (snapping may move it a few pixels) and ends where
+    // the pointer let go.
+    assert!((ends.start - tip).length() < 8.0, "{ends:?} from {tip:?}");
+    assert!((ends.end - pos2(300.0, 100.0)).length() < 20.0, "{ends:?}");
+    // The first arrow stayed where it was.
+    let kept = harness.state().editor().line_ends(&first).unwrap();
+    assert_eq!(kept.end, tip);
+    assert_eq!(
+        harness.state().editor().undo_label().as_deref(),
+        Some("Undo Add arrow")
+    );
+}
+
+#[test]
+fn the_pen_starts_on_the_end_of_the_selected_arrow_too() {
+    use moshionly_core::NodeType;
+
+    let mut harness = harness();
+    let arrow = with_a_selected_line(&mut harness);
+    let tip = harness.state().editor().line_ends(&arrow).unwrap().end;
+    harness.key_press(Key::P);
+    harness.run();
+    // A drag from the tip puts the first anchor there and pulls its handles
+    // up and down; two clicks more and Enter make the path.
+    let grab = screen(&harness, tip);
+    drag(&mut harness, grab, grab + vec2(0.0, 20.0));
+    for world in [pos2(300.0, 200.0), pos2(400.0, 120.0)] {
+        let at = screen(&harness, world);
+        click(&mut harness, at);
+    }
+    harness.key_press(Key::Enter);
+    harness.run();
+    let paths = layers_of(&harness, NodeType::Path);
+    assert_eq!(paths.len(), 2, "the pen drew a path: {paths:?}");
+    let pen_path = paths.iter().find(|id| **id != arrow).unwrap();
+    let layer = harness
+        .state()
+        .editor()
+        .document()
+        .get(pen_path)
+        .unwrap()
+        .layer()
+        .unwrap()
+        .clone();
+    assert!(
+        (layer.x - f64::from(tip.x)).abs() < 1.0,
+        "it starts at the tip: {layer:?}"
+    );
 }
 
 /// The box a layer is drawn in on the canvas, as an upright rectangle.

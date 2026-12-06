@@ -4,6 +4,7 @@
 //! is hit and measured exactly where it is drawn.
 
 use moshionly_core::Rect;
+use moshionly_core::ends::{self, Head};
 use moshionly_core::model::{FillRule, PathData};
 use moshionly_core::scene::{Content, SceneNode};
 use skia_safe as sk;
@@ -29,6 +30,21 @@ pub(crate) struct Outline {
     /// open ones apart: a stroke keeps to its side of the first and is
     /// centred on the second. `None` when the pieces are all of one kind.
     pub split: Option<Box<(Outline, Outline)>>,
+    /// For a path stroked with start or end styles: what the stroke follows
+    /// instead of `path`, and the markers it adds. `None` for every other
+    /// outline.
+    pub marked: Option<Box<Marked>>,
+}
+
+/// The ends of an open stroke that have a style: see
+/// [`moshionly_core::ends`].
+#[derive(Debug, Clone)]
+pub(crate) struct Marked {
+    /// The outline pulled back from each marked end, for the stroke to
+    /// follow. The fill still follows the whole outline.
+    pub shaft: Outline,
+    /// The markers.
+    pub heads: Vec<Head>,
 }
 
 impl Outline {
@@ -38,6 +54,7 @@ impl Outline {
             path,
             closed,
             split: None,
+            marked: None,
         }
     }
 
@@ -78,7 +95,19 @@ pub(crate) fn outline(node: &SceneNode) -> Option<Outline> {
             inner_radius,
             ..
         } => closed(star(node.width, node.height, *points, *inner_radius)),
-        Content::Path { path, .. } => pen(path),
+        Content::Path { path, stroke, .. } => {
+            let mut outline = pen(path);
+            let marks = stroke.as_ref().and_then(|stroke| {
+                ends::resolve(path, stroke.start_style, stroke.end_style, stroke.width)
+            });
+            outline.marked = marks.map(|ends| {
+                Box::new(Marked {
+                    shaft: pen(&ends.shaft),
+                    heads: ends.heads,
+                })
+            });
+            outline
+        }
         Content::Group { .. } | Content::Text(_) => return None,
     })
 }
@@ -237,6 +266,7 @@ pub(crate) fn pen(data: &PathData) -> Outline {
                 Outline::new(open.detach(), false),
             ))
         }),
+        marked: None,
     }
 }
 

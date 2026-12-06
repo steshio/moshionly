@@ -40,8 +40,8 @@ use crate::color::Color;
 use crate::geometry::{Affine, Point, Rect};
 use crate::id::NodeId;
 use crate::model::{
-    BlendMode, DirectionalBlur, Font, Glow, GradientStop, ImageFit, Noise, PathData, Shadow,
-    StrokeCap, StrokeJoin, StrokePosition, TextAlign,
+    BlendMode, DirectionalBlur, EndStyle, Font, Glow, GradientStop, ImageFit, Noise, PathData,
+    Shadow, StrokeCap, StrokeJoin, StrokePosition, TextAlign,
 };
 
 /// One frame of one artboard.
@@ -259,6 +259,12 @@ pub struct SceneStroke {
     pub cap: StrokeCap,
     /// Shape of corners.
     pub join: StrokeJoin,
+    /// What is drawn at the first anchor of every open path.
+    #[serde(default, skip_serializing_if = "crate::defaults::is_default")]
+    pub start_style: EndStyle,
+    /// What is drawn at the last anchor of every open path.
+    #[serde(default, skip_serializing_if = "crate::defaults::is_default")]
+    pub end_style: EndStyle,
 }
 
 /// Text, laid out by the renderer and drawn unit by unit.
@@ -631,6 +637,8 @@ mod tests {
                 position: StrokePosition::Center,
                 cap: StrokeCap::Butt,
                 join: StrokeJoin::Miter,
+                start_style: EndStyle::None,
+                end_style: EndStyle::None,
             })
         };
         scene.nodes[0].content = Content::Rect {

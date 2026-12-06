@@ -484,6 +484,102 @@ fn every_shape_and_paint_converts() {
     assert_eq!(layer(layers, "Background")["shapes"][1]["ty"], "fl");
 }
 
+#[test]
+fn arrowheads_are_shapes_and_the_stroke_stops_under_them() {
+    let nodes = r##",{"id":"a1","parent":"board","index":"a0","type":"path","name":"Arrow",
+            "x":100,"y":100,"width":200,"height":1,
+            "path":{"subpaths":[{"anchors":[{"point":[0,0]},{"point":[1,0]}]}]},
+            "stroke":{"paint":"#222222","width":6,"start_style":"circle","end_style":"triangle_arrow"}}
+        ,{"id":"a2","parent":"board","index":"a1","type":"path","name":"Open arrow",
+            "x":100,"y":200,"width":200,"height":1,
+            "path":{"subpaths":[{"anchors":[{"point":[0,0]},{"point":[1,0]}]}]},
+            "stroke":{"paint":"#222222","width":6,"end_style":"line_arrow"}}
+        ,{"id":"a3","parent":"board","index":"a2","type":"path","name":"Growing arrow",
+            "x":100,"y":300,"width":200,"height":1,
+            "path":{"subpaths":[{"anchors":[{"point":[0,0]},{"point":[1,0]}]}]},
+            "stroke":{"paint":"#222222","width":6,"end_style":"triangle_arrow"}}
+        ,{"id":"grow","parent":"board","index":"a0","type":"resize","target":"a3",
+            "start":0,"end":500,"from":{"width":0},"to":{"width":200}}
+        ,{"id":"thin","parent":"board","index":"a1","type":"stroke","target":"a3",
+            "start":0,"end":500,"from":{"width":0},"to":{"width":6}}"##;
+    let (lottie, exported) = export_document(document(1000.0, nodes), Settings::default());
+    assert!(exported.warnings.is_empty(), "{:?}", exported.warnings);
+    let layers = &lottie["layers"];
+    let groups = |name: &str| -> Vec<Value> {
+        layer(layers, name)["shapes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| item["ty"] == "gr")
+            .cloned()
+            .collect()
+    };
+    let kinds = |group: &Value| -> Vec<String> {
+        group["it"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["ty"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let vertices = |group: &Value, shape: usize| -> Vec<Vec<f64>> {
+        group["it"][shape]["ks"]["k"]["v"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|point| {
+                point
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|n| n.as_f64().unwrap())
+                    .collect()
+            })
+            .collect()
+    };
+
+    // The stroke, and one group with a disc at the start and a triangle at
+    // the end, filled with the stroke's colour.
+    let arrow = groups("Arrow");
+    assert_eq!(arrow.len(), 2, "{arrow:?}");
+    assert_eq!(kinds(&arrow[0]), ["sh", "st", "tr"]);
+    // 6 wide: the head is 24 long and the stroke stops 12 short of the tip,
+    // and 6 short of the start under the disc.
+    assert_eq!(vertices(&arrow[0], 0), [[6.0, 0.0], [188.0, 0.0]]);
+    assert_eq!(kinds(&arrow[1]), ["sh", "sh", "fl", "tr"]);
+    assert_eq!(vertices(&arrow[1], 0).len(), 4, "a disc is four curves");
+    let tip = vertices(&arrow[1], 1);
+    assert_eq!(tip.len(), 3);
+    assert_eq!(tip[0], [200.0, 0.0]);
+
+    // A line arrow is open and stroked with round ends and corners.
+    let open = groups("Open arrow");
+    assert_eq!(open.len(), 2);
+    assert_eq!(kinds(&open[1]), ["sh", "st", "tr"]);
+    assert_eq!(open[1]["it"][1]["lc"], 2);
+    assert_eq!(open[1]["it"][1]["lj"], 2);
+    assert_eq!(open[1]["it"][0]["ks"]["k"]["c"], false);
+
+    // A line that grows from nothing keeps its markers and its points in
+    // every frame, so the shapes can be animated.
+    let growing = groups("Growing arrow");
+    assert_eq!(growing.len(), 2);
+    for group in &growing {
+        let path = &group["it"][0]["ks"];
+        assert_eq!(path["a"], 1, "the shape changes: {path}");
+        let counts: Vec<usize> = path["k"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|key| key["s"][0]["v"].as_array().unwrap().len())
+            .collect();
+        assert!(
+            counts.windows(2).all(|pair| pair[0] == pair[1]),
+            "{counts:?}"
+        );
+    }
+}
+
 /// The precomposition with id `id` among the file's assets.
 fn asset<'a>(lottie: &'a Value, id: &Value) -> &'a Value {
     lottie["assets"]

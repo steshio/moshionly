@@ -7,8 +7,9 @@
 //! corner of its box. Lottie lists layers front to back, the reverse of
 //! Moshionly's order.
 
+use moshionly_core::ends;
 use moshionly_core::eval::Property;
-use moshionly_core::model::{FillRule, StrokeJoin, StrokePosition};
+use moshionly_core::model::{EndStyle, FillRule, PathData, StrokeCap, StrokeJoin, StrokePosition};
 use moshionly_core::{Color, Document, Node, NodeData, NodeId};
 use moshionly_render::Renderer;
 use serde_json::{Map, Value};
@@ -460,6 +461,12 @@ impl<'a> Converter<'a> {
             return (Vec::new(), notes);
         }
         let join = first_stroke.as_ref().map_or(StrokeJoin::Miter, |s| s.join);
+        // Arrowheads and other markers on the ends of a path's open pieces.
+        let marks = first_stroke
+            .as_ref()
+            .map(|first| (first.start_style, first.end_style))
+            .filter(|(start, end)| *start != EndStyle::None || *end != EndStyle::None)
+            .filter(|_| stroke_item.is_some());
         let offset = position != StrokePosition::Center
             && matches!(geometry, Geometry::Rect | Geometry::Ellipse)
             && stroke_item.is_some();
@@ -471,6 +478,21 @@ impl<'a> Converter<'a> {
             let mut group = stroke_shape;
             group.extend(stroke_item);
             items.push(group_item(group));
+            if let Some(fill) = fill.0 {
+                let mut group = self.geometry_items(node, hints, geometry, &|_| 0.0, join);
+                group.push(fill);
+                items.push(group_item(group));
+            }
+        } else if let (Some(marks), NodeData::Path(layer)) = (marks, &node.data) {
+            // The stroke follows the path pulled back under its markers,
+            // and the markers are shapes of their own. The fill follows the
+            // whole path.
+            let shaft =
+                self.marked_geometry(node, &layer.path, marks, |found| shapes::pen(&found.shaft));
+            let mut stroked = self.geometry_items(node, hints, &shaft, &|_| 0.0, join);
+            stroked.extend(stroke_item);
+            items.push(group_item(stroked));
+            items.extend(self.head_items(node, hints, &layer.path, marks));
             if let Some(fill) = fill.0 {
                 let mut group = self.geometry_items(node, hints, geometry, &|_| 0.0, join);
                 group.push(fill);
@@ -488,6 +510,101 @@ impl<'a> Converter<'a> {
             });
         }
         (items, notes)
+    }
+
+    /// The contours of a path layer's path with markers on the ends of its
+    /// open pieces: what `pick` makes of them at each frame. The anchors
+    /// keep their number from frame to frame, so the contours can be
+    /// keyframed.
+    fn marked_geometry<'g>(
+        &'g self,
+        node: &'g Node,
+        path: &'g PathData,
+        marks: (EndStyle, EndStyle),
+        pick: impl Fn(&ends::Ends) -> Vec<Contour> + 'g,
+    ) -> Geometry<'g> {
+        let id = &node.id;
+        let timeline = self.timeline;
+        Geometry::Contours(Box::new(move |frame| {
+            let (width, height) = self.size(id, frame);
+            // A stroke of no width still has markers, of no size, so that
+            // the structure does not change from frame to frame.
+            let thickness = timeline
+                .stroke(id, frame)
+                .map_or(0.0, |stroke| stroke.width)
+                .max(1e-6);
+            let scaled = path.scaled(width, height);
+            match ends::resolve(&scaled, marks.0, marks.1, thickness) {
+                Some(found) => pick(&found),
+                None => pick(&ends::Ends {
+                    shaft: scaled,
+                    heads: Vec::new(),
+                }),
+            }
+        }))
+    }
+
+    /// The markers of a path's stroke as shapes: the solid ones filled with
+    /// the stroke's paint, and the open ones (a line arrow) stroked with it
+    /// at the stroke's width, round ended.
+    fn head_items(
+        &self,
+        node: &Node,
+        hints: &Hints,
+        path: &PathData,
+        marks: (EndStyle, EndStyle),
+    ) -> Vec<Value> {
+        let id = &node.id;
+        let timeline = self.timeline;
+        let size = |frame: f64| self.size(id, frame);
+        let paint_of = |frame: f64| timeline.stroke(id, frame).map(|stroke| stroke.paint);
+        let source = Source {
+            timeline,
+            hints,
+            paint: &paint_of,
+            size: &size,
+            survey: &self.survey,
+        };
+        let width_at = |frame: f64| {
+            vec![
+                timeline
+                    .stroke(id, frame)
+                    .map_or(0.0, |stroke| stroke.width),
+            ]
+        };
+        let width = timeline.fit(
+            &width_at,
+            hints,
+            tolerance::LENGTH,
+            places_for(tolerance::LENGTH),
+        );
+        let solid = self.marked_geometry(node, path, marks, |found| shapes::heads(&found.heads).0);
+        let open = self.marked_geometry(node, path, marks, |found| shapes::heads(&found.heads).1);
+        let roles = [
+            Role::Fill(FillRule::NonZero),
+            Role::Stroke {
+                width: &width,
+                cap: StrokeCap::Round,
+                join: StrokeJoin::Round,
+            },
+        ];
+        let mut items = Vec::new();
+        for (geometry, role) in [solid, open].iter().zip(&roles) {
+            let Geometry::Contours(contours) = geometry else {
+                continue;
+            };
+            if contours(0.0).is_empty() {
+                continue;
+            }
+            // The notes are the stroke's own, already given.
+            if let (Some(paint_item), _) = paint::item(&source, role) {
+                let mut group =
+                    self.geometry_items(node, hints, geometry, &|_| 0.0, StrokeJoin::Round);
+                group.push(paint_item);
+                items.push(group_item(group));
+            }
+        }
+        items
     }
 
     /// The shape items of `geometry`, moved `inset(frame)` pixels inward

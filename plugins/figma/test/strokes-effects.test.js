@@ -73,7 +73,26 @@ test('sides of different widths become the widest, with a note', async () => {
   assert.match(notes[0].message, /different widths/);
 });
 
-test('dashes, arrow ends and varying widths are noted', async () => {
+test('dashes and varying widths are noted', async () => {
+  const { layers, notes } = await convert(
+    F.vector({
+      name: 'Wavy',
+      width: 100,
+      height: 0,
+      vectorPaths: [{ windingRule: 'NONE', data: 'M 0 0 L 100 0' }],
+      strokes: [F.solid(0, 0, 0)],
+      strokeWeight: 2,
+      dashPattern: [4, 4],
+      variableWidthStrokeProperties: { widthProfile: 'TAPER' },
+    }),
+  );
+  assert.deepEqual(layers[0].stroke, { paint: '#000000', width: 2 });
+  const messages = notes.map((note) => note.message).join('\n');
+  assert.match(messages, /dashed stroke is drawn as a solid line/);
+  assert.match(messages, /varying width/);
+});
+
+test('arrow ends on a vector or a line become end styles on both ends', async () => {
   const { layers, notes } = await convert(
     F.vector({
       name: 'Arrow',
@@ -83,15 +102,54 @@ test('dashes, arrow ends and varying widths are noted', async () => {
       strokes: [F.solid(0, 0, 0)],
       strokeWeight: 2,
       strokeCap: 'ARROW_LINES',
-      dashPattern: [4, 4],
-      variableWidthStrokeProperties: { widthProfile: 'TAPER' },
     }),
+    F.line({ name: 'Rule', width: 80, strokes: [F.solid(0, 0, 0)], strokeWeight: 2, strokeCap: 'ARROW_EQUILATERAL' }),
+    F.line({ name: 'Dots', width: 80, strokes: [F.solid(0, 0, 0)], strokeWeight: 2, strokeCap: 'CIRCLE_FILLED' }),
+  );
+  assert.deepEqual(layers[0].stroke, { paint: '#000000', width: 2, start_style: 'line_arrow', end_style: 'line_arrow' });
+  assert.deepEqual(layers[1].stroke, { paint: '#000000', width: 2, start_style: 'triangle_arrow', end_style: 'triangle_arrow' });
+  assert.deepEqual(layers[2].stroke, { paint: '#000000', width: 2, start_style: 'circle', end_style: 'circle' });
+  assert.deepEqual(notes, []);
+});
+
+test('each end of a vector keeps its own style when Figma gives them per point', async () => {
+  const network = (caps) => ({
+    vertices: caps.map((strokeCap, index) => ({ x: index * 50, y: 0, strokeCap })),
+    segments: caps.slice(1).map((_, index) => ({ start: index, end: index + 1 })),
+  });
+  const vector = (name, caps) =>
+    F.vector({
+      name,
+      width: 100,
+      height: 0,
+      vectorPaths: [{ windingRule: 'NONE', data: 'M 0 0 L 50 0 L 100 0' }],
+      vectorNetwork: network(caps),
+      strokes: [F.solid(0, 0, 0)],
+      strokeWeight: 2,
+      strokeCap: 'MIXED',
+    });
+  const { layers, notes } = await convert(
+    vector('Tail and head', ['CIRCLE_FILLED', 'NONE', 'ARROW_EQUILATERAL']),
+    vector('Only the head', ['NONE', 'NONE', 'DIAMOND_FILLED']),
+    vector('Arrow and round', ['ROUND', 'NONE', 'ARROW_LINES']),
+  );
+  assert.deepEqual(layers[0].stroke, { paint: '#000000', width: 2, start_style: 'circle', end_style: 'triangle_arrow' });
+  assert.deepEqual(layers[1].stroke, { paint: '#000000', width: 2, end_style: 'diamond' });
+  // A plain cap on the other end is the stroke's cap.
+  assert.deepEqual(layers[2].stroke, { paint: '#000000', width: 2, cap: 'round', end_style: 'line_arrow' });
+  assert.deepEqual(notes, []);
+});
+
+test('line ends that cannot be told apart are drawn flat, with a note', async () => {
+  const { layers, notes } = await convert(
+    F.line({ name: 'Unknown', width: 80, strokes: [F.solid(0, 0, 0)], strokeWeight: 2, strokeCap: 'MIXED' }),
+    F.line({ name: 'Strange', width: 80, strokes: [F.solid(0, 0, 0)], strokeWeight: 2, strokeCap: 'WAVY' }),
   );
   assert.deepEqual(layers[0].stroke, { paint: '#000000', width: 2 });
+  assert.deepEqual(layers[1].stroke, { paint: '#000000', width: 2 });
   const messages = notes.map((note) => note.message).join('\n');
-  assert.match(messages, /arrow lines line ends/);
-  assert.match(messages, /dashed stroke is drawn as a solid line/);
-  assert.match(messages, /varying width/);
+  assert.match(messages, /line ends differ from point to point/);
+  assert.match(messages, /wavy line ends are not in Moshionly/);
 });
 
 test('a gradient stroke on a line runs along the line', async () => {

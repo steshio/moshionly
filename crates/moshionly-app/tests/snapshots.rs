@@ -1400,6 +1400,113 @@ fn effects() {
     }
 }
 
+/// Lines and arrows: an arrow selected with its two end handles, its length
+/// and angle in the Design panel and its start and end styles under Stroke,
+/// beside an arrow with an open head and a dot at its start.
+#[test]
+fn arrows() {
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1440.0, 1100.0);
+    for variant in Variant::ALL {
+        let mut shell = demo_shell();
+        let editor = shell.editor_mut();
+        let artboard = editor.artboard_at(egui::pos2(100.0, 100.0)).unwrap();
+        let mut draw = |tool, from: (f32, f32), to: (f32, f32)| {
+            editor
+                .add_line(
+                    tool,
+                    egui::pos2(from.0, from.1),
+                    egui::pos2(to.0, to.1),
+                    Some(&artboard),
+                )
+                .expect("the line is drawn")
+        };
+        let main = draw(
+            moshionly_app::shell::Tool::Arrow,
+            (120.0, 700.0),
+            (520.0, 560.0),
+        );
+        let open = draw(
+            moshionly_app::shell::Tool::Line,
+            (120.0, 820.0),
+            (520.0, 820.0),
+        );
+        let style = |id: &moshionly_core::NodeId, stroke: serde_json::Value| {
+            moshionly_core::Edit::set(id.clone(), "stroke", stroke)
+        };
+        editor
+            .apply(
+                "Style the arrows",
+                &[
+                    style(
+                        &main,
+                        serde_json::json!({ "paint": "#0D99FF", "width": 6, "start_style": "circle" }),
+                    ),
+                    style(
+                        &open,
+                        serde_json::json!({
+                            "paint": "#E17055", "width": 4,
+                            "start_style": "diamond", "end_style": "line_arrow"
+                        }),
+                    ),
+                ],
+            )
+            .expect("the arrows are styled");
+        editor.selection.select(main);
+        let (path, image) = snapshot("arrows", size, variant, move |ui| {
+            shell.show(ui);
+        });
+        assert_rendered(&image, size, variant);
+        println!("wrote {}", path.display());
+    }
+}
+
+/// The editor with the inspector at its narrowest and an arrow selected,
+/// with a long name on each end: the Start and End menus show as much of the
+/// style's name as the width allows, and the swap button is not in their way.
+#[test]
+fn narrow_inspector_with_an_arrow() {
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1440.0, 900.0);
+    for variant in Variant::ALL {
+        let mut shell = demo_shell();
+        let editor = shell.editor_mut();
+        let artboard = editor.artboard_at(egui::pos2(100.0, 100.0)).unwrap();
+        let id = editor
+            .add_line(
+                moshionly_app::shell::Tool::Arrow,
+                egui::pos2(120.0, 700.0),
+                egui::pos2(520.0, 560.0),
+                Some(&artboard),
+            )
+            .expect("the arrow is drawn");
+        editor
+            .apply(
+                "Style the arrow",
+                &[moshionly_core::Edit::set(
+                    id.clone(),
+                    "stroke",
+                    serde_json::json!({
+                        "paint": "#0D99FF", "width": 4,
+                        "start_style": "reversed_triangle", "end_style": "triangle_arrow"
+                    }),
+                )],
+            )
+            .expect("the arrow is styled");
+        editor.selection.select(id);
+        let (path, image) = snapshot("narrow-inspector-arrow", size, variant, move |ui| {
+            shell.panels_mut().right = moshionly_app::theme::Theme::of(ui).size.panel_min;
+            shell.show(ui);
+        });
+        assert_rendered(&image, size, variant);
+        println!("wrote {}", path.display());
+    }
+}
+
 /// Made-up video frames, so the snapshot needs no `ffmpeg`: an evening
 /// gradient whose light drifts with the moment of the file.
 struct FakeFrames;
@@ -1519,6 +1626,7 @@ fn viewport() {
             let overlays = Overlays {
                 outlines: vec![OrientedBox::from_rect(rect_at(120.0, 700.0, 160.0, 160.0))],
                 selection: Some(OrientedBox::new(rect_at(320.0, 180.0, 560.0, 320.0), -12.0)),
+                line: None,
                 show_size: true,
                 hover: Some(OrientedBox::from_rect(rect_at(1300.0, 140.0, 280.0, 200.0))),
                 marquee: Some(rect_at(60.0, 640.0, 420.0, 320.0)),

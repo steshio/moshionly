@@ -10,13 +10,14 @@ use egui::{Modifiers, Pos2, Rect, Vec2};
 use moshionly_core::{Document, EditError, Family, NodeId, Point, build};
 
 use super::Editor;
+use super::line::{constrained, line_edit, snapped_end};
 use super::selection::is_held;
 use super::snap::{SnapTargets, snap_point, snap_rect};
 use super::transform::{
     Item, ResizeMode, WorldBox, angle, bounds_of, box_of, locked_to_axis, resize_edits, resized,
     rotate_edits, rotation_delta,
 };
-use crate::viewport::{Anchor, Handle};
+use crate::viewport::{Anchor, Handle, LineEnd};
 
 /// How close, in screen points, something must come to a line to snap.
 pub const SNAP_DISTANCE: f32 = 6.0;
@@ -59,6 +60,19 @@ pub enum Drag {
         items: Vec<Item>,
         /// The point they turn about.
         pivot: Pos2,
+    },
+    /// Moving one end of a selected line.
+    LineEnd {
+        /// The line, as it was.
+        item: Item,
+        /// The end being moved.
+        end: LineEnd,
+        /// The other end, which stays where it is.
+        fixed: Pos2,
+        /// How far the end was from the pointer when it was grabbed.
+        grab: Vec2,
+        /// What the end snaps to.
+        targets: SnapTargets,
     },
 }
 
@@ -200,17 +214,39 @@ impl Editor {
         })
     }
 
-    /// Starts dragging a handle of the selection box. Opens the gesture.
+    /// Starts dragging one end of the selected line. Opens the gesture.
+    fn begin_line_end(&mut self, end: LineEnd, world: Pos2) -> Option<Drag> {
+        let line = self.handled_line()?;
+        let item = Item::of(&self.document, &line.id)?;
+        let (moving, fixed) = match end {
+            LineEnd::Start => (line.start, line.end),
+            LineEnd::End => (line.end, line.start),
+        };
+        let targets = self.snap_targets(std::slice::from_ref(&item));
+        self.begin_gesture("Move line end");
+        self.drag_start = Some(Arc::clone(&self.document));
+        Some(Drag::LineEnd {
+            item,
+            end,
+            fixed,
+            grab: moving - world,
+            targets,
+        })
+    }
+
+    /// Starts dragging a handle of the selection box, or an end of the
+    /// selected line. Opens the gesture.
     pub fn begin_handle(&mut self, handle: Handle, world: Pos2) -> Option<Drag> {
-        if self.drag_items().is_empty() {
-            return None;
-        }
         let (summary, inside) = match handle {
+            Handle::LineEnd(end) => return self.begin_line_end(end, world),
             Handle::Resize(_) => ("Resize", true),
             Handle::Rotate(_) => ("Rotate", false),
             // A gradient's point is dragged by `begin_gradient_drag`.
             Handle::Gradient(_) => return None,
         };
+        if self.drag_items().is_empty() {
+            return None;
+        }
         if !self.begin_drag_gesture(summary, inside) {
             return None;
         }
@@ -227,6 +263,7 @@ impl Editor {
                     document: Arc::clone(&self.document),
                 }
             }),
+            Handle::LineEnd(_) => None,
             Handle::Rotate(_) => {
                 let items: Vec<Item> = items.into_iter().filter(|item| !item.artboard).collect();
                 box_of(&items).map(|pivot| Drag::Rotate {
@@ -330,6 +367,28 @@ impl Editor {
                 self.apply("Rotate", &rotate_edits(items, center, delta))?;
                 Ok(Vec::new())
             }
+            Drag::LineEnd {
+                item,
+                end,
+                fixed,
+                grab,
+                targets,
+            } => {
+                let mut at = world + *grab;
+                if modifiers.shift {
+                    at = constrained(*fixed, at);
+                }
+                let mut guides = Vec::new();
+                if snaps(modifiers) {
+                    (at, guides) = snapped_end(*fixed, at, targets, threshold, modifiers.shift);
+                }
+                let (start, finish) = match end {
+                    LineEnd::Start => (at, *fixed),
+                    LineEnd::End => (*fixed, at),
+                };
+                self.apply("Move line end", &[line_edit(item, start, finish)])?;
+                Ok(guides)
+            }
         }
     }
 
@@ -421,6 +480,120 @@ mod tests {
             .unwrap();
         assert_eq!(frame(&editor, "loose").1, 100.0);
         editor.end_drag();
+    }
+
+    /// A line from (200, 300) to (400, 300) in the first artboard.
+    fn with_a_line() -> (Editor, NodeId) {
+        let mut editor = editor();
+        let id = editor
+            .add_line(
+                crate::shell::Tool::Line,
+                pos2(200.0, 300.0),
+                pos2(400.0, 300.0),
+                Some(&NodeId::from("ab")),
+            )
+            .unwrap();
+        editor.selection.select(id.clone());
+        (editor, id)
+    }
+
+    #[test]
+    fn dragging_an_end_of_a_line_moves_that_end_only_in_one_undo_step() {
+        let (mut editor, id) = with_a_line();
+        let drag = editor
+            .begin_handle(Handle::LineEnd(LineEnd::End), pos2(402.0, 301.0))
+            .unwrap();
+        // The pointer was 2 and 1 off the end when it grabbed it: the end
+        // keeps that distance rather than jumping to the pointer.
+        for at in [pos2(450.0, 340.0), pos2(500.0, 380.0)] {
+            editor.drag_to(&drag, at, Modifiers::CTRL, 1.0).unwrap();
+        }
+        editor.end_drag();
+        let line = editor.line_ends(&id).unwrap();
+        assert_eq!(line.start, pos2(200.0, 300.0));
+        assert_eq!(line.end, pos2(498.0, 379.0));
+        assert_eq!(editor.undo_label().as_deref(), Some("Undo Move line end"));
+        editor.undo().unwrap();
+        let line = editor.line_ends(&id).unwrap();
+        assert_eq!(
+            (line.start, line.end),
+            (pos2(200.0, 300.0), pos2(400.0, 300.0))
+        );
+    }
+
+    #[test]
+    fn the_start_of_a_line_moves_too_and_shift_and_snapping_apply() {
+        let (mut editor, id) = with_a_line();
+        let drag = editor
+            .begin_handle(Handle::LineEnd(LineEnd::Start), pos2(200.0, 300.0))
+            .unwrap();
+        // Shift holds it to 45 degrees about the other end.
+        editor
+            .drag_to(
+                &drag,
+                pos2(300.0, 395.0),
+                Modifiers::SHIFT | Modifiers::CTRL,
+                1.0,
+            )
+            .unwrap();
+        let line = editor.line_ends(&id).unwrap();
+        assert_eq!(line.end, pos2(400.0, 300.0), "the other end stays put");
+        assert!(((line.start.x - 400.0).abs() - (line.start.y - 300.0).abs()).abs() < 1e-3);
+        // Snapping pulls it onto the artboard's left edge.
+        let guides = editor
+            .drag_to(&drag, pos2(4.0, 300.0), Modifiers::NONE, 1.0)
+            .unwrap();
+        assert_eq!(editor.line_ends(&id).unwrap().start.x, 0.0);
+        assert!(!guides.is_empty());
+        editor.end_drag();
+    }
+
+    #[test]
+    fn a_locked_line_cannot_have_an_end_dragged() {
+        let (mut editor, id) = with_a_line();
+        editor
+            .apply("Lock", &[moshionly_core::Edit::set(id, "locked", true)])
+            .unwrap();
+        assert!(
+            editor
+                .begin_handle(Handle::LineEnd(LineEnd::End), pos2(400.0, 300.0))
+                .is_none()
+        );
+        assert!(!editor.in_gesture());
+    }
+
+    #[test]
+    fn a_hidden_line_that_is_selected_has_no_handles_to_drag() {
+        let (mut editor, id) = with_a_line();
+        assert!(editor.handled_line().is_some());
+        editor
+            .apply(
+                "Hide",
+                &[moshionly_core::Edit::set(id.clone(), "hidden", true)],
+            )
+            .unwrap();
+        // It stays selected, and still a line whose length and angle can be
+        // typed, but it draws nothing, so there is nothing to grab.
+        assert!(editor.selected_line().is_some());
+        assert!(editor.handled_line().is_none());
+        for end in [LineEnd::Start, LineEnd::End] {
+            assert!(
+                editor
+                    .begin_handle(Handle::LineEnd(end), pos2(400.0, 300.0))
+                    .is_none()
+            );
+            assert!(!editor.in_gesture());
+        }
+        // Shown again, its ends can be grabbed again.
+        editor
+            .apply("Show", &[moshionly_core::Edit::set(id, "hidden", false)])
+            .unwrap();
+        assert!(editor.handled_line().is_some());
+        assert!(
+            editor
+                .begin_handle(Handle::LineEnd(LineEnd::End), pos2(400.0, 300.0))
+                .is_some()
+        );
     }
 
     #[test]

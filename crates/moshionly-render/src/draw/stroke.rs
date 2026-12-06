@@ -7,7 +7,13 @@
 //! that is not closed has no inside, so its stroke is always centred. In a
 //! path with closed and open pieces, each piece is stroked as its kind
 //! asks.
+//!
+//! The ends of an open path can carry a marker, an arrowhead or the like.
+//! The stroke, which stops short under the marker, and the marker are
+//! joined into one shape and filled once, so a see-through stroke is not
+//! darker where they meet.
 
+use moshionly_core::ends::Head;
 use moshionly_core::model::{StrokeCap, StrokeJoin, StrokePosition};
 use moshionly_core::scene::SceneStroke;
 use skia_safe as sk;
@@ -64,10 +70,11 @@ pub(crate) fn side(stroke: &SceneStroke, closed: bool) -> Option<sk::ClipOp> {
 
 /// Strokes `outline` on `canvas`, faded by `opacity`.
 pub(crate) fn draw(canvas: &sk::Canvas, outline: &Outline, stroke: &SceneStroke, opacity: f32) {
-    if outline.split.is_some() && side(stroke, true).is_some() {
+    if outline.marked.is_some() || (outline.split.is_some() && side(stroke, true).is_some()) {
         // The closed pieces are stroked on one side and the open ones
-        // centred. Filling the area both cover draws them in one go, so a
-        // see-through stroke is not doubled where they overlap.
+        // centred, or the stroke has markers. Filling the area it all
+        // covers draws it in one go, so a see-through stroke is not doubled
+        // where the parts overlap.
         if let (Some(area), Some(paint)) =
             (area(outline, stroke), paint::fill(&stroke.paint, opacity))
         {
@@ -95,10 +102,63 @@ pub(crate) fn draw(canvas: &sk::Canvas, outline: &Outline, stroke: &SceneStroke,
 /// coordinates. Hit testing and bounds use it, so a stroke is found and
 /// measured where it is drawn.
 pub(crate) fn area(outline: &Outline, stroke: &SceneStroke) -> Option<sk::Path> {
-    outline
+    let (shaft, heads) = match &outline.marked {
+        Some(marked) => (&marked.shaft, marked.heads.as_slice()),
+        None => (outline, [].as_slice()),
+    };
+    shaft
         .parts()
         .filter_map(|part| part_area(part, stroke))
+        .chain(heads.iter().map(|head| head_area(head, stroke)))
         .reduce(|all, one| all.op(&one, sk::PathOp::Union).unwrap_or(all))
+}
+
+/// The area a marker covers.
+fn head_area(head: &Head, stroke: &SceneStroke) -> sk::Path {
+    let point = |p: &[f64; 2]| sk::Point::new(p[0] as f32, p[1] as f32);
+    match head {
+        Head::Polygon(points) => {
+            let points: Vec<sk::Point> = points.iter().map(point).collect();
+            sk::Path::polygon(&points, true, sk::PathFillType::Winding, None)
+        }
+        Head::Circle { center, radius } => sk::Path::circle(point(center), *radius as f32, None),
+        Head::Line(points) => {
+            let points: Vec<sk::Point> = points.iter().map(point).collect();
+            let line = sk::Path::polygon(&points, false, sk::PathFillType::Winding, None);
+            let mut paint = sk::Paint::default();
+            paint.set_style(sk::PaintStyle::Stroke);
+            paint.set_stroke_width(stroke.width as f32);
+            paint.set_stroke_cap(sk::PaintCap::Round);
+            paint.set_stroke_join(sk::PaintJoin::Round);
+            let mut builder = sk::PathBuilder::new();
+            if sk::path_utils::fill_path_with_paint(&line, &paint, &mut builder, None, None) {
+                builder.detach()
+            } else {
+                sk::Path::default()
+            }
+        }
+    }
+}
+
+/// The box around the markers of `outline`, `None` when it has none. A
+/// marker's lines are as wide as the stroke, so the box takes half of that
+/// on every side.
+pub(crate) fn heads_bounds(outline: &Outline, stroke: &SceneStroke) -> Option<sk::Rect> {
+    let marked = outline.marked.as_ref()?;
+    let half = (stroke.width.max(0.0) / 2.0) as f32;
+    marked
+        .heads
+        .iter()
+        .map(|head| *head_area(head, stroke).bounds())
+        .map(|bounds| bounds.with_outset((half, half)))
+        .reduce(|all, one| {
+            sk::Rect::new(
+                all.left.min(one.left),
+                all.top.min(one.top),
+                all.right.max(one.right),
+                all.bottom.max(one.bottom),
+            )
+        })
 }
 
 /// The area a stroke covers along an outline whose pieces are all of one
@@ -127,7 +187,7 @@ mod tests {
     use super::*;
     use crate::draw::geometry;
     use moshionly_core::Color;
-    use moshionly_core::model::{Anchor, FillRule, PathData, Subpath};
+    use moshionly_core::model::{Anchor, EndStyle, FillRule, PathData, Subpath};
     use moshionly_core::scene::ScenePaint;
 
     fn stroke(width: f64, position: StrokePosition) -> SceneStroke {
@@ -137,6 +197,8 @@ mod tests {
             position,
             cap: StrokeCap::Butt,
             join: StrokeJoin::Miter,
+            start_style: EndStyle::None,
+            end_style: EndStyle::None,
         }
     }
 
@@ -278,5 +340,98 @@ mod tests {
         assert!(!outside.contains((1.0, 20.0)));
         assert!(area(&square(), &stroke(0.0, StrokePosition::Center)).is_none());
         assert!(area(&square(), &stroke(f64::NAN, StrokePosition::Center)).is_none());
+    }
+
+    /// The stroke with `end` at the end of the line from 0 to 40 at y 20,
+    /// and its outline with the markers.
+    fn marked_line(width: f64, end: EndStyle) -> (Outline, SceneStroke) {
+        use moshionly_core::ends;
+        let path = PathData {
+            subpaths: vec![Subpath {
+                anchors: vec![Anchor::corner(0.0, 20.0), Anchor::corner(40.0, 20.0)],
+                closed: false,
+            }],
+            fill_rule: FillRule::NonZero,
+        };
+        let mut line = geometry::pen(&path);
+        let mut stroke = stroke(width, StrokePosition::Center);
+        stroke.end_style = end;
+        let marks = ends::resolve(&path, stroke.start_style, end, width).unwrap();
+        line.marked = Some(Box::new(geometry::Marked {
+            shaft: geometry::pen(&marks.shaft),
+            heads: marks.heads,
+        }));
+        (line, stroke)
+    }
+
+    #[test]
+    fn a_triangle_arrow_widens_the_end_and_the_stroke_stops_under_it() {
+        // 2 wide: the head is 8 long and 8 wide, tip on the end at x = 40.
+        let (line, stroke) = marked_line(2.0, EndStyle::TriangleArrow);
+        let area = area(&line, &stroke).unwrap();
+        assert!(area.contains((20.0, 20.0)), "the stroke");
+        assert!(area.contains((34.0, 23.0)), "a wing of the head");
+        assert!(!area.contains((41.0, 20.0)), "nothing past the tip");
+        // The stroke's square end does not show past the tip of the head: a
+        // pixel beside the tip, where the stroke would still be.
+        assert!(!area.contains((39.5, 20.9)));
+        // Without the style the same line has no wing.
+        let plain = area_of_plain();
+        assert!(!plain.contains((34.0, 23.0)));
+    }
+
+    fn area_of_plain() -> sk::Path {
+        let line = open_line(0.0, 40.0);
+        area(&line, &stroke(2.0, StrokePosition::Center)).unwrap()
+    }
+
+    #[test]
+    fn every_marker_draws_something_beside_the_stroke() {
+        // Pixels well clear of the 4 wide band the plain stroke covers.
+        let beside = |line: &Outline, stroke: &SceneStroke| {
+            let mut surface = sk::surfaces::raster_n32_premul((60, 60)).unwrap();
+            draw(surface.canvas(), line, stroke, 1.0);
+            let image = surface.image_snapshot();
+            let pixmap = image.peek_pixels().unwrap();
+            (0..60)
+                .flat_map(|x| (0..60).map(move |y| (x, y)))
+                .filter(|(_, y)| (*y - 20i32).abs() > 3)
+                .filter(|(x, y)| pixmap.get_color((*x, *y)).a() > 128)
+                .count()
+        };
+        let plain = open_line(0.0, 40.0);
+        assert_eq!(beside(&plain, &stroke(4.0, StrokePosition::Center)), 0);
+        for style in EndStyle::ALL.into_iter().skip(1) {
+            let (line, stroke) = marked_line(4.0, style);
+            let count = beside(&line, &stroke);
+            assert!(count > 20, "{style:?} draws {count} pixels beside the line");
+        }
+    }
+
+    #[test]
+    fn a_see_through_stroke_is_even_where_the_marker_meets_it() {
+        let (line, mut stroke) = marked_line(6.0, EndStyle::TriangleArrow);
+        stroke.paint = ScenePaint::solid(Color::rgba(0, 0, 0, 128));
+        let mut surface = sk::surfaces::raster_n32_premul((60, 60)).unwrap();
+        draw(surface.canvas(), &line, &stroke, 1.0);
+        let image = surface.image_snapshot();
+        let pixmap = image.peek_pixels().unwrap();
+        // Along the middle of the line, from the plain stroke into the head,
+        // the alpha does not go up where the two overlap.
+        let alphas: Vec<u8> = (4..38).map(|x| pixmap.get_color((x, 20)).a()).collect();
+        assert!(
+            alphas.iter().all(|a| (*a as i32 - 128).abs() <= 1),
+            "{alphas:?}"
+        );
+    }
+
+    #[test]
+    fn markers_are_found_and_measured_with_the_stroke() {
+        let (line, stroke) = marked_line(2.0, EndStyle::Circle);
+        let bounds = heads_bounds(&line, &stroke).unwrap();
+        // A circle 8 across centred on the end, and a hair for the edge.
+        assert!(bounds.right >= 44.0 && bounds.top <= 16.0 && bounds.bottom >= 24.0);
+        let plain = open_line(0.0, 40.0);
+        assert!(heads_bounds(&plain, &stroke).is_none());
     }
 }

@@ -1,0 +1,23 @@
+{
+  "format": "moshionly",
+  "version": 1,
+  "name": "Arrows",
+  "nodes": [
+    {"id":"board","parent":null,"index":"a0","type":"artboard","name":"Arrows","width":360,"height":260,"fill":"#F4F5F7"},
+    {"id":"end_line_arrow","type":"path","name":"line_arrow","x":20,"y":22,"width":150,"height":1,"path":{"subpaths":[{"anchors":[{"point":[0,0]},{"point":[1,0]}]}]},"stroke":{"paint":"#1E272E","width":4,"end_style":"line_arrow"},"parent":"board","index":"a0"},
+    {"id":"start_line_arrow","type":"path","name":"start line_arrow","x":190,"y":22,"width":150,"height":1,"path":{"subpaths":[{"anchors":[{"point":[0,0]},{"point":[1,0]}]}]},"stroke":{"paint":"#E17055","width":2,"start_style":"line_arrow","end_style":"triangle_arrow"},"parent":"board","index":"a1"},
+    {"id":"end_triangle_arrow","type":"path","name":"triangle_arrow","x":20,"y":48,"width":150,"height":1,"path":{"subpaths":[{"anchors":[{"point":[0,0]},{"point":[1,0]}]}]},"stroke":{"paint":"#1E272E","width":4,"end_style":"triangle_arrow"},"parent":"board","index":"a2"},
+    {"id":"start_triangle_arrow","type":"path","name":"start triangle_arrow","x":190,"y":48,"width":150,"height":1,"path":{"subpaths":[{"anchors":[{"point":[0,0]},{"point":[1,0]}]}]},"stroke":{"paint":"#E17055","width":2,"start_style":"triangle_arrow","end_style":"circle"},"parent":"board","index":"a3"},
+    {"id":"end_reversed_triangle","type":"path","name":"reversed_triangle","x":20,"y":74,"width":150,"height":1,"path":{"subpaths":[{"anchors":[{"point":[0,0]},{"point":[1,0]}]}]},"stroke":{"paint":"#1E272E","width":4,"end_style":"reversed_triangle"},"parent":"board","index":"a4"},
+    {"id":"start_reversed_triangle","type":"path","name":"start reversed_triangle","x":190,"y":74,"width":150,"height":1,"path":{"subpaths":[{"anchors":[{"point":[0,0]},{"point":[1,0]}]}]},"stroke":{"paint":"#E17055","width":2,"start_style":"reversed_triangle","end_style":"triangle_arrow"},"parent":"board","index":"a5"},
+    {"id":"end_circle","type":"path","name":"circle","x":20,"y":100,"width":150,"height":1,"path":{"subpaths":[{"anchors":[{"point":[0,0]},{"point":[1,0]}]}]},"stroke":{"paint":"#1E272E","width":4,"end_style":"circle"},"parent":"board","index":"a6"},
+    {"id":"start_circle","type":"path","name":"start circle","x":190,"y":100,"width":150,"height":1,"path":{"subpaths":[{"anchors":[{"point":[0,0]},{"point":[1,0]}]}]},"stroke":{"paint":"#E17055","width":2,"start_style":"circle","end_style":"circle"},"parent":"board","index":"a7"},
+    {"id":"end_square","type":"path","name":"square","x":20,"y":126,"width":150,"height":1,"path":{"subpaths":[{"anchors":[{"point":[0,0]},{"point":[1,0]}]}]},"stroke":{"paint":"#1E272E","width":4,"end_style":"square"},"parent":"board","index":"a8"},
+    {"id":"start_square","type":"path","name":"start square","x":190,"y":126,"width":150,"height":1,"path":{"subpaths":[{"anchors":[{"point":[0,0]},{"point":[1,0]}]}]},"stroke":{"paint":"#E17055","width":2,"start_style":"square","end_style":"triangle_arrow"},"parent":"board","index":"a9"},
+    {"id":"end_diamond","type":"path","name":"diamond","x":20,"y":152,"width":150,"height":1,"path":{"subpaths":[{"anchors":[{"point":[0,0]},{"point":[1,0]}]}]},"stroke":{"paint":"#1E272E","width":4,"end_style":"diamond"},"parent":"board","index":"a10"},
+    {"id":"start_diamond","type":"path","name":"start diamond","x":190,"y":152,"width":150,"height":1,"path":{"subpaths":[{"anchors":[{"point":[0,0]},{"point":[1,0]}]}]},"stroke":{"paint":"#E17055","width":2,"start_style":"diamond","end_style":"circle"},"parent":"board","index":"a11"},
+    {"id":"curve","type":"path","name":"Curve","x":20,"y":190,"width":120,"height":50,"path":{"subpaths":[{"anchors":[{"point":[0,1],"out":[0.2,0]},{"point":[1,1],"in":[0.8,0]}]}]},"stroke":{"paint":"#6C5CE7","width":3,"end_style":"triangle_arrow","start_style":"circle"},"parent":"board","index":"a12"},
+    {"id":"glass","type":"path","name":"See-through","x":160,"y":200,"width":90,"height":30,"path":{"subpaths":[{"anchors":[{"point":[0,0]},{"point":[1,1]}]}]},"stroke":{"paint":"#0D99FF66","width":6,"end_style":"triangle_arrow"},"parent":"board","index":"a13"},
+    {"id":"short","type":"path","name":"Short","x":280,"y":200,"width":40,"height":1,"path":{"subpaths":[{"anchors":[{"point":[0,0]},{"point":[1,0]}]}]},"stroke":{"paint":"#00B894","width":8,"end_style":"triangle_arrow","start_style":"diamond"},"parent":"board","index":"a14"}
+  ]
+}

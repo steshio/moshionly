@@ -318,6 +318,35 @@ fn picking_a_shape_from_the_menu_makes_it_the_tool_and_the_tile() {
 }
 
 #[test]
+fn the_line_and_the_arrow_are_in_the_shapes_menu() {
+    let mut harness = harness(LayoutStyle::Docked);
+    open_shapes(&mut harness);
+    // The rectangle is also the tile, so it is there twice.
+    for label in ["Ellipse", "Line", "Arrow", "Star"] {
+        assert_eq!(
+            all(&harness, label).len(),
+            1,
+            "{label} is a row of the menu"
+        );
+    }
+    assert_eq!(all(&harness, "Rectangle").len(), 2);
+    // In menu order, top to bottom.
+    let rows: Vec<f32> = ["Rectangle", "Ellipse", "Line", "Arrow", "Star"]
+        .iter()
+        .map(|label| all(&harness, label)[0].top())
+        .collect();
+    assert!(rows.windows(2).all(|pair| pair[0] < pair[1]), "{rows:?}");
+    pick(&mut harness, "Arrow");
+    assert_eq!(harness.state().tool(), Tool::Arrow);
+    // The tile shows it, and the menu checks it.
+    assert_eq!(harness.state().shape_tool(), Tool::Arrow);
+    open_shapes(&mut harness);
+    assert!(checked(&harness, "Arrow") && !checked(&harness, "Line"));
+    pick(&mut harness, "Line");
+    assert_eq!(harness.state().tool(), Tool::Line);
+}
+
+#[test]
 fn the_image_entry_opens_the_chooser_and_the_tile_keeps_the_last_shape() {
     let asked = Arc::new(AtomicUsize::new(0));
     let mut harness = harness(LayoutStyle::Docked);

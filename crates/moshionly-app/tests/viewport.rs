@@ -5,8 +5,8 @@ use egui_kittest::Harness;
 use moshionly_app::{
     theme,
     viewport::{
-        Anchor, Camera, GradientHandle, GradientHandles, Handle, OrientedBox, Overlays, Viewport,
-        ViewportEvent,
+        Anchor, Camera, GradientHandle, GradientHandles, Handle, LineEnd, OrientedBox, Overlays,
+        Viewport, ViewportEvent,
     },
 };
 
@@ -307,6 +307,61 @@ fn dragging_from_just_outside_a_corner_rotates() {
                 ..
             })
         ),
+        "{events:?}"
+    );
+}
+
+/// A selected line from world 60, 70 to 140, 130: on screen from 120, 90 to
+/// 280, 210 with [`camera`].
+fn a_line() -> Overlays {
+    Overlays {
+        line: Some([pos2(60.0, 70.0), pos2(140.0, 130.0)]),
+        ..Overlays::default()
+    }
+}
+
+#[test]
+fn the_two_ends_of_a_selected_line_are_its_handles() {
+    let mut harness = harness_with(camera(), a_line());
+    // Over the start, the end, and the middle of the line.
+    harness.hover_at(pos2(121.0, 91.0));
+    harness.run();
+    assert_eq!(
+        harness.state().handle,
+        Some(Handle::LineEnd(LineEnd::Start))
+    );
+    harness.hover_at(pos2(279.0, 211.0));
+    harness.run();
+    assert_eq!(harness.state().handle, Some(Handle::LineEnd(LineEnd::End)));
+    harness.hover_at(pos2(200.0, 150.0));
+    harness.run();
+    assert_eq!(
+        harness.state().handle,
+        None,
+        "the line itself is not a handle"
+    );
+}
+
+#[test]
+fn dragging_an_end_of_a_line_reports_that_end() {
+    let mut harness = harness_with(camera(), a_line());
+    let (end, to) = (pos2(280.0, 210.0), pos2(300.0, 240.0));
+    harness.hover_at(end);
+    harness.drag_at(end);
+    harness.hover_at(pos2(290.0, 225.0));
+    harness.hover_at(to);
+    harness.drop_at(to);
+    harness.run();
+    let events = &harness.state().events;
+    let handle = Handle::LineEnd(LineEnd::End);
+    assert!(
+        matches!(events.first(), Some(ViewportEvent::HandleDragStarted { handle: h, world, .. })
+            if *h == handle && close(*world, pos2(140.0, 130.0))),
+        "{events:?}"
+    );
+    assert!(
+        matches!(events.last(), Some(ViewportEvent::HandleDragStopped { handle: h, world, .. })
+            if *h == handle && close(*world, pos2(150.0, 145.0))),
         "{events:?}"
     );
 }

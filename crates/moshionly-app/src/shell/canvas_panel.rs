@@ -64,6 +64,25 @@ fn ruler_extent(overlays: &Overlays) -> Option<Rect> {
         .or_else(|| union_of(overlays.outlines.iter().copied()))
 }
 
+/// A drag that began on a handle of the selection (or an end of a selected
+/// line) as the plain drag it is for a drawing tool. Handles belong to the
+/// select tool: with another tool armed, a drag that starts on a handle
+/// draws, like a drag anywhere else.
+fn plain_drag(event: ViewportEvent) -> ViewportEvent {
+    match event {
+        ViewportEvent::HandleDragStarted {
+            world, modifiers, ..
+        } => ViewportEvent::DragStarted { world, modifiers },
+        ViewportEvent::HandleDragged {
+            world, modifiers, ..
+        } => ViewportEvent::Dragged { world, modifiers },
+        ViewportEvent::HandleDragStopped {
+            world, modifiers, ..
+        } => ViewportEvent::DragStopped { world, modifiers },
+        other => other,
+    }
+}
+
 impl Shell {
     /// The world point the rulers count from: the top-left corner of the
     /// scene being worked on.
@@ -279,6 +298,10 @@ impl Shell {
                 .into_iter()
                 .map(|path| (path.points, path.stops))
                 .collect();
+        } else if let Some(line) = self.editor.handled_line() {
+            // A line is held by its two ends, not by a box around them.
+            overlays.line = Some([line.start, line.end]);
+            overlays.show_size = false;
         } else {
             overlays.selection = self.editor.selection_box();
             // The handles of a gradient show while its Fill section does,
@@ -623,7 +646,7 @@ impl Shell {
     /// draws it. Afterwards the select tool comes back.
     fn draw_event(&mut self, tool: Tool, event: ViewportEvent, zoom: f32) {
         let text = tool == Tool::Text;
-        match event {
+        match plain_drag(event) {
             ViewportEvent::Clicked { world, .. } => {
                 let at = click_origin(world);
                 if text {
@@ -641,14 +664,15 @@ impl Shell {
                 }
                 self.editor.tool = Tool::Select;
             }
-            ViewportEvent::DragStarted { world, .. } => match self.editor.begin_create(tool, world)
-            {
-                Ok(drag) => self.drag = Some(CanvasDrag::Create(drag)),
-                Err(error) => {
-                    self.toasts.push(Toast::warning(error.to_string()));
-                    self.editor.tool = Tool::Select;
+            ViewportEvent::DragStarted { world, modifiers } => {
+                match self.editor.begin_create(tool, world, modifiers, zoom) {
+                    Ok(drag) => self.drag = Some(CanvasDrag::Create(drag)),
+                    Err(error) => {
+                        self.toasts.push(Toast::warning(error.to_string()));
+                        self.editor.tool = Tool::Select;
+                    }
                 }
-            },
+            }
             ViewportEvent::Dragged { world, modifiers } => {
                 if let Some(CanvasDrag::Create(drag)) = &self.drag {
                     let drag = drag.clone();
@@ -702,7 +726,7 @@ impl Shell {
             }
             true
         };
-        match event {
+        match plain_drag(event) {
             ViewportEvent::Clicked { world, .. } => {
                 press(self, world);
             }
