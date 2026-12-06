@@ -582,6 +582,66 @@ fn after_a_crash_recover_puts_the_work_back_unsaved_and_leaves_the_file_alone() 
 }
 
 #[test]
+fn recovering_with_autosave_off_keeps_the_old_copy_until_the_work_is_saved() {
+    let desk = Desk::new("recover-off");
+    let teaser = desk.project("Teaser");
+    let mut harness = started(&desk, Some(&teaser));
+    change(&mut harness, "#336699");
+    pass(&desk, &mut harness, 3.0);
+    drop(harness);
+
+    // The next launch has autosave off, and the person recovers the work.
+    let off = Settings {
+        autosave: false,
+        ..Settings::default()
+    };
+    let mut harness = started_with(&desk, off.clone(), None);
+    harness.get_by_label("Recover").click();
+    harness.run_steps(5);
+    assert!(harness.state().editor().has_unsaved_changes());
+    desk.advance(60.0);
+    harness.run_steps(4);
+    assert_eq!(desk.copies().len(), 1, "the only copy of the work stays");
+    drop(harness); // a second crash
+
+    let mut harness = started_with(&desk, off.clone(), None);
+    assert_eq!(harness.state().recovery_offers(), 1, "still there to ask");
+    harness.get_by_label("Recover").click();
+    harness.run_steps(5);
+    // Saved: now the old copy is of no use.
+    key(&mut harness, Modifiers::COMMAND, Key::S);
+    assert!(read(&teaser).contains("336699"));
+    assert!(desk.copies().is_empty());
+    drop(harness);
+    let harness = started_with(&desk, off, None);
+    assert_eq!(harness.state().recovery_offers(), 0);
+}
+
+#[test]
+fn quitting_without_the_question_after_recovering_with_autosave_off_keeps_the_old_copy() {
+    let desk = Desk::new("recover-off-quit");
+    let teaser = desk.project("Teaser");
+    let mut harness = started(&desk, Some(&teaser));
+    change(&mut harness, "#336699");
+    pass(&desk, &mut harness, 3.0);
+    drop(harness);
+
+    let off = Settings {
+        autosave: false,
+        ..Settings::default()
+    };
+    let mut harness = started_with(&desk, off.clone(), None);
+    harness.get_by_label("Recover").click();
+    harness.run_steps(5);
+    // The system's own Quit asks nothing, and nothing else holds the work.
+    harness.state_mut().prepare_to_quit();
+    drop(harness);
+
+    let harness = started_with(&desk, off, None);
+    assert_eq!(harness.state().recovery_offers(), 1);
+}
+
+#[test]
 fn discard_throws_the_work_away_for_good() {
     let desk = Desk::new("discard");
     let teaser = desk.project("Teaser");

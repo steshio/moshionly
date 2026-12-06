@@ -132,7 +132,8 @@ pub(super) struct Autosave {
     /// about first.
     offers: VecDeque<Leftover>,
     /// Work just recovered, whose old copy is kept until this run's copy
-    /// of it is on disk: a crash right after recovering loses nothing.
+    /// of it is on disk, or the work is saved: a crash right after
+    /// recovering loses nothing, with autosave on or off.
     recovered: Option<Leftover>,
 }
 
@@ -254,6 +255,12 @@ impl Shell {
             // A copy that fails after this is a new trouble to tell about.
             self.autosave.failing = false;
             self.drop_copy();
+            // Work that was recovered keeps its old copy until it is saved
+            // (or let go): with autosave off that copy is the only one, so
+            // only saving makes it no use.
+            if !unsaved && let Some(old) = self.autosave.recovered.take() {
+                old.discard();
+            }
             return;
         }
         let now = since_epoch(self.home.desktop.now());
@@ -358,11 +365,6 @@ impl Shell {
             }
             state.on_disk = false;
         }
-        // Work that was recovered and is not worth a copy any more (saved,
-        // or autosave off): its old copy is no use either.
-        if let Some(old) = state.recovered.take() {
-            old.discard();
-        }
     }
 
     /// The app is closing: finishes the copy being written and ends this
@@ -377,14 +379,18 @@ impl Shell {
             self.copied(done);
         }
         let unsaved = self.editor.session().read(|s| s.has_unsaved_changes());
-        let keep = unsaved && !self.closing && self.settings.autosave;
+        let unasked = unsaved && !self.closing;
+        let keep = unasked && self.settings.autosave;
         if keep {
             self.write_copy_now();
         }
         let state = &mut self.autosave;
-        // Old copies of recovered work go once this run's copy is there.
+        // The old copy of recovered work goes once the work is safe
+        // elsewhere: this run's copy is there, or the work was saved or
+        // given up. Unasked work with autosave off has no other copy, so
+        // its old one stays for the next launch (dropping it leaves it).
         if let Some(old) = state.recovered.take()
-            && (state.on_disk || !keep)
+            && ((keep && state.on_disk) || !unasked)
         {
             old.discard();
         }
