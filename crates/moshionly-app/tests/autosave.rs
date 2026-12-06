@@ -16,7 +16,7 @@ use egui_kittest::{
     Harness,
     kittest::{NodeT as _, Queryable as _},
 };
-use moshionly_agent::Origin;
+use moshionly_agent::{Origin, Session, SessionHandle};
 use moshionly_app::{
     home::Desktop,
     settings::Settings,
@@ -1357,4 +1357,79 @@ fn a_copy_of_a_twenty_megabyte_project_takes_a_fraction_of_a_second() {
     assert!(took < Duration::from_secs(5), "took {took:?}");
     recovery.finish(false);
     let _ = std::fs::remove_dir_all(folder);
+}
+
+/// A shell on a very large project, with a desk of its own.
+fn shell_on_big_project(desk: &Desk) -> Shell {
+    let document = io::parse(&big_project(130_000)).unwrap();
+    let mut session = Session::new(document);
+    session.mark_clean();
+    let renderer = Renderer::new(FontLibrary::bundled(), AssetLoader::default());
+    let mut shell = Shell::headless(Settings::default(), SessionHandle::new(session), renderer);
+    shell.set_desktop(Box::new(desk.clone()));
+    shell
+}
+
+fn recolour(shell: &mut Shell, colour: &str) {
+    let scene = shell.editor().document().artboards()[0].clone();
+    shell
+        .editor_mut()
+        .apply("Recolour", &[Edit::set(scene, "fill", colour)])
+        .unwrap();
+}
+
+#[test]
+fn starting_a_copy_of_a_twenty_megabyte_project_does_not_hold_the_window_up() {
+    let desk = Desk::new("big-frame");
+    let mut shell = shell_on_big_project(&desk);
+    let ctx = egui::Context::default();
+    shell.keep_autosaving(&ctx);
+    recolour(&mut shell, "#336699");
+    shell.keep_autosaving(&ctx);
+    desk.advance(3.0);
+
+    // This is what autosave adds to the frame that starts a copy.
+    let started = std::time::Instant::now();
+    shell.keep_autosaving(&ctx);
+    let starting = started.elapsed();
+    assert!(shell.is_autosaving(), "the copy is written on a thread");
+    assert!(desk.copies().is_empty(), "and is not written yet");
+
+    // The writing takes what it takes, off the window's thread.
+    let waited = std::time::Instant::now();
+    assert!(shell.wait_for_autosave(Duration::from_secs(30)));
+    let writing = starting + waited.elapsed();
+    eprintln!("starting a copy took {starting:?}, writing it took {writing:?}");
+    assert_eq!(desk.copies().len(), 1);
+    assert!(
+        starting * 4 < writing,
+        "starting took {starting:?} of the {writing:?} the copy needs"
+    );
+
+    // An edit made while a copy is being written does not wait for it. It
+    // does copy the whole document, as every edit does at this size (the
+    // editor holds the last version, so the session copies it before
+    // changing it), and so costs the same with or without a copy going on.
+    let plain = std::time::Instant::now();
+    recolour(&mut shell, "#778899");
+    let plain_edit = plain.elapsed();
+    shell.keep_autosaving(&ctx);
+    desk.advance(3.0);
+    shell.keep_autosaving(&ctx);
+    assert!(shell.wait_for_autosave(Duration::from_secs(30)));
+    recolour(&mut shell, "#990033");
+    shell.keep_autosaving(&ctx);
+    desk.advance(3.0);
+    shell.keep_autosaving(&ctx);
+    assert!(shell.is_autosaving());
+    let first = std::time::Instant::now();
+    recolour(&mut shell, "#112233");
+    let during_write = first.elapsed();
+    eprintln!("an edit {plain_edit:?}; the first edit during a write {during_write:?}");
+    assert!(
+        during_write * 2 < writing,
+        "an edit during a write took {during_write:?}, the write {writing:?}"
+    );
+    assert!(shell.wait_for_autosave(Duration::from_secs(30)));
+    shell.prepare_to_quit();
 }
