@@ -194,7 +194,15 @@ impl Shell {
             let viewport = viewport.show(ui, canvas);
             (
                 viewport,
-                tool_bar::tool_bar(ui, canvas, clear, tool, self.shape, &self.commands),
+                tool_bar::tool_bar(
+                    ui,
+                    canvas,
+                    clear,
+                    tool,
+                    self.shape,
+                    self.palette.is_open(),
+                    &self.commands,
+                ),
             )
         });
         drop(artboards);

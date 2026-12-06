@@ -37,8 +37,9 @@ use serde::{Deserialize, Serialize};
 use crate::theme::{Size, Theme};
 
 /// The least room the canvas keeps when panels are dragged wider or the
-/// window gets small.
-pub const CANVAS_MIN: Vec2 = Vec2::new(280.0, 160.0);
+/// window gets small. It is wide enough for the tool bar with a little air on
+/// each side (a test in `tool_bar.rs` keeps the two in step).
+pub const CANVAS_MIN: Vec2 = Vec2::new(320.0, 160.0);
 
 /// The gap around floating panels, the same 12px as the spacing scale's
 /// panel padding.
@@ -555,15 +556,15 @@ mod tests {
             chat_open: true,
             ..PanelSizes::default()
         };
-        // Room for everything but 100 points.
-        let l = ShellLayout::compute(window(880.0, 800.0), &sizes, size());
+        // Room for the panels at their widths and the canvas at its least.
+        let l = ShellLayout::compute(window(920.0, 800.0), &sizes, size());
         assert_eq!(l.right.width(), 300.0);
         assert_eq!(l.left.width(), 300.0);
         assert_eq!(l.canvas.width(), CANVAS_MIN.x);
 
         // Narrower: the right panel is at its least and the layers panel
         // gives the rest.
-        let l = ShellLayout::compute(window(700.0, 800.0), &sizes, size());
+        let l = ShellLayout::compute(window(740.0, 800.0), &sizes, size());
         assert_eq!(l.right.width(), size().panel_min);
         assert_eq!(l.left.width(), 220.0);
         assert_eq!(l.canvas.width(), CANVAS_MIN.x);

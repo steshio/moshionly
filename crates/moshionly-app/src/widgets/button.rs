@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use egui::{
-    Align2, Color32, CursorIcon, Galley, Response, Role, Sense, Stroke, Ui, Vec2, Widget,
-    WidgetInfo,
+    Align2, Color32, CursorIcon, Galley, Painter, Pos2, Response, Role, Sense, Stroke, Ui, Vec2,
+    Widget, WidgetInfo,
 };
 
 use super::{paint, tooltip::tooltip};
@@ -144,24 +144,53 @@ pub fn icon_toggle(
     response
 }
 
+/// How a [`ToolButton`] draws its icon: a glyph of the icon font, or what a
+/// function paints centred on a point in a box of the given size.
+#[derive(Clone, Copy)]
+enum Face<'a> {
+    Glyph(&'a str),
+    Painted(fn(&Painter, Pos2, f32, Color32)),
+}
+
 /// A button on the tool bar: a large icon on a tile that turns solid accent
 /// when its tool is active, with a tooltip that names the tool and its key.
+///
+/// [`ToolButton::action`] is the other kind of tile: one that does something
+/// instead of choosing a tool, so it is never solid accent.
 #[must_use = "add it to a Ui"]
 pub struct ToolButton<'a> {
-    icon: &'a str,
+    face: Face<'a>,
     name: &'a str,
     shortcut: Option<&'a str>,
     selected: bool,
+    pressed: bool,
+    tool: bool,
 }
 
 impl<'a> ToolButton<'a> {
     /// A tool button showing `icon`, named `name` in its tooltip.
     pub fn new(icon: &'a str, name: &'a str) -> Self {
         Self {
-            icon,
+            face: Face::Glyph(icon),
             name,
             shortcut: None,
             selected: false,
+            pressed: false,
+            tool: true,
+        }
+    }
+
+    /// A tile that is not a tool, named `name`, whose icon is drawn by
+    /// `paint` (see [`icons::paint_actions`]). It never shows as the active
+    /// tool; [`pressed`](Self::pressed) shows what it opened.
+    pub fn action(name: &'a str, paint: fn(&Painter, Pos2, f32, Color32)) -> Self {
+        Self {
+            face: Face::Painted(paint),
+            name,
+            shortcut: None,
+            selected: false,
+            pressed: false,
+            tool: false,
         }
     }
 
@@ -176,6 +205,13 @@ impl<'a> ToolButton<'a> {
         self.selected = selected;
         self
     }
+
+    /// Draws the tile held down, in the neutral pressed colour, for as long
+    /// as what it opened is open.
+    pub fn pressed(mut self, pressed: bool) -> Self {
+        self.pressed = pressed;
+        self
+    }
 }
 
 impl Widget for ToolButton<'_> {
@@ -185,13 +221,17 @@ impl Widget for ToolButton<'_> {
         let (rect, response) =
             ui.allocate_exact_size(Vec2::splat(theme.size.tool_button), Sense::click());
         response.widget_info(|| {
-            WidgetInfo::selected(Role::Button, ui.is_enabled(), self.selected, self.name)
+            if self.tool {
+                WidgetInfo::selected(Role::Button, ui.is_enabled(), self.selected, self.name)
+            } else {
+                WidgetInfo::labeled(Role::Button, ui.is_enabled(), self.name)
+            }
         });
 
         if ui.is_rect_visible(rect) {
             let (fill, ink) = if self.selected {
                 (c.accent, c.text_on_accent)
-            } else if response.is_pointer_button_down_on() {
+            } else if self.pressed || response.is_pointer_button_down_on() {
                 (c.well_pressed, c.text)
             } else if response.hovered() {
                 (c.well_hover, c.text)
@@ -202,13 +242,18 @@ impl Widget for ToolButton<'_> {
             if response.has_focus() {
                 paint::focus_ring(ui.painter(), rect, theme.radius.sm + 1.0, c.focus_ring);
             }
-            icons::paint(
-                ui.painter(),
-                rect.center(),
-                self.icon,
-                theme.size.icon_large,
-                ink,
-            );
+            match self.face {
+                Face::Glyph(icon) => icons::paint(
+                    ui.painter(),
+                    rect.center(),
+                    icon,
+                    theme.size.icon_large,
+                    ink,
+                ),
+                Face::Painted(paint) => {
+                    paint(ui.painter(), rect.center(), theme.size.icon_large, ink)
+                }
+            }
         }
 
         tooltip(response, self.name, self.shortcut)

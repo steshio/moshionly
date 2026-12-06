@@ -115,8 +115,17 @@ impl Dialogs for CancelsImages {
     }
 }
 
-/// The labels of the bar's tiles and the shapes caret, left to right.
-const TILES: [&str; 6] = ["Select", "Scene", "Rectangle", "Shapes", "Pen", "Text"];
+/// The labels of the bar's tiles and the shapes caret, left to right, and
+/// last the Actions tile.
+const TILES: [&str; 7] = [
+    "Select",
+    "Scene",
+    "Rectangle",
+    "Shapes",
+    "Pen",
+    "Text",
+    "Actions",
+];
 
 /// The rectangles of the bar's tiles and caret, left to right. Call it while
 /// no menu is open: the menu's rows share the names of some tiles.
@@ -164,7 +173,7 @@ fn the_tiles_are_the_tools_in_order_with_no_ask_ai_or_image_button() {
         assert_eq!(harness.get_all_by_label("Shapes").count(), 1);
         // The bar sits at the bottom of the canvas the panels leave clear.
         let clear = layout_of(&harness).clear;
-        let bar = tiles[0].union(tiles[5]);
+        let bar = tiles[0].union(tiles[tiles.len() - 1]);
         assert!(clear.contains_rect(bar), "{layout:?}: {bar:?} in {clear:?}");
         assert!(
             (bar.center().x - clear.center().x).abs() < 1.0,
@@ -172,6 +181,53 @@ fn the_tiles_are_the_tools_in_order_with_no_ask_ai_or_image_button() {
         );
         assert_eq!(clear.bottom() - 12.0 - 8.0, bar.bottom(), "{layout:?}");
     }
+}
+
+#[test]
+fn the_actions_tile_is_the_last_one_after_a_hairline() {
+    for layout in LayoutStyle::ALL {
+        let harness = harness(layout);
+        let tiles = tiles(&harness);
+        let (actions, text) = (tiles[tiles.len() - 1], tiles[tiles.len() - 2]);
+        assert_eq!(actions.size(), vec2(32.0, 32.0), "{layout:?}");
+        // Eight points of air, a hairline one point wide, eight more.
+        assert_eq!(actions.left() - text.right(), 8.0 + 1.0 + 8.0, "{layout:?}");
+        assert_eq!(actions.center().y, text.center().y, "{layout:?}");
+        // The bar ends with the tile, and the same padding as at its start.
+        let bar = bar_of(&tiles);
+        assert_eq!(bar.right() - actions.right(), 8.0, "{layout:?}");
+    }
+}
+
+#[test]
+fn the_actions_tile_is_no_tool_and_has_a_name_and_a_shortcut() {
+    let mut harness = harness(LayoutStyle::Docked);
+    // A button with a name, not one that is "on" or "off" like a tool.
+    let tile = harness.get_by_label("Actions");
+    assert_eq!(tile.accesskit_node().toggled(), None);
+    assert_eq!(
+        harness.get_by_label("Select").accesskit_node().toggled(),
+        Some(egui::accesskit::Toggled::True),
+        "the Select tile is the active tool"
+    );
+    // The tooltip says its name and its shortcut.
+    let at = tile.rect().center();
+    harness.hover_at(at);
+    for _ in 0..60 {
+        harness.step();
+    }
+    assert_eq!(
+        harness.get_all_by_label("Actions").count(),
+        2,
+        "name and tip"
+    );
+    let key = if cfg!(target_os = "macos") {
+        "⌘P"
+    } else {
+        "Ctrl+P"
+    };
+    harness.get_by_label(key);
+    assert_eq!(harness.state().tool(), Tool::Select);
 }
 
 #[test]
