@@ -701,6 +701,84 @@ mod tests {
         );
     }
 
+    /// A shell with unsaved work and a recovery folder of its own.
+    fn shell_with_unsaved_work(name: &str) -> (Shell, std::path::PathBuf) {
+        use moshionly_core::Edit;
+        use moshionly_render::{AssetLoader, FontLibrary, Renderer};
+
+        let folder = std::env::temp_dir().join(format!("moshionly-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let renderer = Renderer::new(FontLibrary::bundled(), AssetLoader::default());
+        let mut shell = Shell::headless(
+            crate::settings::Settings::default(),
+            super::super::untitled_session(),
+            renderer,
+        );
+        shell.set_recovery_folder(Some(folder.clone()));
+        let scene = shell.editor().document().artboards()[0].clone();
+        shell
+            .editor_mut()
+            .apply("Recolour", &[Edit::set(scene, "fill", "#336699")])
+            .unwrap();
+        (shell, folder)
+    }
+
+    fn files_in(folder: &std::path::Path, extension: &str) -> usize {
+        std::fs::read_dir(folder)
+            .unwrap()
+            .flatten()
+            .filter(|entry| entry.path().extension().is_some_and(|e| e == extension))
+            .count()
+    }
+
+    #[test]
+    fn closing_does_not_wait_for_a_write_that_does_not_end_and_leaves_no_strays() {
+        let (mut shell, folder) = shell_with_unsaved_work("slow-close");
+        let slot = shell.autosave.recovery.as_ref().unwrap().slot().clone();
+        // A writer that is slow, and never reports in this test; the person
+        // said not to save.
+        shell.autosave.in_flight = true;
+        shell.closing = true;
+        let began = std::time::Instant::now();
+        shell.finish_autosave(Duration::from_millis(50));
+        assert!(
+            began.elapsed() < Duration::from_secs(2),
+            "it gave up waiting"
+        );
+        assert!(shell.autosave.recovery.is_none());
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
+
+        // The slow write lands after the close.
+        slot.write(shell.editor().document(), None, SystemTime::now())
+            .unwrap();
+        assert_eq!(files_in(&folder, "moshi"), 1);
+        // The next launch clears it away, and offers nothing.
+        let (next, found) = Recovery::start(&folder).unwrap();
+        assert!(found.is_empty());
+        assert_eq!(files_in(&folder, "moshi") + files_in(&folder, "json"), 0);
+        next.finish(false);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn quitting_keeps_the_work_even_when_the_writer_is_too_slow_to_wait_for() {
+        let (mut shell, folder) = shell_with_unsaved_work("slow-quit");
+        shell.autosave.in_flight = true;
+        // Nobody was asked (the system's own Quit): the copy is written
+        // here, on the way out, and kept.
+        let began = std::time::Instant::now();
+        shell.finish_autosave(Duration::from_millis(50));
+        assert!(
+            began.elapsed() < Duration::from_secs(2),
+            "it gave up waiting"
+        );
+        assert_eq!(files_in(&folder, "moshi"), 1, "written on the way out");
+
+        let (_next, found) = Recovery::start(&folder).unwrap();
+        assert_eq!(found.len(), 1, "offered at the next launch");
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
     #[test]
     fn nothing_is_due_until_something_changes_or_after_a_copy_was_made() {
         let mut timer = Timer::default();

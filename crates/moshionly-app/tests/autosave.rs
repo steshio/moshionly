@@ -7,6 +7,7 @@
 //! the system and its recovery copy stays, as after a real one.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
@@ -153,8 +154,43 @@ fn started_with(
     settings: Settings,
     project: Option<&Path>,
 ) -> Harness<'static, Shell> {
+    launched(desk, settings, project, None)
+}
+
+/// File dialogs that answer with `answer` and count how often they were
+/// asked.
+#[derive(Clone, Default)]
+struct Chooser {
+    asked: Arc<AtomicUsize>,
+    answer: Arc<Mutex<Option<PathBuf>>>,
+}
+
+impl moshionly_app::dialogs::Dialogs for Chooser {
+    fn open_project(&self) -> Option<PathBuf> {
+        self.asked.fetch_add(1, Ordering::SeqCst);
+        self.answer.lock().unwrap().clone()
+    }
+
+    fn save_project(&self, _suggested_name: &str) -> Option<PathBuf> {
+        None
+    }
+
+    fn import_images(&self) -> Option<Vec<PathBuf>> {
+        None
+    }
+}
+
+fn launched(
+    desk: &Desk,
+    settings: Settings,
+    project: Option<&Path>,
+    dialogs: Option<Box<dyn moshionly_app::dialogs::Dialogs>>,
+) -> Harness<'static, Shell> {
     let renderer = Renderer::new(FontLibrary::bundled(), AssetLoader::default());
     let mut shell = Shell::headless(settings, untitled_session(), renderer);
+    if let Some(dialogs) = dialogs {
+        shell.set_dialogs(dialogs);
+    }
     shell.set_desktop(Box::new(desk.clone()));
     shell.start(project);
     let mut harness = Harness::builder()
@@ -1068,6 +1104,124 @@ fn the_question_says_how_many_more_projects_wait_in_the_right_plural() {
     harness.get_by_label("Discard").click();
     harness.run_steps(3);
     assert!(harness.query_by_label_contains("more project").is_none());
+}
+
+#[test]
+fn a_copy_that_cannot_be_read_says_so_and_is_cleared_away() {
+    let (desk, teaser) = crashed_on_teaser("unreadable");
+    let before = std::fs::read(&teaser).unwrap();
+    // The copy was damaged after it was written.
+    std::fs::write(&desk.copies()[0], "this is not a project").unwrap();
+
+    let mut harness = started(&desk, None);
+    assert_eq!(harness.state().recovery_offers(), 1);
+    harness.get_by_label("Recover").click();
+    harness.run_steps(3);
+    assert!(
+        harness
+            .query_by_label_contains("Couldn’t recover the unsaved changes to “Teaser”")
+            .is_some(),
+        "the person is told"
+    );
+    assert_eq!(harness.state().recovery_offers(), 0, "not asked again");
+    assert!(harness.state().is_home_showing(), "nothing was opened");
+    assert!(
+        desk.copies().is_empty(),
+        "the unusable copy is cleared away"
+    );
+    assert_eq!(std::fs::read(&teaser).unwrap(), before);
+}
+
+#[test]
+fn new_and_open_wait_while_the_question_is_up_on_home() {
+    let (desk, _teaser) = crashed_on_teaser("home-keys");
+    let launch = desk.project("Launch");
+    let chooser = Chooser::default();
+    *chooser.answer.lock().unwrap() = Some(launch.clone());
+    let mut harness = launched(
+        &desk,
+        Settings::default(),
+        None,
+        Some(Box::new(chooser.clone())),
+    );
+    assert!(harness.state().is_home_showing());
+    assert!(harness.query_by_label("Recover").is_some());
+
+    key(&mut harness, Modifiers::COMMAND, Key::N);
+    key(&mut harness, Modifiers::COMMAND, Key::O);
+    assert_eq!(chooser.asked.load(Ordering::SeqCst), 0, "no file chooser");
+    assert!(
+        !desk.projects().join("Untitled.moshi").exists(),
+        "no new project behind the question"
+    );
+    assert!(harness.state().is_home_showing());
+    assert!(harness.query_by_label("Recover").is_some(), "still asking");
+    assert_eq!(harness.state().recovery_offers(), 1);
+
+    // Answered, the same keys work.
+    harness.get_by_label("Discard").click();
+    harness.run_steps(3);
+    key(&mut harness, Modifiers::COMMAND, Key::O);
+    assert_eq!(chooser.asked.load(Ordering::SeqCst), 1);
+    assert_eq!(harness.state().editor().session().path(), Some(launch));
+    key(&mut harness, Modifiers::COMMAND, Key::N);
+    assert!(desk.projects().join("Untitled.moshi").exists());
+}
+
+#[test]
+fn renaming_a_project_and_crashing_at_once_brings_the_work_back_as_an_unsaved_project() {
+    let desk = Desk::new("rename-crash");
+    let teaser = desk.project("Teaser");
+    let mut harness = started(&desk, Some(&teaser));
+    change(&mut harness, "#336699");
+    pass(&desk, &mut harness, 3.0);
+    // The file is renamed, and the app crashes before the next copy, which
+    // would know the new name.
+    harness
+        .state_mut()
+        .rename_open_project("Teaser Final")
+        .unwrap();
+    let renamed = desk.projects().join("Teaser Final.moshi");
+    assert!(renamed.exists() && !teaser.exists());
+    drop(harness);
+
+    let mut harness = started(&desk, None);
+    assert_eq!(harness.state().recovery_offers(), 1, "the work is not lost");
+    harness.get_by_label("Recover").click();
+    harness.run_steps(3);
+    assert!(harness.state().editor().has_unsaved_changes());
+    assert_eq!(
+        harness.state().editor().session().path(),
+        None,
+        "the old file is gone, so Save will ask where"
+    );
+    let scene = harness.state().editor().document().artboards()[0].clone();
+    let fill = harness.state().editor().document().get(&scene).unwrap();
+    assert!(fill.to_value().to_string().contains("336699"));
+}
+
+#[test]
+fn renaming_a_project_and_waiting_for_the_next_copy_brings_the_work_back_at_the_new_file() {
+    let desk = Desk::new("rename-wait");
+    let teaser = desk.project("Teaser");
+    let mut harness = started(&desk, Some(&teaser));
+    change(&mut harness, "#336699");
+    harness
+        .state_mut()
+        .rename_open_project("Teaser Final")
+        .unwrap();
+    // The rename is a change too: the copy that follows has the new name.
+    harness.run_steps(2);
+    pass(&desk, &mut harness, 3.0);
+    let renamed = desk.projects().join("Teaser Final.moshi");
+    drop(harness);
+
+    let mut harness = started(&desk, None);
+    assert!(harness.query_by_label_contains("“Teaser Final”").is_some());
+    harness.get_by_label("Recover").click();
+    harness.run_steps(3);
+    assert_eq!(harness.state().editor().session().path(), Some(renamed));
+    assert!(harness.state().editor().has_unsaved_changes());
 }
 
 // Closing
