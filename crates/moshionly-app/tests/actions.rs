@@ -659,3 +659,59 @@ fn with_no_room_above_the_bar_it_opens_under_it_like_a_tool_menu() {
     assert!(harness.ctx.content_rect().contains_rect(panel), "{panel:?}");
     assert!(!panel.intersects(bar), "{panel:?} over {bar:?}");
 }
+
+/// Presses Tab until the line called `label` has the keyboard focus.
+fn tab_to(harness: &mut Harness<'_, Shell>, label: &str) {
+    for _ in 0..60 {
+        if in_panel(harness, label).is_some_and(|node| node.is_focused()) {
+            return;
+        }
+        harness.key_press(Key::Tab);
+        harness.run();
+    }
+    panic!("Tab never reached {label}");
+}
+
+#[test]
+fn a_line_reached_with_tab_runs_on_enter() {
+    let projects = Projects::new("tab-enter", &["Teaser", "Launch"]);
+    let mut harness = projects.harness();
+    open(&mut harness);
+    // Nothing typed: the lines are the categories and the File commands, and
+    // the recent projects after them.
+    tab_to(&mut harness, "Launch.moshi");
+    harness.key_press(Key::Enter);
+    harness.run();
+    assert_eq!(harness.state().project_name(), "Launch");
+    assert!(!is_open(&mut harness), "choosing a line closes the panel");
+}
+
+#[test]
+fn enter_on_a_line_reached_with_tab_runs_it_and_not_the_lit_match() {
+    let mut harness = harness();
+    assert_eq!(harness.state().settings().layout, LayoutStyle::Docked);
+    open(&mut harness);
+    search(&mut harness, "layout");
+    // The docked layout is the best match and lit, but Tab went on to the
+    // floating one.
+    tab_to(&mut harness, "Layout: floating panels");
+    harness.key_press(Key::Enter);
+    harness.run();
+    assert_eq!(harness.state().settings().layout, LayoutStyle::Floating);
+    assert!(!is_open(&mut harness));
+}
+
+#[test]
+fn enter_with_nothing_typed_leaves_the_search_field_its_keyboard() {
+    let mut harness = harness();
+    open(&mut harness);
+    harness.key_press(Key::Enter);
+    harness.run();
+    assert!(is_open(&mut harness));
+    assert!(
+        harness.get_by_label(SEARCH).is_focused(),
+        "Enter took the keyboard from the search field"
+    );
+    search(&mut harness, "zoom");
+    assert_eq!(harness.state_mut().actions_mut().query(), "zoom");
+}

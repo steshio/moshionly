@@ -214,29 +214,37 @@ impl ActionsPanel {
         };
         self.highlighted = self.highlighted.min(results.len().saturating_sub(1));
 
-        // Take the navigation keys before the search field sees them: its
-        // Enter would end the typing.
-        let (down, up, enter) = ctx.input_mut(|i| {
-            (
-                i.count_and_consume_key(Modifiers::NONE, Key::ArrowDown),
-                i.count_and_consume_key(Modifiers::NONE, Key::ArrowUp),
-                i.consume_key(Modifiers::NONE, Key::Enter),
-            )
-        });
+        let id = Id::unique("moshionly-actions-panel");
+        let field_id = id.with("search");
+
+        // Take the navigation keys before the search field sees them (its
+        // Enter would end the typing), but only while the search field has
+        // the keyboard. A line reached with Tab keeps its own Enter, as a
+        // button does anywhere else, and so do the arrow keys. With nothing
+        // typed there is no list to move through, but Enter is still taken
+        // so that the field keeps the keyboard.
+        let own = ctx.memory(|memory| memory.has_focus(field_id));
         let mut chosen = None;
-        if searching {
-            if down != up {
-                self.step(down as isize - up as isize, results.len());
-            }
-            if enter {
-                chosen = results
-                    .get(self.highlighted)
-                    .and_then(|entry| entry.chosen(view.commands));
+        if own {
+            let (down, up, enter) = ctx.input_mut(|i| {
+                (
+                    i.count_and_consume_key(Modifiers::NONE, Key::ArrowDown),
+                    i.count_and_consume_key(Modifiers::NONE, Key::ArrowUp),
+                    i.consume_key(Modifiers::NONE, Key::Enter),
+                )
+            });
+            if searching {
+                if down != up {
+                    self.step(down as isize - up as isize, results.len());
+                }
+                if enter {
+                    chosen = results
+                        .get(self.highlighted)
+                        .and_then(|entry| entry.chosen(view.commands));
+                }
             }
         }
 
-        let id = Id::unique("moshionly-actions-panel");
-        let field_id = id.with("search");
         // Centred over the bar, its bottom edge a gap above the bar, or under
         // it when the room above is too small for a few lines and the room
         // below is larger. The area keeps it inside the window.
