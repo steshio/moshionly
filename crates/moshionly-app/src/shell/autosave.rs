@@ -7,10 +7,13 @@
 //! The copy is written on a thread of its own from a snapshot of the
 //! document, so the window never waits for it, and never while a drag or
 //! another gesture is still open. Changes by agents and Figma imports go
-//! through the same session, so they are copied too.
+//! through the same session, so they are copied too, also while the window
+//! is minimized ([`Shell::keep_autosaving`]).
 //!
 //! If the app ends without closing normally, the next launch offers each
-//! copy that is newer than its project: Recover or Discard.
+//! copy that is newer than its project: Recover or Discard. Closing the
+//! question puts it off and loses nothing; File, Recover unsaved changes…
+//! asks again.
 
 use std::collections::VecDeque;
 use std::sync::mpsc::{Receiver, Sender, channel};
