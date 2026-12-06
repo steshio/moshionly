@@ -7,6 +7,7 @@
 //! are all their edits applied to the session, together, as one undo step.
 
 mod add;
+mod arrange;
 mod batch;
 mod change;
 mod component;
@@ -62,6 +63,15 @@ pub(crate) static APPLY_EDITS: ToolDef = ToolDef {
         do not look quite the same, and the result warns about them: an instance resized out \
         of proportion (stroke widths and font sizes stay), and a negative time_offset while \
         the component's animations are under way (they are squeezed after 0 ms).\n\
+        - align: line up the layers \"ids\" (or \"id\") at \"to\": left, horizontal_center, \
+        right, top, vertical_center or bottom (horizontal_center puts the centers on one vertical \
+        line). Several layers line up on the box around all of them, as seen on the artboard (a \
+        turned layer by its corners); one layer lines up inside its parent, a group or the \
+        artboard. Layers in different groups each move in their own group's space. Locked \
+        layers are not moved but still count in the box.\n\
+        - distribute: make the gaps between the layers \"ids\" equal along \"axis\" (horizontal \
+        or vertical). Needs three or more; the outermost two stay put and the layers between \
+        them are moved. Locked layers are left out.\n\
         Where a node goes among its siblings: \"position\" \"first\" or \"last\" (the default: \
         frontmost layer, bottom timeline row), or \"before\" or \"after\" a sibling's id. Units: \
         pixels, degrees clockwise, milliseconds, opacity 0 to 100, colours \"#RRGGBB\". The \
@@ -140,6 +150,18 @@ const OPERATIONS: &[Operation] = &[
         check: None,
         run: component::detach,
     },
+    Operation {
+        name: "align",
+        fields: arrange::ALIGN_FIELDS,
+        check: None,
+        run: arrange::align,
+    },
+    Operation {
+        name: "distribute",
+        fields: arrange::DISTRIBUTE_FIELDS,
+        check: None,
+        run: arrange::distribute,
+    },
 ];
 
 /// Names models reach for, and the operation each one means.
@@ -164,6 +186,13 @@ const ALIASES: &[(&str, &str)] = &[
     ("componentize", "make_component"),
     ("detach_instance", "detach"),
     ("unlink", "detach"),
+    ("alignment", "align"),
+    ("line_up", "align"),
+    ("space", "distribute"),
+    ("space_out", "distribute"),
+    ("space_evenly", "distribute"),
+    ("distribute_evenly", "distribute"),
+    ("spread", "distribute"),
 ];
 
 fn schema() -> Value {
@@ -189,7 +218,7 @@ fn schema() -> Value {
         "ids": {
             "type": "array",
             "items": { "type": "string" },
-            "description": "update, remove, detach: several nodes at once, in place of \"id\". make_component: the layers to wrap in a new component."
+            "description": "update, remove, detach, align: several nodes at once, in place of \"id\". distribute: the layers to space out (three or more). make_component: the layers to wrap in a new component."
         },
         "set": {
             "type": "object",
@@ -238,6 +267,16 @@ fn schema() -> Value {
             "type": "number",
             "minimum": 1,
             "description": "set_duration: the length of the timeline in milliseconds."
+        },
+        "to": {
+            "type": "string",
+            "enum": ["left", "horizontal_center", "right", "top", "vertical_center", "bottom"],
+            "description": "align: where the layers line up: on their left edges, their centers from left to right, their right edges, their top edges, their centers from top to bottom, or their bottom edges."
+        },
+        "axis": {
+            "type": "string",
+            "enum": ["horizontal", "vertical"],
+            "description": "distribute: the direction the layers are spread along, left to right or top to bottom."
         }
     });
     // Only the fields some operation takes are offered.

@@ -65,6 +65,7 @@ pub mod frame;
 pub mod hit;
 pub mod options;
 pub mod renderer;
+mod sample;
 mod text;
 pub mod video;
 

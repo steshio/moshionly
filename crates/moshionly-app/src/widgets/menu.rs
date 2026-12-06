@@ -1,8 +1,9 @@
 //! Menus: popup frames, menu items, dropdowns and context menus.
 
 use egui::{
-    Align2, Color32, Frame, Margin, Popup, PopupCloseBehavior, Rect, Response, Sense, Stroke, Ui,
-    Vec2, Widget, WidgetInfo,
+    Align, Align2, Color32, Frame, Id, Layout, Margin, Popup, PopupAnchor, PopupCloseBehavior,
+    PopupKind, Pos2, Rect, Response, ScrollArea, Sense, Stroke, Ui, Vec2, Widget, WidgetInfo,
+    containers::menu::{SubMenu, menu_style},
 };
 
 use super::paint;
@@ -252,12 +253,170 @@ pub fn context_menu(response: &Response, add_items: impl FnOnce(&mut Ui)) {
     });
 }
 
+/// A menu that opens at `at`, a point on the screen, instead of beside a
+/// widget: a context menu whose place and items the caller chose. It stays
+/// open while `open` is true and sets it to false when it should close: on
+/// Escape, or a click anywhere (a click on an item included). Items taller
+/// than the window scroll. Returns the menu's rectangle once it is drawn;
+/// the first frame only measures it.
+///
+/// `id` names the menu: one menu at a time may use it.
+pub fn menu_at(
+    ui: &Ui,
+    id: Id,
+    at: Pos2,
+    open: &mut bool,
+    add_items: impl FnOnce(&mut Ui),
+) -> Option<Rect> {
+    let theme = Theme::of(ui);
+    let room = (ui.ctx().content_rect().height() - theme.space.xl * 2.0).max(theme.size.list_row);
+    Popup::new(
+        id,
+        ui.ctx().clone(),
+        PopupAnchor::Position(at),
+        ui.layer_id(),
+    )
+    .kind(PopupKind::Menu)
+    .layout(Layout::top_down_justified(Align::Min))
+    .style(menu_style)
+    .frame(popup_frame(ui))
+    .gap(0.0)
+    .width(theme.size.menu_width)
+    .close_behavior(PopupCloseBehavior::CloseOnClick)
+    .open_bool(open)
+    .show(|ui| {
+        menu_body(ui, |ui| {
+            // A popup is given a small room to start with (400 points); a
+            // long menu is as tall as the window allows.
+            ui.set_max_height(room);
+            ScrollArea::vertical().max_height(room).show(ui, add_items);
+        });
+    })
+    .map(|shown| shown.response.rect)
+}
+
+/// A further menu that opens beside `item`, a line of the menu `ui` is in
+/// (usually a [`MenuItem`] with [`submenu`](MenuItem::submenu) set), while
+/// the pointer rests on it or the keyboard enters it. Returns the further
+/// menu's rectangle while it is open.
+pub fn submenu(ui: &Ui, item: &Response, add_items: impl FnOnce(&mut Ui)) -> Option<Rect> {
+    submenu_of_width(ui, item, Theme::of(ui).size.menu_width, add_items)
+}
+
+/// [`submenu`] with a list `width` points wide, frame included, instead of
+/// the width of a menu. For lines with long names and shortcuts: a line is
+/// as wide as its words ask, and one wider than the list sticks out of it
+/// while the others and the hairlines stop short.
+pub fn submenu_of_width(
+    ui: &Ui,
+    item: &Response,
+    width: f32,
+    add_items: impl FnOnce(&mut Ui),
+) -> Option<Rect> {
+    let room = width - Theme::of(ui).space.xs * 2.0;
+    SubMenu::new()
+        .show(ui, item, |ui| {
+            // A popup starts with a room 600 points wide, and a list that
+            // fills it is far wider than its lines.
+            ui.set_max_width(room);
+            menu_body_of_width(ui, width, add_items);
+        })
+        .map(|shown| shown.response.rect)
+}
+
 /// Sets up the spacing shared by all menus and runs `add_items`.
 pub(crate) fn menu_body(ui: &mut Ui, add_items: impl FnOnce(&mut Ui)) {
-    let theme = Theme::of(ui);
+    menu_body_of_width(ui, Theme::of(ui).size.menu_width, add_items);
+}
+
+/// [`menu_body`] for a menu `width` points wide, frame included.
+fn menu_body_of_width(ui: &mut Ui, width: f32, add_items: impl FnOnce(&mut Ui)) {
     ui.spacing_mut().item_spacing = Vec2::new(0.0, 1.0);
-    ui.set_min_width(theme.size.menu_width - theme.space.xs * 2.0);
+    ui.set_min_width(width - Theme::of(ui).space.xs * 2.0);
     add_items(ui);
+}
+
+/// How the closed field of a dropdown looks.
+#[derive(Clone, Copy, Default)]
+pub(super) struct FieldLook<'a> {
+    /// A leading icon inside the field.
+    pub icon: Option<&'a str>,
+    /// The field says "Mixed" in a quiet colour.
+    pub mixed: bool,
+    /// No fill until hovered, for use in bars.
+    pub quiet: bool,
+}
+
+/// Draws the closed field of a dropdown that shows `current` and opens the
+/// popup the response is the anchor of (see [`Popup::default_response_id`]),
+/// and returns its response. `name` is what screen readers announce.
+pub(super) fn dropdown_field(
+    ui: &mut Ui,
+    width: f32,
+    name: &str,
+    current: &str,
+    look: FieldLook<'_>,
+) -> Response {
+    let theme = Theme::of(ui);
+    let c = &theme.color;
+    let (rect, response) =
+        ui.allocate_exact_size(Vec2::new(width, theme.size.control), Sense::click());
+    response.widget_info(|| {
+        WidgetInfo::labeled(
+            egui::Role::ComboBox,
+            ui.is_enabled(),
+            format!("{name}: {current}"),
+        )
+    });
+    let open = Popup::is_id_open(ui.ctx(), Popup::default_response_id(&response));
+
+    if ui.is_rect_visible(rect) {
+        let fill = if open || response.is_pointer_button_down_on() {
+            c.well_pressed
+        } else if response.hovered() {
+            c.well_hover
+        } else if look.quiet {
+            Color32::TRANSPARENT
+        } else {
+            c.well
+        };
+        ui.painter().rect_filled(rect, theme.radius.sm, fill);
+        if open || response.has_focus() {
+            paint::focus_ring(ui.painter(), rect, theme.radius.sm, c.focus_ring);
+        }
+        let mut left = rect.left() + theme.space.md;
+        if let Some(icon) = look.icon {
+            icons::paint(
+                ui.painter(),
+                egui::pos2(left + 6.0, rect.center().y),
+                icon,
+                theme.size.icon - 2.0,
+                c.text_secondary,
+            );
+            left += theme.size.icon + theme.space.xxs;
+        }
+        let caret = egui::pos2(rect.right() - theme.space.md - 4.0, rect.center().y);
+        icons::paint(
+            ui.painter(),
+            caret,
+            icons::CARET_DOWN,
+            10.0,
+            c.text_secondary,
+        );
+        let text_rect = Rect::from_min_max(
+            egui::pos2(left, rect.top()),
+            egui::pos2(caret.x - 8.0, rect.bottom()),
+        );
+        paint::text_in(
+            ui,
+            text_rect,
+            Align2::LEFT_CENTER,
+            current,
+            theme.body(),
+            if look.mixed { c.text_secondary } else { c.text },
+        );
+    }
+    response
 }
 
 /// The tallest a dropdown's list grows before it scrolls, in points.
@@ -325,7 +484,6 @@ impl<'a, T: PartialEq + Copy> Dropdown<'a, T> {
     /// picked a different option.
     pub fn show(self, ui: &mut Ui) -> Response {
         let theme = Theme::of(ui);
-        let c = &theme.color;
         let current = if self.mixed {
             "Mixed"
         } else {
@@ -336,63 +494,18 @@ impl<'a, T: PartialEq + Copy> Dropdown<'a, T> {
         };
 
         let width = self.width.unwrap_or_else(|| ui.available_width());
-        let (rect, mut response) =
-            ui.allocate_exact_size(Vec2::new(width, theme.size.control), Sense::click());
-        response.widget_info(|| {
-            WidgetInfo::labeled(
-                egui::Role::ComboBox,
-                ui.is_enabled(),
-                format!("{}: {current}", self.name),
-            )
-        });
-        let open = Popup::is_id_open(ui.ctx(), Popup::default_response_id(&response));
-
-        if ui.is_rect_visible(rect) {
-            let fill = if open || response.is_pointer_button_down_on() {
-                c.well_pressed
-            } else if response.hovered() {
-                c.well_hover
-            } else if self.quiet {
-                Color32::TRANSPARENT
-            } else {
-                c.well
-            };
-            ui.painter().rect_filled(rect, theme.radius.sm, fill);
-            if open || response.has_focus() {
-                paint::focus_ring(ui.painter(), rect, theme.radius.sm, c.focus_ring);
-            }
-            let mut left = rect.left() + theme.space.md;
-            if let Some(icon) = self.icon {
-                icons::paint(
-                    ui.painter(),
-                    egui::pos2(left + 6.0, rect.center().y),
-                    icon,
-                    theme.size.icon - 2.0,
-                    c.text_secondary,
-                );
-                left += theme.size.icon + theme.space.xxs;
-            }
-            let caret = egui::pos2(rect.right() - theme.space.md - 4.0, rect.center().y);
-            icons::paint(
-                ui.painter(),
-                caret,
-                icons::CARET_DOWN,
-                10.0,
-                c.text_secondary,
-            );
-            let text_rect = Rect::from_min_max(
-                egui::pos2(left, rect.top()),
-                egui::pos2(caret.x - 8.0, rect.bottom()),
-            );
-            paint::text_in(
-                ui,
-                text_rect,
-                Align2::LEFT_CENTER,
-                current,
-                theme.body(),
-                if self.mixed { c.text_secondary } else { c.text },
-            );
-        }
+        let mut response = dropdown_field(
+            ui,
+            width,
+            self.name,
+            current,
+            FieldLook {
+                icon: self.icon,
+                mixed: self.mixed,
+                quiet: self.quiet,
+            },
+        );
+        let rect = response.rect;
 
         let mut picked = None;
         Popup::menu(&response)

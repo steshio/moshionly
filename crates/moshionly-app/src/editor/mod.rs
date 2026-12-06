@@ -40,6 +40,9 @@
 //! - [`inspect`]: reading properties across a selection, mixed or not.
 //! - [`effects`]: a layer's shadow, blur, glow, grain and directional
 //!   blur, added, changed and removed layer by layer.
+//! - [`fonts`]: the fonts the text uses, the ones this computer lacks, and
+//!   replacing fonts across the project.
+//! - [`gradient`]: a gradient's stops, direction and handles.
 
 pub mod actions;
 pub mod assets;
@@ -50,6 +53,8 @@ pub mod create;
 pub mod describe;
 pub mod drag;
 pub mod effects;
+pub mod fonts;
+pub mod gradient;
 pub mod inspect;
 pub mod media;
 pub mod motion;
@@ -146,6 +151,8 @@ pub struct Editor {
     project_changed: bool,
     /// How long the video and sound files clips play are.
     lengths: clips::FileLengths,
+    /// The fonts the text uses, with the revision they were read at.
+    fonts_used: Option<(u64, Arc<Vec<fonts::FontUse>>)>,
 }
 
 impl Editor {
@@ -178,9 +185,24 @@ impl Editor {
             project,
             project_changed: false,
             lengths: clips::FileLengths::default(),
+            fonts_used: None,
         };
         editor.artboard = editor.document.artboards().first().cloned();
         editor
+    }
+
+    /// The fonts the text of the open document uses (see [`fonts`]),
+    /// worked out again only when the document has changed.
+    pub fn fonts_used(&mut self) -> Arc<Vec<fonts::FontUse>> {
+        let revision = self.revision;
+        match &self.fonts_used {
+            Some((at, used)) if *at == revision => Arc::clone(used),
+            _ => {
+                let used = Arc::new(fonts::fonts_used(&self.document));
+                self.fonts_used = Some((revision, Arc::clone(&used)));
+                used
+            }
+        }
     }
 
     /// The shared session the document lives in.

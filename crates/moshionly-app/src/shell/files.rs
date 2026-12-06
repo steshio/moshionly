@@ -339,6 +339,9 @@ impl Shell {
         // A field for a name belongs to the project or scene it was opened
         // on, which are gone.
         self.close_name_fields();
+        // The fonts to replace were the old document's.
+        self.replace_fonts = None;
+        self.fonts_notice_hidden.clear();
         self.editor.sync();
         self.editor.selection.clear();
         self.editor.hover = None;

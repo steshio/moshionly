@@ -6,6 +6,8 @@
 //! [`Shell::show`] draws the whole window once per frame and returns the
 //! commands it could not carry out itself.
 
+mod arrange_commands;
+mod canvas_menu;
 mod canvas_panel;
 mod chat_panel;
 mod component_commands;
@@ -16,6 +18,7 @@ mod files;
 mod inspector;
 mod layers_panel;
 pub mod layout;
+mod missing_fonts;
 mod parts;
 mod projects;
 mod tool_bar;
@@ -32,6 +35,7 @@ use moshionly_render::{FontLibrary, Renderer};
 
 use self::files::PathPrompt;
 use self::{
+    canvas_menu::CanvasMenu,
     canvas_panel::CanvasDrag,
     inspector::PanelTab,
     parts::{Edge, edge_line},
@@ -194,12 +198,25 @@ pub struct Shell {
     recent_imports: VecDeque<(Instant, usize)>,
     /// The Export dialog, while it is open.
     export: Option<export_dialog::ExportDialog>,
+    /// The Replace fonts dialog, while it is open.
+    replace_fonts: Option<missing_fonts::ReplaceFonts>,
+    /// The missing fonts the notice over the canvas was hidden for: it
+    /// shows again when the fonts that are missing are others.
+    fonts_notice_hidden: Vec<String>,
     /// Home, the page with the person's projects.
     home: projects::HomeState,
     /// The project's name being changed in the top bar.
     project_rename: Option<crate::widgets::NameEdit>,
     /// The scene whose name is being changed on the canvas.
     scene_rename: Option<(NodeId, crate::widgets::NameEdit)>,
+    /// The right-click menu of the canvas, while it is open.
+    canvas_menu: Option<CanvasMenu>,
+    /// A press closed the canvas menu: the canvas ignores that press until
+    /// the button is let go.
+    menu_swallow: bool,
+    /// Where "Paste here" chosen from the canvas menu pastes: a point on
+    /// the canvas.
+    paste_at: Option<Pos2>,
 }
 
 /// What [`Shell::show`] hands back to the app.
@@ -293,11 +310,20 @@ impl Shell {
             CommandId::ImportMedia,
             Some(crate::media::FFMPEG_NEEDED.to_owned()),
         );
+        edit_commands::explain_edit_commands(&mut commands);
+        component_commands::explain_component_commands(&mut commands);
+        arrange_commands::explain_arrange_commands(&mut commands);
+        commands.set_disabled_reason(
+            CommandId::ReplaceFonts,
+            Some("No fonts are missing from this project.".to_owned()),
+        );
         let home = projects::HomeState::new(renderer.fonts().clone());
+        let mut inspector = InspectorState::default();
+        inspector.set_recent_fonts(settings.recent_fonts.clone());
         Self {
             settings,
             commands,
-            inspector: InspectorState::default(),
+            inspector,
             toasts: Toasts::default(),
             palette: Palette::default(),
             playback: Playback::new(),
@@ -351,9 +377,14 @@ impl Shell {
             connect_open: false,
             recent_imports: VecDeque::new(),
             export: None,
+            replace_fonts: None,
+            fonts_notice_hidden: Vec::new(),
             home,
             project_rename: None,
             scene_rename: None,
+            canvas_menu: None,
+            menu_swallow: false,
+            paste_at: None,
         }
     }
 
@@ -569,10 +600,16 @@ impl Shell {
         {
             self.scene_rename = None;
         }
+        // A font the font picker is only showing is put back before anything
+        // else this frame can begin an undo step of its own.
+        inspector::watch_font_preview(&mut self.inspector, &mut self.editor, &ctx);
         // Escape closes an open menu or the palette, and ends a path or text
         // being edited, before it means anything else.
         let overlay_open = self.overlay_open(&ctx);
         self.overlay_at_frame_start = overlay_open;
+        // A press outside the canvas menu closes it, before the canvas
+        // sees that press.
+        self.close_canvas_menu_on_press(&ctx);
 
         self.now = ctx.input(|i| i.time);
         self.editor.attach(&ctx);
@@ -702,6 +739,13 @@ impl Shell {
         if let Some(message) = inspected.info {
             self.toasts.push(Toast::info(message));
         }
+        if let Some(family) = &inspected.chose_font
+            && self.settings.remember_font(family)
+        {
+            self.inspector
+                .set_recent_fonts(self.settings.recent_fonts.clone());
+            self.settings_changed = true;
+        }
         if inspected.replace_image {
             self.replace_image_dialog();
         }
@@ -731,10 +775,15 @@ impl Shell {
 
         self.splitters(ui, window, &layout);
 
-        // Toasts stack upwards from just above the tool bar. Messages from
-        // the engine name layers by id, for agents; people read names.
-        let toast_anchor = tool_bar::tool_bar_rect(layout.clear, theme).center_top()
-            - egui::vec2(0.0, theme.space.lg);
+        // Toasts stack upwards from just above the tool bar, or above the
+        // missing fonts notice when that sits there. Messages from the
+        // engine name layers by id, for agents; people read names.
+        let notice = self.fonts_notice(&ctx, layout.clear);
+        let bar = tool_bar::tool_bar_rect(layout.clear, theme);
+        let toast_anchor = egui::pos2(
+            bar.center().x,
+            notice.map_or(bar.top(), |notice| notice.top()) - theme.space.lg,
+        );
         let document = self.editor.document();
         self.toasts
             .reword_new(|text| crate::editor::describe::readable(document, text));
@@ -743,24 +792,36 @@ impl Shell {
         requested.extend(self.palette.show(&ctx, &self.commands));
         self.connect_dialog(&ctx);
         self.export_dialog(&ctx);
+        self.replace_fonts_dialog(&ctx);
         self.unsaved_prompt(&ctx);
         self.path_prompt(&ctx);
         self.nudge(&ctx);
+        requested.extend(self.show_canvas_menu(ui));
         let keyboard = self.keyboard(&ctx);
         // An Escape that ended typing in a field is spent on the field.
         let escape_spent = overlay_open || self.typed_last_frame;
-        requested.extend(
-            self.commands
-                .triggered(&ctx, keyboard)
-                .into_iter()
-                .filter(|id| !(escape_spent && *id == CommandId::Deselect)),
-        );
+        let pressed: Vec<CommandId> = self
+            .commands
+            .triggered(&ctx, keyboard)
+            .into_iter()
+            .filter(|id| !(escape_spent && *id == CommandId::Deselect))
+            .collect();
+        // A shortcut works on what the menu works on, which it then no
+        // longer needs to offer.
+        if !pressed.is_empty() {
+            self.canvas_menu = None;
+        }
+        requested.extend(pressed);
         self.typed_last_frame = !self.keyboard(&ctx).is_editor();
         let mut output = ShellOutput::default();
         for id in requested {
             if !self.run(&ctx, id) {
                 output.commands.push(id);
             }
+        }
+        self.paste_at = None;
+        if self.menu_swallow && !ctx.input(|i| i.pointer.any_down()) {
+            self.menu_swallow = false;
         }
         self.update_commands();
         // Messages added after the toasts were drawn show on the next frame.
@@ -784,9 +845,11 @@ impl Shell {
             || self.component_drag.is_some()
             || self.connect_open
             || self.export.is_some()
+            || self.replace_fonts.is_some()
             || self.path_prompt.is_some()
             || self.project_rename.is_some()
             || self.scene_rename.is_some()
+            || self.canvas_menu.is_some()
     }
 
     /// Who has the keyboard right now: the editor, or a field or the
@@ -797,11 +860,16 @@ impl Shell {
     }
 
     /// Whether the canvas holds an undo step open: a drag of the selection,
-    /// a layer being drawn, or text being added.
+    /// of a gradient's handle, a layer being drawn, or text being added.
     fn canvas_gesture(&self) -> bool {
         matches!(
             self.drag,
-            Some(CanvasDrag::Selection(_) | CanvasDrag::Create(_) | CanvasDrag::Animate(_))
+            Some(
+                CanvasDrag::Selection(_)
+                    | CanvasDrag::Gradient(_)
+                    | CanvasDrag::Create(_)
+                    | CanvasDrag::Animate(_)
+            )
         ) || self
             .text_edit
             .as_ref()
@@ -1011,11 +1079,14 @@ impl Shell {
     }
 
     /// The arrow keys move the selection by a pixel, or ten with Shift,
-    /// unless a field or the palette has the keyboard.
+    /// unless a field, the palette or an open menu has the keyboard: a menu
+    /// uses them to move between its lines.
     fn nudge(&mut self, ctx: &Context) {
         if !self.keyboard(ctx).is_editor()
             || self.editor.selection.is_empty()
             || self.drag.is_some()
+            || self.canvas_menu.is_some()
+            || egui::Popup::is_any_open(ctx)
         {
             return;
         }
@@ -1401,8 +1472,15 @@ impl Shell {
         }
         edit_commands::enable_edit_commands(&mut self.commands, &self.editor);
         component_commands::enable_component_commands(&mut self.commands, &self.editor);
+        arrange_commands::enable_arrange_commands(
+            &mut self.commands,
+            &self.editor,
+            self.inspector.tab == InspectorTab::Animate,
+        );
         // Selected actions can be deleted, copied and grouped on their own.
-        if self.on_actions() {
+        // Not while the canvas menu is open: its lines are about the layers,
+        // and choosing one lets go of the actions first.
+        if self.on_actions() && self.canvas_menu.is_none() {
             for id in [
                 CommandId::Delete,
                 CommandId::Duplicate,
@@ -1418,6 +1496,9 @@ impl Shell {
         // Media is read with ffmpeg; without it the command says so.
         self.commands
             .set_enabled(CommandId::ImportMedia, self.media.is_some());
+        let fonts_missing = self.missing_font_count() > 0;
+        self.commands
+            .set_enabled(CommandId::ReplaceFonts, fonts_missing);
         let has_artboards = !self.editor.document().artboards().is_empty();
         self.commands
             .set_enabled(CommandId::SelectAll, has_artboards);
@@ -1544,6 +1625,10 @@ impl Shell {
         if let Some(chosen) = inspector::tab_strip(ui, shown) {
             match chosen {
                 PanelTab::Design | PanelTab::Animate => {
+                    // What the tab being left was doing ends with it: a font
+                    // its picker was showing is put back, a field's edit
+                    // is one undo step.
+                    inspector::finish_edit(&mut self.inspector, &mut self.editor);
                     if let Some(tab) = chosen.editing() {
                         self.inspector.tab = tab;
                     }
@@ -1564,6 +1649,7 @@ impl Shell {
                     ui,
                     &mut self.inspector,
                     &mut self.editor,
+                    &self.commands,
                     canvas_gesture,
                 ),
                 chat: None,
@@ -1654,11 +1740,13 @@ impl Shell {
             }
             CommandId::AskAi => self.show_vibe(),
             CommandId::ConnectAgent => self.connect_open = true,
+            CommandId::ReplaceFonts => self.open_replace_fonts(),
             CommandId::Export => self.open_export_dialog(),
             CommandId::ImportImage => self.import_image_dialog(),
             CommandId::ImportMedia => self.import_media_dialog(),
             other if self.component_command(other) => {}
             other if self.edit_command(ctx, other) => {}
+            other if self.arrange_command(other) => {}
             CommandId::NewProject => self.request(FileAction::New),
             CommandId::GoHome => self.go_home(),
             CommandId::RenameProject => self.start_project_rename(),
@@ -1927,10 +2015,15 @@ fn ends_a_canvas_drag(id: CommandId) -> bool {
             | CommandId::Redo
             | CommandId::Cut
             | CommandId::Paste
+            | CommandId::PasteHere
+            | CommandId::ToggleHidden
+            | CommandId::ToggleLocked
             | CommandId::Duplicate
             | CommandId::Delete
             | CommandId::Group
             | CommandId::Ungroup
+            | CommandId::UseAsMask
+            | CommandId::RemoveMask
             | CommandId::BringToFront
             | CommandId::BringForward
             | CommandId::SendBackward
@@ -1939,6 +2032,15 @@ fn ends_a_canvas_drag(id: CommandId) -> bool {
             | CommandId::InsertInstance
             | CommandId::GoToMainComponent
             | CommandId::DetachInstance
+            | CommandId::AlignLeft
+            | CommandId::AlignHorizontalCenter
+            | CommandId::AlignRight
+            | CommandId::AlignTop
+            | CommandId::AlignVerticalCenter
+            | CommandId::AlignBottom
+            | CommandId::DistributeHorizontal
+            | CommandId::DistributeVertical
+            | CommandId::TidyUp
             | CommandId::NewProject
             | CommandId::OpenProject
             | CommandId::Save
@@ -1946,6 +2048,7 @@ fn ends_a_canvas_drag(id: CommandId) -> bool {
             | CommandId::ImportImage
             | CommandId::ImportMedia
             | CommandId::Export
+            | CommandId::ReplaceFonts
     ) || Tool::from_command(id).is_some()
 }
 
@@ -1974,6 +2077,57 @@ mod tests {
         let session = SessionHandle::open(demo).expect("the demo opens");
         let renderer = Renderer::new(FontLibrary::bundled(), AssetLoader::default());
         Shell::headless(Settings::default(), session, renderer)
+    }
+
+    #[test]
+    fn the_arrange_commands_end_a_drag_in_progress() {
+        let arrange: Vec<CommandId> = CommandId::ALL
+            .iter()
+            .copied()
+            .filter(|id| id.category() == crate::commands::Category::Arrange)
+            .collect();
+        assert_eq!(arrange.len(), 9);
+        for id in arrange {
+            assert!(ends_a_canvas_drag(id), "{id:?} changes the document");
+        }
+    }
+
+    #[test]
+    fn use_as_mask_and_remove_mask_end_a_drag_in_progress() {
+        for id in [CommandId::UseAsMask, CommandId::RemoveMask] {
+            assert!(ends_a_canvas_drag(id), "{id:?} changes the document");
+        }
+    }
+
+    #[test]
+    fn a_rename_started_from_a_menu_shows_its_row() {
+        let layer_rows_of = |shell: &Shell| {
+            crate::editor::tree::layer_rows(
+                shell.editor().document(),
+                &shell.tree,
+                &shell.layer_query,
+            )
+        };
+        let title = NodeId::from("title");
+        let mut shell = demo_shell();
+        shell.editor_mut().selection.select(title.clone());
+        shell.follow_selection();
+        // The layers search hides every row, and the group around the title
+        // is folded again after it was shown.
+        shell.layer_query = "zzz".to_owned();
+        let document = std::sync::Arc::clone(shell.editor().document());
+        shell
+            .tree
+            .set_expanded(&document, &NodeId::from("card"), false);
+        assert!(layer_rows_of(&shell).is_empty());
+
+        shell.edit_command(&egui::Context::default(), CommandId::RenameLayer);
+        assert_eq!(shell.renaming.as_ref().map(|(id, _)| id), Some(&title));
+        assert!(
+            layer_rows_of(&shell).iter().any(|row| row.id == title),
+            "the field would be drawn in a row, and there is none"
+        );
+        assert!(shell.layer_query.is_empty());
     }
 
     fn span(shell: &Shell, id: &str) -> (f64, f64) {
