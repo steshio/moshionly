@@ -586,21 +586,21 @@ fn rename(editor: &mut Editor, id: &NodeId, name: &str, out: &mut LayersOutput) 
 /// or a frame around it.
 fn paint_drop(ui: &Ui, rect: Rect, drop: &Drop) {
     let theme = Theme::of(ui);
-    let accent = theme.color.accent;
+    let ink = theme.color.text_secondary;
     let painter = ui.painter();
     let inset = rect.shrink2(Vec2::new(theme.space.md, 0.0));
     match drop {
         Drop::Above(_) => {
-            painter.hline(inset.x_range(), inset.top(), Stroke::new(2.0, accent));
+            painter.hline(inset.x_range(), inset.top(), Stroke::new(2.0, ink));
         }
         Drop::Below(_) => {
-            painter.hline(inset.x_range(), inset.bottom(), Stroke::new(2.0, accent));
+            painter.hline(inset.x_range(), inset.bottom(), Stroke::new(2.0, ink));
         }
         Drop::Inside(_) => {
             painter.rect_stroke(
                 inset,
                 theme.radius.sm,
-                Stroke::new(1.5, accent),
+                Stroke::new(1.5, ink),
                 egui::StrokeKind::Inside,
             );
         }

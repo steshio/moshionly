@@ -76,7 +76,7 @@ pub fn splitter(
         });
         let stroke = Stroke::new(
             if response.dragged() { 2.0 } else { 1.0 },
-            theme.color.accent,
+            theme.color.text_tertiary,
         );
         if vertical_line {
             ui.painter().vline(edge.center().x, edge.y_range(), stroke);

@@ -114,13 +114,8 @@ pub struct Palette {
     /// Accent-coloured text and icons on a neutral surface: links, and the
     /// labels the canvas and its rulers draw for a selection.
     pub accent_text: Color32,
-    /// The pale accent fill behind a selected row. (Being retired: nothing
-    /// that is selected is blue any more.)
-    pub accent_soft: Color32,
     /// The focus ring around a focused field.
     pub focus_ring: Color32,
-    /// Information: icons on info toasts.
-    pub info: Color32,
     /// A selected list row (layers, the timeline's labels), and a toggle
     /// that is on. Neutral grey, clearly stronger than the hover fill
     /// ([`Self::well`]), with text on it at full strength.
@@ -403,9 +398,7 @@ pub(super) const LIGHT_PALETTE: Palette = Palette {
     accent_hover: rgb(0x3AADFF),
     accent_pressed: rgb(0x0078E0),
     accent_text: rgb(0x0060B8),
-    accent_soft: rgb(0xE5F4FF),
     focus_ring: rgb(0x0D99FF),
-    info: rgb(0x0078C8),
     selected: rgb(0xD8D8DE),
     selected_muted: rgb(0xE0E0E6),
     selected_within: rgb(0xE8E8EC),
@@ -506,9 +499,7 @@ pub(super) const DARK_PALETTE: Palette = Palette {
     accent_hover: rgb(0x3AADFF),
     accent_pressed: rgb(0x0078E0),
     accent_text: rgb(0x7CC4FF),
-    accent_soft: rgb(0x163E56),
     focus_ring: rgb(0x0D99FF),
-    info: rgb(0x5AB4FF),
     selected: rgb(0x505050),
     selected_muted: rgb(0x484848),
     selected_within: rgb(0x404040),

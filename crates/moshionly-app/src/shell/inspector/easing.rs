@@ -318,7 +318,7 @@ pub(super) fn curve_preview(ui: &mut Ui, easing: &Easing) -> CurveDrag {
         for ((anchor, control), active) in pairs.into_iter().zip(active) {
             painter.line_segment([place(anchor), place(control)], handle);
             let (radius, ink) = if active {
-                (4.5, c.accent)
+                (4.5, c.text)
             } else {
                 (3.5, c.text_secondary)
             };
@@ -326,9 +326,9 @@ pub(super) fn curve_preview(ui: &mut Ui, easing: &Easing) -> CurveDrag {
         }
     }
     let line: Vec<Pos2> = points.iter().copied().map(place).collect();
-    painter.add(Shape::line(line, Stroke::new(2.0, c.accent)));
+    painter.add(Shape::line(line, Stroke::new(2.0, c.text)));
     for end in [(0.0, 0.0), (1.0, 1.0)] {
-        painter.circle_filled(place(end), 3.0, c.accent);
+        painter.circle_filled(place(end), 3.0, c.text);
     }
     out
 }

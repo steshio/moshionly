@@ -4,18 +4,21 @@
 
 mod painted;
 
-use egui::{Pos2, Rect, vec2};
-use egui_kittest::Harness;
+use egui::{Pos2, Rect, pos2, vec2};
+use egui_kittest::{Harness, kittest::Queryable as _};
 use moshionly_agent::SessionHandle;
 use moshionly_app::{
     settings::Settings,
     shell::{InspectorTab, Shell, ShellLayout},
     theme::{self, Theme, icons},
-    widgets::IconButton,
+    widgets::{Grow, IconButton, Slider, Toast, Toasts, splitter, tabs},
 };
 use moshionly_core::NodeId;
 use moshionly_render::{AssetLoader, FontLibrary, Renderer};
-use painted::{PaintedRect, fills_in, is_accent_blue, painted_rects, painted_text};
+use painted::{
+    PaintedRect, fills_in, is_accent_blue, painted_circles, painted_lines, painted_rects,
+    painted_text,
+};
 
 const DEMO: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -223,6 +226,217 @@ fn a_toggle_that_is_on_is_a_grey_tile_with_normal_text() {
                 .iter()
                 .all(|t| !is_accent_blue(t.color, theme)),
             "blue icon, dark={dark}"
+        );
+    }
+}
+
+/// `add` drawn alone in a small window, in `egui_theme`.
+fn drawing(
+    egui_theme: egui::Theme,
+    mut add: impl FnMut(&mut egui::Ui) + 'static,
+) -> Harness<'static, ()> {
+    let mut harness = Harness::builder()
+        .with_size(vec2(240.0, 120.0))
+        .with_theme(egui_theme)
+        .with_context_setup(theme::install)
+        .build_ui(move |ui| add(ui));
+    harness.run();
+    harness
+}
+
+#[test]
+fn the_chosen_tab_is_underlined_in_the_text_colour() {
+    for (egui_theme, theme) in themes() {
+        let harness = drawing(egui_theme, |ui| {
+            let mut tab = 0;
+            tabs(ui, &mut tab, &[(0, "Layers"), (1, "Assets")]);
+        });
+        let lines: Vec<_> = painted_lines(harness.output())
+            .into_iter()
+            .filter(|line| line.width == 2.0)
+            .collect();
+        assert_eq!(lines.len(), 1, "one underline, dark={}", theme.dark);
+        assert_eq!(lines[0].color, theme.color.text, "dark={}", theme.dark);
+    }
+}
+
+#[test]
+fn a_slider_fills_in_grey() {
+    for (egui_theme, theme) in themes() {
+        let harness = drawing(egui_theme, |ui| {
+            let mut value = 40.0;
+            Slider::new(&mut value, "Opacity", 0.0..=100.0).show(ui);
+        });
+        let rects = painted_rects(harness.output());
+        assert!(
+            rects.iter().any(|p| p.fill == theme.color.text_secondary),
+            "no grey fill, dark={}",
+            theme.dark
+        );
+        assert!(
+            rects.iter().all(|p| !is_accent_blue(p.fill, theme)),
+            "blue fill, dark={}",
+            theme.dark
+        );
+    }
+}
+
+#[test]
+fn a_splitter_under_the_pointer_shows_a_grey_line() {
+    for (egui_theme, theme) in themes() {
+        let mut size = 200.0;
+        let mut harness = drawing(egui_theme, move |ui| {
+            let edge = Rect::from_min_max(pos2(100.0, 0.0), pos2(100.0, 100.0));
+            splitter(
+                ui,
+                "calm",
+                edge,
+                Grow::Right,
+                &mut size,
+                100.0..=300.0,
+                200.0,
+            );
+        });
+        harness.hover_at(pos2(100.0, 50.0));
+        harness.run();
+        let lines = painted_lines(harness.output());
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.color == theme.color.text_tertiary),
+            "no grey line, dark={}",
+            theme.dark
+        );
+        assert!(
+            lines.iter().all(|line| line.color != theme.color.accent),
+            "an accent line, dark={}",
+            theme.dark
+        );
+    }
+}
+
+#[test]
+fn an_info_toast_has_a_grey_icon() {
+    for (egui_theme, theme) in themes() {
+        let mut toasts = Toasts::default();
+        toasts.push(Toast::info("Saved"));
+        let mut harness = Harness::builder()
+            .with_size(vec2(480.0, 200.0))
+            .with_theme(egui_theme)
+            .with_context_setup(theme::install)
+            .build_ui(move |ui| toasts.show(ui.ctx(), pos2(240.0, 160.0)));
+        harness.run();
+        let icon: Vec<_> = painted_text(harness.output())
+            .into_iter()
+            .filter(|text| text.text == icons::INFO)
+            .collect();
+        assert_eq!(icon.len(), 1, "dark={}", theme.dark);
+        assert_eq!(
+            icon[0].color, theme.color.text_secondary,
+            "dark={}",
+            theme.dark
+        );
+    }
+}
+
+/// Where the right panel is in the window.
+fn right_panel(harness: &Harness<'_, Shell>, theme: &Theme) -> Rect {
+    let layout = ShellLayout::arrange(
+        Rect::from_min_size(Pos2::ZERO, WINDOW),
+        &harness.state().settings().panels,
+        &theme.size,
+        harness.state().settings().layout,
+    );
+    layout.right
+}
+
+#[test]
+fn the_easing_curve_is_drawn_in_the_text_colour() {
+    for (egui_theme, theme) in themes() {
+        let harness = editor_with_an_action(egui_theme);
+        let right = right_panel(&harness, theme);
+        let lines: Vec<_> = painted_lines(harness.output())
+            .into_iter()
+            .filter(|line| right.contains_rect(line.bounds))
+            .collect();
+        // The curve is the one 2-point line through many points.
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.width == 2.0 && line.color == theme.color.text),
+            "no curve in the text colour, dark={}",
+            theme.dark
+        );
+        assert!(
+            lines.iter().all(|line| line.color != theme.color.accent),
+            "an accent line in the panel, dark={}",
+            theme.dark
+        );
+        let dots = painted_circles(harness.output());
+        assert!(
+            dots.iter()
+                .filter(|dot| right.contains(dot.center))
+                .all(|dot| dot.fill != theme.color.accent),
+            "an accent dot in the panel, dark={}",
+            theme.dark
+        );
+    }
+}
+
+#[test]
+fn the_selected_gradient_stop_is_outlined_in_the_text_colour() {
+    for (egui_theme, theme) in themes() {
+        // The demo's accent bar is filled with a gradient.
+        let harness = editor_with(egui_theme, "accent");
+        let right = right_panel(&harness, theme);
+        let tags: Vec<_> = painted_rects(harness.output())
+            .into_iter()
+            .filter(|p| right.contains_rect(p.rect) && p.stroke.width == 2.0)
+            .collect();
+        assert!(
+            tags.iter().any(|p| p.stroke.color == theme.color.text),
+            "no stop outlined in the text colour, dark={}: {tags:?}",
+            theme.dark
+        );
+        assert!(
+            tags.iter().all(|p| p.stroke.color != theme.color.accent),
+            "an accent outline, dark={}",
+            theme.dark
+        );
+    }
+}
+
+#[test]
+fn the_drop_line_of_a_dragged_layer_is_grey() {
+    for (egui_theme, theme) in themes() {
+        let mut harness = editor_with(egui_theme, "dot");
+        let dot = harness.get_all_by_label("Dot").next().unwrap().rect();
+        let title = harness.get_all_by_label("Title").next().unwrap().rect();
+        // Over the top edge of the Title row: a line above it.
+        let to = pos2(title.center().x, title.top() + 2.0);
+        harness.hover_at(dot.center());
+        harness.drag_at(dot.center());
+        for step in 1..=4 {
+            let t = step as f32 / 4.0;
+            harness.hover_at(dot.center() + (to - dot.center()) * t);
+            harness.run();
+        }
+        let (left, _) = panels(&harness, theme);
+        let lines: Vec<_> = painted_lines(harness.output())
+            .into_iter()
+            .filter(|line| left.contains_rect(line.bounds) && line.width == 2.0)
+            .collect();
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.color == theme.color.text_secondary),
+            "no grey drop line, dark={}: {lines:?}",
+            theme.dark
+        );
+        assert!(
+            lines.iter().all(|line| line.color != theme.color.accent),
+            "a blue drop line, dark={}",
+            theme.dark
         );
     }
 }

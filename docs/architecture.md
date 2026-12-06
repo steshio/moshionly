@@ -241,7 +241,7 @@ A project's name is its document's `name`, or its file's when that is empty, and
 
 The `moshionly` binary is the editor and the command line: `moshionly [file]` opens the window, `moshionly export` and `moshionly mcp` work without one.
 
-All colours, spacing and type sizes come from one theme module so the look can be changed in one place.
+All colours, spacing and type sizes come from one theme module so the look can be changed in one place. The accent (blue) is kept for a short list: primary buttons, the active tool's tile, the playhead, what the canvas draws for a selection, the focus ring, the caret and selected text, links, and the thin outline of a selected action bar. Everything else that is selected, on or highlighted is neutral grey, from the `selected`, `selected_muted`, `selected_within`, `selected_band` and `timeline_bar_selected` colours, so a selected layer row, a toggle that is on and the chosen thinking level look the same. Kinds of things (the tone families, the app mark, the AI indigo) keep their colours.
 
 ## Packaging
 

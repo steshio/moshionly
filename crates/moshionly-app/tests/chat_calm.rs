@@ -214,3 +214,34 @@ fn the_starter_cards_have_the_ai_colour_sparkle_not_the_accent() {
         "{sparkles:?}"
     );
 }
+
+#[test]
+fn a_switch_that_is_on_is_a_solid_grey_track() {
+    let source = ready(&["claude-code"]).with_provider(ScriptedProvider::new(
+        "claude-code",
+        vec![Step::text("Done.")],
+    ));
+    // Wide enough for the settings window.
+    let mut harness = chat_support::harness(source, Arc::default());
+    harness.get_by_label("More").click();
+    harness.run_steps(3);
+    harness.get_by_label("AI settings…").click();
+    harness.run_steps(6);
+    assert!(harness.state().chat.is_settings_open());
+    let c = &theme().color;
+    // Every AI that is offered in the chat has a switch, 28 by 16, on.
+    let switches: Vec<_> = painted_rects(harness.output())
+        .into_iter()
+        .filter(|p| p.rect.size() == vec2(28.0, 16.0))
+        .collect();
+    assert!(!switches.is_empty(), "the settings list the AIs");
+    let grey = c.tone(Tone::Neutral).solid;
+    assert!(
+        switches.iter().any(|p| p.fill == grey),
+        "no switch is on: {switches:?}"
+    );
+    assert!(
+        switches.iter().all(|p| !is_accent_blue(p.fill, theme())),
+        "{switches:?}"
+    );
+}
