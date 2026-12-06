@@ -265,7 +265,12 @@ impl Editor {
             }
             rects
         };
-        let targets = SnapTargets::from_rects(rects);
+        let mut targets = SnapTargets::from_rects(rects);
+        if ty != NodeType::Artboard
+            && let Some(artboard) = &artboard
+        {
+            self.add_guide_targets(&mut targets, artboard);
+        }
         let mut start = world;
         if tool.is_line() && snaps(modifiers) {
             let threshold = SNAP_DISTANCE / zoom.max(1e-3);
@@ -592,6 +597,67 @@ mod tests {
         assert_eq!((l.x, l.y, l.width, l.height), (300.0, 600.0, 100.0, 100.0));
         assert_eq!(editor.document().get(&second).unwrap().name(), "Star 2");
         assert_eq!(editor.selection.ids(), [second]);
+    }
+
+    #[test]
+    fn drawing_snaps_the_corner_to_a_guide_and_not_while_guides_are_hidden() {
+        let draw = |editor: &mut Editor, modifiers: Modifiers| {
+            let drag = editor
+                .begin_create(Tool::Rectangle, pos2(800.0, 800.0), Modifiers::NONE, 1.0)
+                .unwrap();
+            // The guide is at 900, and nothing else is near 897 or 863.
+            let guides = editor
+                .drag_create(&drag, pos2(897.0, 863.0), modifiers, 1.0)
+                .unwrap();
+            editor.end_create(&drag);
+            let id = editor.selection.single().unwrap().clone();
+            let l = layer(editor, &id);
+            (l.width, l.height, guides)
+        };
+        let with_guides = || {
+            let mut editor = editor();
+            editor
+                .apply(
+                    "Guides",
+                    &[moshionly_core::Edit::set(
+                        "ab",
+                        "guides",
+                        serde_json::json!([
+                            { "axis": "vertical", "position": 900 },
+                            { "axis": "horizontal", "position": 860 }
+                        ]),
+                    )],
+                )
+                .unwrap();
+            editor
+        };
+        let (width, height, guides) = draw(&mut with_guides(), Modifiers::NONE);
+        assert_eq!((width, height), (100.0, 60.0));
+        assert!(guides.contains(&[pos2(900.0, 0.0), pos2(900.0, 1000.0)]));
+        // Ctrl skips snapping, as for every other line.
+        let (width, height, guides) = draw(&mut with_guides(), Modifiers::CTRL);
+        assert_eq!((width, height), (97.0, 63.0));
+        assert!(guides.is_empty());
+        // Hidden guides are not in the way.
+        let mut hidden = with_guides();
+        hidden.guides_shown = false;
+        let (width, height, _) = draw(&mut hidden, Modifiers::NONE);
+        assert_eq!((width, height), (97.0, 63.0));
+        // A guide of another scene is not this scene's.
+        let mut other = editor();
+        other
+            .apply(
+                "Guides",
+                &[moshionly_core::Edit::set(
+                    "ab2",
+                    "guides",
+                    serde_json::json!([{ "axis": "vertical", "position": -200 }]),
+                )],
+            )
+            .unwrap();
+        // The second scene's guide is at 900 on the canvas too.
+        let (width, _, _) = draw(&mut other, Modifiers::NONE);
+        assert_eq!(width, 97.0);
     }
 
     #[test]

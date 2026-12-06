@@ -8,7 +8,7 @@ use egui::{Align2, Color32, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Ui, 
 
 use super::{
     camera::Camera,
-    handles::{Anchor, OrientedBox},
+    handles::{Anchor, GradientHandle, OrientedBox},
 };
 use crate::{
     theme::Theme,
@@ -40,6 +40,19 @@ pub struct PenOverlay {
     pub closing: bool,
 }
 
+/// The handles of a gradient being edited, in world coordinates.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GradientHandles {
+    /// The points that can be dragged, each with the colour of the stop it
+    /// stands for.
+    pub points: Vec<(GradientHandle, Pos2, Color32)>,
+    /// Straight lines through the points: a linear gradient's line, a
+    /// radial gradient's two radii.
+    pub lines: Vec<[Pos2; 2]>,
+    /// A radial gradient's ellipse, as a closed outline.
+    pub ellipse: Vec<Pos2>,
+}
+
 /// Everything the viewport draws over the artboards, in world coordinates.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Overlays {
@@ -68,6 +81,9 @@ pub struct Overlays {
     /// Paths layers travel while animating: the points of each, with dots
     /// where a move starts or ends.
     pub paths: Vec<(Vec<Pos2>, Vec<Pos2>)>,
+    /// The handles of the gradient being edited. They can be dragged, and
+    /// are grabbed before the selection box's handles.
+    pub gradient: Option<GradientHandles>,
 }
 
 impl Overlays {
@@ -119,6 +135,10 @@ pub(super) fn paint(ui: &Ui, viewport: Rect, camera: &Camera, overlays: &Overlay
         if overlays.show_size {
             size_label(ui, &painter, &on_screen, selection.size);
         }
+    }
+
+    if let Some(gradient) = &overlays.gradient {
+        paint_gradient(&painter, viewport, camera, gradient, theme);
     }
 
     for (points, stops) in &overlays.paths {
@@ -185,6 +205,42 @@ pub(super) fn paint(ui: &Ui, viewport: Rect, camera: &Camera, overlays: &Overlay
             Align2::CENTER_CENTER,
             &measurement.label,
             c.measure,
+        );
+    }
+}
+
+/// Draws the handles of a gradient: the line or the ellipse it runs along,
+/// and a dot at each point that can be dragged, filled with the colour of
+/// its stop. Under everything goes a lighter line, so that it shows on any
+/// colour.
+fn paint_gradient(
+    painter: &Painter,
+    viewport: Rect,
+    camera: &Camera,
+    gradient: &GradientHandles,
+    theme: &Theme,
+) {
+    let c = &theme.color;
+    let screen = |p: Pos2| camera.world_to_screen(viewport, p);
+    let under = Stroke::new(3.0, c.handle_fill.gamma_multiply(0.8));
+    let over = Stroke::new(1.0, c.accent);
+    let ellipse: Vec<Pos2> = gradient.ellipse.iter().map(|p| screen(*p)).collect();
+    for stroke in [under, over] {
+        for [from, to] in &gradient.lines {
+            painter.line_segment([screen(*from), screen(*to)], stroke);
+        }
+        if ellipse.len() >= 3 {
+            painter.add(Shape::closed_line(ellipse.clone(), stroke));
+        }
+    }
+    for (_, at, color) in &gradient.points {
+        let at = screen(*at);
+        painter.circle_filled(at, theme.size.handle / 2.0 + 3.0, c.handle_fill);
+        painter.circle_filled(at, theme.size.handle / 2.0 + 1.0, *color);
+        painter.circle_stroke(
+            at,
+            theme.size.handle / 2.0 + 3.0,
+            Stroke::new(1.0, c.accent),
         );
     }
 }

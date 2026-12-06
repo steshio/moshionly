@@ -184,7 +184,23 @@ pub enum LineEnd {
     End,
 }
 
-/// A way to grab the selection box, or the ends of a selected line.
+/// A point of a gradient that can be dragged on the canvas.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum GradientHandle {
+    /// Where a linear gradient starts.
+    Start,
+    /// Where a linear gradient ends.
+    End,
+    /// The centre of a radial gradient.
+    Center,
+    /// The end of a radial gradient's first radius, which also turns it.
+    RadiusX,
+    /// The end of a radial gradient's second radius.
+    RadiusY,
+}
+
+/// A way to grab the selection box, the ends of a selected line or a point of
+/// the gradient being edited.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Handle {
     /// Resize by dragging a corner or an edge.
@@ -193,6 +209,8 @@ pub enum Handle {
     Rotate(Anchor),
     /// Move one end of a selected line.
     LineEnd(LineEnd),
+    /// Move a point of the gradient being edited.
+    Gradient(GradientHandle),
 }
 
 /// The sizes that decide what counts as grabbing a handle, in screen points.
@@ -278,6 +296,46 @@ pub fn hit_line_end(ends: [Pos2; 2], pointer: Pos2, metrics: HandleMetrics) -> O
         .map(|(end, _)| Handle::LineEnd(end))
 }
 
+/// How much nearer than a gradient's point a handle of the box must be to
+/// win it, in screen points: a point that sits on a handle is that handle's
+/// place to the pixel, and wins it.
+const NEARER: f32 = 1.0;
+
+/// What `pointer` grabs while a gradient is edited on `screen_box`: a point
+/// of the gradient or a handle of the box, all in screen coordinates.
+///
+/// The points of a gradient sit on the box, often on its handles, and reach
+/// a little further than a handle does. On a thin or small box that would
+/// cover whole edges and corners, so where a handle of the box is the nearer
+/// of the two to the pointer, the handle wins.
+pub fn hit_gradient(
+    points: &[(GradientHandle, Pos2)],
+    screen_box: Option<&OrientedBox>,
+    pointer: Pos2,
+    metrics: HandleMetrics,
+) -> Option<Handle> {
+    let reach = metrics.size / 2.0 + 5.0;
+    let point = points
+        .iter()
+        .map(|(handle, at)| (*handle, at.distance(pointer)))
+        .filter(|(_, distance)| *distance <= reach)
+        .min_by(|a, b| a.1.total_cmp(&b.1));
+    // The handle of the box, with how far the pointer is from its place.
+    let handle = screen_box.and_then(|screen_box| {
+        let handle = hit_handle(screen_box, pointer, metrics)?;
+        let (Handle::Resize(anchor) | Handle::Rotate(anchor)) = handle else {
+            return None;
+        };
+        let place = screen_box.point(anchor.unit());
+        Some((handle, pointer.distance(place)))
+    });
+    match (point, handle) {
+        (Some((_, away)), Some((handle, from))) if from + NEARER < away => Some(handle),
+        (Some((point, _)), _) => Some(Handle::Gradient(point)),
+        (None, handle) => handle.map(|(handle, _)| handle),
+    }
+}
+
 /// The pointer shape for a handle of a box rotated by `rotation` degrees.
 ///
 /// Resize arrows follow the box as it turns. There is no system pointer for
@@ -285,7 +343,7 @@ pub fn hit_line_end(ends: [Pos2; 2], pointer: Pos2, metrics: HandleMetrics) -> O
 pub fn handle_cursor(handle: Handle, rotation: f32) -> Option<CursorIcon> {
     let anchor = match handle {
         Handle::Resize(anchor) => anchor,
-        Handle::LineEnd(_) => return Some(CursorIcon::Crosshair),
+        Handle::LineEnd(_) | Handle::Gradient(_) => return Some(CursorIcon::Crosshair),
         Handle::Rotate(_) => return None,
     };
     let unit = anchor.unit();
@@ -497,6 +555,81 @@ mod tests {
         assert_eq!(cursor(Anchor::Right, -45.0), Some(ResizeNeSw));
         assert_eq!(cursor(Anchor::Right, 720.0 + 10.0), Some(ResizeHorizontal));
         assert_eq!(handle_cursor(Handle::Rotate(Anchor::TopLeft), 0.0), None);
+    }
+
+    #[test]
+    fn the_nearest_gradient_point_in_reach_is_grabbed() {
+        let points = [
+            (GradientHandle::Start, pos2(100.0, 100.0)),
+            (GradientHandle::End, pos2(108.0, 100.0)),
+        ];
+        let hit = |at| hit_gradient(&points, None, at, METRICS);
+        let start = Some(Handle::Gradient(GradientHandle::Start));
+        assert_eq!(hit(pos2(101.0, 100.0)), start);
+        // Between two, the nearer; out of reach of both, none.
+        assert_eq!(
+            hit(pos2(105.0, 100.0)),
+            Some(Handle::Gradient(GradientHandle::End))
+        );
+        assert_eq!(hit(pos2(100.0, 110.0)), None);
+        assert_eq!(hit_gradient(&[], None, pos2(0.0, 0.0), METRICS), None);
+        assert_eq!(
+            handle_cursor(Handle::Gradient(GradientHandle::End), 30.0),
+            Some(CursorIcon::Crosshair)
+        );
+    }
+
+    #[test]
+    fn a_gradient_point_on_a_handle_wins_it_and_the_nearer_handle_wins_the_rest() {
+        let boxed = |rect| OrientedBox::from_rect(rect);
+        let hit = |b: &OrientedBox, points: &[_], at| hit_gradient(points, Some(b), at, METRICS);
+        let start = Some(Handle::Gradient(GradientHandle::Start));
+        // A small box with a top-to-bottom gradient: its points are on the
+        // middles of the top and bottom edges, and within reach of all of
+        // the box.
+        let small = boxed(Rect::from_min_size(pos2(100.0, 100.0), vec2(12.0, 12.0)));
+        let points = [
+            (GradientHandle::Start, pos2(106.0, 100.0)),
+            (GradientHandle::End, pos2(106.0, 112.0)),
+        ];
+        // On the point, and a little along the edge from it: the point.
+        assert_eq!(hit(&small, &points, pos2(106.0, 100.0)), start);
+        assert_eq!(hit(&small, &points, pos2(107.5, 100.0)), start);
+        // On the corners and the sides, the box's own handles.
+        for anchor in [
+            Anchor::TopLeft,
+            Anchor::BottomRight,
+            Anchor::Left,
+            Anchor::Right,
+        ] {
+            assert_eq!(
+                hit(&small, &points, small.point(anchor.unit())),
+                Some(Handle::Resize(anchor)),
+                "{anchor:?}"
+            );
+        }
+        // A thin box with a left-to-right gradient: the points are on the
+        // middles of its short sides, and the corners are still the box's.
+        let thin = boxed(Rect::from_min_size(pos2(100.0, 100.0), vec2(200.0, 6.0)));
+        let ends = [
+            (GradientHandle::Start, pos2(100.0, 103.0)),
+            (GradientHandle::End, pos2(300.0, 103.0)),
+        ];
+        assert_eq!(hit(&thin, &ends, pos2(100.0, 103.0)), start);
+        assert_eq!(
+            hit(&thin, &ends, pos2(100.0, 100.0)),
+            Some(Handle::Resize(Anchor::TopLeft))
+        );
+        assert_eq!(
+            hit(&thin, &ends, pos2(300.0, 106.0)),
+            Some(Handle::Resize(Anchor::BottomRight))
+        );
+        assert_eq!(
+            hit(&thin, &ends, pos2(200.0, 100.0)),
+            Some(Handle::Resize(Anchor::Top))
+        );
+        // Off the box, a point still reaches its few points.
+        assert_eq!(hit(&thin, &ends, pos2(94.0, 103.0)), start);
     }
 
     #[test]

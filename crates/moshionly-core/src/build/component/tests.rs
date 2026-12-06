@@ -519,6 +519,64 @@ fn detaching_says_what_it_cannot_keep() {
 }
 
 #[test]
+fn an_action_that_repeats_is_not_kept_by_a_negative_offset() {
+    // A turn of the dot, from 0 to 1000 ms, that repeats; "copy" starts
+    // `offset` ms in.
+    let with = |repeat: Value, offset: i64| {
+        let mut document = sample();
+        document
+            .apply(&[
+                add(
+                    json!({ "id": "spin", "parent": "ab", "index": "a8", "type": "rotate",
+                            "target": "dot", "start": 0, "end": 1000, "to": 360,
+                            "repeat": repeat }),
+                ),
+                Edit::set("copy", "time_offset", offset),
+            ])
+            .unwrap();
+        document
+    };
+    let losses = |document: &Document| detach_losses(document, &id("copy"));
+    // A loop is under way when the copy starts, and so is a later play of
+    // three: the group cannot start them before 0 ms.
+    for repeat in [json!("forever"), json!(3)] {
+        let document = with(repeat.clone(), -1500);
+        assert_eq!(losses(&document), [DetachLoss::Squeezed], "{repeat}");
+    }
+    // And the loss is real: the group's turn stops where the loop goes on.
+    let document = with(json!("forever"), -1500);
+    let (_, edits) = detach(&document, &id("copy")).unwrap();
+    let result = applied(&document, &edits);
+    assert!(!looks_the_same(
+        &scene(&document, "ab", 300.0),
+        &scene(&result, "ab", 300.0)
+    ));
+    // Three plays that are all over still end further round than one.
+    assert_eq!(
+        losses(&with(json!(3), -3500)),
+        [DetachLoss::Squeezed],
+        "all the plays are over"
+    );
+    // One that starts after the copy does is moved whole, and nothing is lost.
+    let mut document = with(json!("forever"), -1500);
+    document
+        .apply(&[Edit::update(
+            "spin",
+            [("start", json!(2000)), ("end", json!(3000))],
+        )])
+        .unwrap();
+    assert_eq!(losses(&document), []);
+    let (_, edits) = detach(&document, &id("copy")).unwrap();
+    let result = applied(&document, &edits);
+    for time in [0.0, 500.0, 750.0, 1300.0, 2000.0] {
+        assert!(
+            looks_the_same(&scene(&document, "ab", time), &scene(&result, "ab", time)),
+            "at {time} ms"
+        );
+    }
+}
+
+#[test]
 fn a_copy_without_instances_says_what_it_cannot_keep() {
     // An instance of "badge" starts 500 ms in. Detached on its own, the
     // "card" inside it stays an instance and starts 500 ms in too; with

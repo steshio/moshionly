@@ -287,6 +287,7 @@ mod tests {
                 layer: layer(name, 500.0, 0.0, 800.0, 600.0),
                 duration: 3000.0,
                 fill: None,
+                guides: Vec::new(),
             })
             .with_id(name)
             .with_index(index)

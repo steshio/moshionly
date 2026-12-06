@@ -561,6 +561,9 @@ fn alias(field: &str) -> Option<&'static str> {
         "motion_blur" | "directional" | "linear_blur" => "directional_blur",
         "main" | "master" | "main_component" | "component_id" => "component",
         "offset" | "time_shift" | "stagger" => "time_offset",
+        "loop" | "loops" | "loop_count" | "repeat_count" | "iterations" | "times" => "repeat",
+        "yoyo" | "ping_pong" | "pingpong" | "back_and_forth" | "reverse" => "alternate",
+        "repeat_delay" | "loop_delay" | "pause" | "gap" => "repeat_gap",
         _ => return None,
     })
 }
@@ -859,6 +862,38 @@ mod tests {
         assert_eq!(field("hidden").value, "boolean");
         assert_eq!(field("source_id").value, "string");
 
+        // Every action with a length can repeat, and says how in the
+        // summaries agents read.
+        let moves = super::fields(NodeType::Move);
+        let repeat = moves.iter().find(|field| field.name == "repeat").unwrap();
+        assert_eq!(
+            (repeat.value.as_str(), &repeat.default),
+            ("repeat", &Some(json!(1)))
+        );
+        assert!(value_types_summary().contains("either \"forever\""));
+        for ty in [
+            NodeType::FadeIn,
+            NodeType::TextIn,
+            NodeType::Counter,
+            NodeType::Rotate,
+        ] {
+            let names = field_names(ty);
+            for name in ["repeat", "alternate", "repeat_gap"] {
+                assert!(names.iter().any(|field| field == name), "{ty}: {name}");
+            }
+        }
+        for ty in [
+            NodeType::Show,
+            NodeType::Hide,
+            NodeType::Audio,
+            NodeType::Rect,
+        ] {
+            assert!(
+                !field_names(ty).iter().any(|field| field == "repeat"),
+                "{ty}"
+            );
+        }
+
         let star = super::fields(NodeType::Star);
         let points = star.iter().find(|field| field.name == "points").unwrap();
         assert_eq!(
@@ -981,6 +1016,9 @@ mod tests {
         assert!(hint("rect", "motion_blur").contains("Did you mean \"directional_blur\"?"));
         assert!(hint("rect", "grain").contains("Did you mean \"noise\"?"));
         assert!(hint("rect", "outer_glow").contains("Did you mean \"glow\"?"));
+        assert!(hint("fade_in", "loop").contains("Did you mean \"repeat\"?"));
+        assert!(hint("move", "yoyo").contains("Did you mean \"alternate\"?"));
+        assert!(hint("move", "repeat_delay").contains("Did you mean \"repeat_gap\"?"));
         // An alias for a field the type does not have is not offered.
         assert!(!hint("ellipse", "radius").contains("corner_radius\"?"));
         assert!(!hint("rect", "zzzzzz").contains("Did you mean"));

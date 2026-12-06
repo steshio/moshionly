@@ -297,6 +297,46 @@ mod tests {
     }
 
     #[test]
+    fn repeats_are_part_of_the_values() {
+        use crate::host::Host;
+        use crate::session::{Session, SessionHandle};
+        use crate::tools::Tools;
+        let document = moshionly_core::io::parse(
+            r##"{"format":"moshionly","version":5,"name":"Loops","nodes":[
+            {"id":"ab","parent":null,"index":"a0","type":"artboard","width":400,"height":300},
+            {"id":"r","parent":"ab","index":"a0","type":"rect","x":100,"y":100,"width":50,"height":50},
+            {"id":"spin","parent":"ab","index":"a0","type":"rotate","target":"r","start":0,
+             "end":1000,"to":360,"repeat":3,"easing":{"type":"linear"}},
+            {"id":"float","parent":"ab","index":"a1","type":"move","target":"r","start":0,
+             "end":1000,"to":{"y":-20},"repeat":"forever","alternate":true,"repeat_gap":500,
+             "easing":{"type":"linear"}},
+            {"id":"pulse","parent":"ab","index":"a2","type":"opacity","target":"r","start":0,
+             "end":1000,"from":0,"to":100,"repeat":2,"easing":{"type":"linear"}}
+            ]}"##,
+        )
+        .unwrap();
+        let tools = Tools::new(SessionHandle::new(Session::new(document)), Host::new());
+        let result = call(
+            &tools,
+            "evaluate",
+            json!({ "layers": ["r"], "properties": ["rotation", "y", "opacity"],
+                    "times": [500, 1500, 2000, 2500, 3000, 9000, 100500] }),
+        );
+        let row = &result["layers"][0];
+        // A turn of 360 that plays three times ends at 1080 and stays there.
+        assert_eq!(
+            row["rotation"],
+            json!([180, 540, 720, 900, 1080, 1080, 1080])
+        );
+        // The float rises 20 over a second, rests half a second at the top,
+        // comes back down in the next second, rests at the bottom, and so
+        // on for ever.
+        assert_eq!(row["y"], json!([90, 80, 90, 100, 100, 100, 80]));
+        // The fade starts over once and then holds.
+        assert_eq!(row["opacity"], json!([50, 50, 100, 100, 100, 100, 100]));
+    }
+
+    #[test]
     fn effects_come_as_values() {
         use crate::host::Host;
         use crate::session::{Session, SessionHandle};

@@ -17,7 +17,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use moshionly_core::model::NodeData;
+use moshionly_core::model::{NodeData, Repeat, Timing};
 use moshionly_core::{Document, Family, Node, NodeId, NodeType};
 
 use super::clips::clip_key;
@@ -25,7 +25,7 @@ use super::describe::{ActionFamily, action_family, display_name, type_label};
 use crate::{
     key::Key,
     theme::{Tone, icons},
-    timeline::{Bar, Group},
+    timeline::{Bar, Group, Repeats},
 };
 
 /// The icon of a layer type.
@@ -115,6 +115,18 @@ fn bar_of(document: &Document, node: &Node, with_layer: bool) -> Option<(NodeId,
     if with_layer && let Some(layer) = document.get(target) {
         label = format!("{} · {label}", display_name(layer));
     }
+    let repeats = node
+        .data
+        .timing()
+        .and_then(Timing::cycles)
+        .map(|cycles| Repeats {
+            plays: match cycles.plays {
+                Repeat::Times(plays) => Some(plays),
+                Repeat::Forever => None,
+            },
+            gap: cycles.gap,
+            alternate: cycles.alternate,
+        });
     let bar = Bar {
         key: Key::new(node.id.as_str()),
         label,
@@ -124,6 +136,7 @@ fn bar_of(document: &Document, node: &Node, with_layer: bool) -> Option<(NodeId,
         end: end.max(start),
         instant: action_family(ty) == Some(ActionFamily::Instant),
         fixed: false,
+        repeats,
     };
     Some((target.clone(), bar))
 }
@@ -169,6 +182,7 @@ pub fn clip_bar(node: &Node) -> Option<Bar> {
         end: clip.end.max(clip.start),
         instant: false,
         fixed: false,
+        repeats: None,
     })
 }
 
@@ -190,6 +204,10 @@ fn span_within(document: &Document, main: &NodeId, depth: usize) -> Option<(f64,
         return None;
     }
     let artboard = document.artboard_of(main)?;
+    let scene_end = match &artboard.data {
+        NodeData::Artboard(artboard) => artboard.duration,
+        _ => 0.0,
+    };
     let inside: HashSet<&NodeId> = document
         .walk(main, Family::Layer)
         .map(|(_, node)| &node.id)
@@ -197,7 +215,15 @@ fn span_within(document: &Document, main: &NodeId, depth: usize) -> Option<(f64,
     let own = document
         .walk(&artboard.id, Family::Animation)
         .filter(|(_, node)| node.target().is_some_and(|target| inside.contains(target)))
-        .filter_map(|(_, node)| node.data.span());
+        .filter_map(|(_, node)| {
+            let (start, end) = node.data.span()?;
+            // An action that plays several times runs to its last play; one
+            // that never stops, to the end of the component's scene.
+            let last = node.data.timing().map_or(end, |timing| {
+                timing.last_end().unwrap_or(scene_end.max(end))
+            });
+            Some((start, last.max(end)))
+        });
     let nested = document
         .walk(main, Family::Layer)
         .filter_map(|(_, node)| match &node.data {
@@ -253,6 +279,7 @@ fn plays_bar(
         end: end.max(start),
         instant: false,
         fixed: true,
+        repeats: None,
     })
 }
 
@@ -437,6 +464,50 @@ mod tests {
         assert_eq!((bars[0].start, bars[0].end), (500.0, 1000.0));
         assert_eq!(plays_label("Card", -250.0), "Plays Card · 250 ms earlier");
         assert_eq!(plays_label("Card", 0.0), "Plays Card");
+    }
+
+    #[test]
+    fn an_instance_plays_a_repeating_action_to_its_last_play_or_the_end_of_the_scene() {
+        let doc = io::parse(
+            r##"{"format":"moshionly","version":2,"name":"Test","nodes":[
+            {"id":"home","parent":null,"index":"a0","type":"artboard","name":"Home","duration":3000},
+            {"id":"beat","parent":"home","index":"a0","type":"component","name":"Beat"},
+            {"id":"heart","parent":"beat","index":"a0","type":"ellipse"},
+            {"id":"pulse","parent":"home","index":"a0","type":"scale","target":"heart","start":100,
+             "end":400,"to":1.5,"repeat":3,"repeat_gap":50},
+            {"id":"spin","parent":"home","index":"a1","type":"component","name":"Spin"},
+            {"id":"wheel","parent":"spin","index":"a0","type":"ellipse"},
+            {"id":"turn","parent":"home","index":"a1","type":"rotate","target":"wheel","start":200,
+             "end":500,"to":360,"repeat":"forever"},
+            {"id":"away","parent":null,"index":"a1","type":"artboard","name":"Away","x":4000},
+            {"id":"b1","parent":"away","index":"a0","type":"instance","component":"beat","name":"B1","time_offset":300},
+            {"id":"s1","parent":"away","index":"a1","type":"instance","component":"spin","name":"S1"}
+            ]}"##,
+        )
+        .unwrap();
+        // Three plays of 300 ms with a pause of 50 between: the last ends at
+        // 100 + 2 * 350 + 300. A loop runs to the end of the component's
+        // scene, 3000 ms, whatever the scene of the instance.
+        assert_eq!(
+            main_span(&doc, &NodeId::from("beat")),
+            Some((100.0, 1100.0))
+        );
+        assert_eq!(
+            main_span(&doc, &NodeId::from("spin")),
+            Some((200.0, 3000.0))
+        );
+        let groups = timeline_groups(&doc, &NodeId::from("away"), &HashSet::new());
+        let plays = |label: &str| {
+            let bar = &groups
+                .iter()
+                .find(|group| group.label == label)
+                .expect("a group for the instance")
+                .bars[0];
+            assert!(bar.fixed);
+            (bar.start, bar.end)
+        };
+        assert_eq!(plays("B1"), (400.0, 1400.0), "later by the offset");
+        assert_eq!(plays("S1"), (200.0, 3000.0));
     }
 
     #[test]

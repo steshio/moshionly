@@ -7,11 +7,12 @@
 //! type in the engine shows up here with a sensible control.
 
 use egui::Ui;
+use moshionly_core::model::Repeat;
 use moshionly_core::schema::{self, FieldInfo};
 use moshionly_core::{Edit, Node, NodeId, NodeType};
-use serde_json::Value;
+use serde_json::{Value, json};
 
-use super::{Bind, animate::action_name, easing, values};
+use super::{Bind, animate::action_name, component::note, easing, values};
 use crate::{
     editor::actions::retime,
     theme::icons,
@@ -23,8 +24,21 @@ use crate::{
 };
 
 /// Fields every action has, which the timing and value sections show.
-const COMMON: [&str; 11] = [
-    "id", "parent", "index", "type", "name", "target", "start", "end", "easing", "from", "to",
+const COMMON: [&str; 14] = [
+    "id",
+    "parent",
+    "index",
+    "type",
+    "name",
+    "target",
+    "start",
+    "end",
+    "easing",
+    "from",
+    "to",
+    "repeat",
+    "alternate",
+    "repeat_gap",
 ];
 
 /// The settings of the selected action `node`.
@@ -41,7 +55,10 @@ pub(super) fn action_settings(ui: &mut Ui, bind: &mut Bind<'_>, node: &Node) {
             .add(IconButton::new(icons::COPY).tooltip("Duplicate action"))
             .clicked();
     });
-    padded(ui, |ui| timing(ui, bind, node));
+    padded(ui, |ui| {
+        timing(ui, bind, node);
+        repeat(ui, bind, node);
+    });
     ui.add_space(theme.space.md);
     easing::easing_section(ui, bind, node);
     values::values_section(ui, bind, node);
@@ -107,6 +124,116 @@ fn timing(ui: &mut Ui, bind: &mut Bind<'_>, node: &Node) {
     });
     bind.field(&length_response, "Change length", || {
         edits(start, start + new_length)
+    });
+}
+
+/// How often an action plays, as the Repeat row says it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Plays {
+    /// Once.
+    Off,
+    /// A number of times.
+    Times,
+    /// Until the end of the scene.
+    Forever,
+}
+
+impl Plays {
+    /// The row's choice for a stored repeat.
+    pub(super) fn of(repeat: Repeat) -> Self {
+        match repeat {
+            Repeat::Times(times) if times <= 1 => Plays::Off,
+            Repeat::Times(_) => Plays::Times,
+            Repeat::Forever => Plays::Forever,
+        }
+    }
+
+    /// The `repeat` a choice sets, given what the action had: the number
+    /// of times it had, or twice when it had none.
+    pub(super) fn repeat(self, now: Repeat) -> Repeat {
+        match self {
+            Plays::Off => Repeat::Times(1),
+            Plays::Times => match now {
+                Repeat::Times(times) if times > 1 => now,
+                _ => Repeat::Times(2),
+            },
+            Plays::Forever => Repeat::Forever,
+        }
+    }
+}
+
+/// The most times an action can be set to play.
+const MOST_PLAYS: f64 = 999.0;
+
+/// How the action repeats: whether, how many times, back and forth, and
+/// the pause between plays. Not for `show` and `hide`, which have no
+/// length to play again; an action with no length says it needs one.
+fn repeat(ui: &mut Ui, bind: &mut Bind<'_>, node: &Node) {
+    let Some(timing) = node.data.timing() else {
+        return;
+    };
+    if timing.duration() <= 0.0 {
+        note(ui, "Give the action a length to repeat it.");
+        return;
+    }
+    let id = node.id.clone();
+    let mut plays = Plays::of(timing.repeat);
+    // A dropdown: three words do not fit side by side in the narrowest panel.
+    let chosen = property_row(ui, "Repeat", |ui| {
+        Dropdown::new(
+            &mut plays,
+            "Repeat",
+            &[
+                (Plays::Off, "Off"),
+                (Plays::Times, "Times"),
+                (Plays::Forever, "Forever"),
+            ],
+        )
+        .show(ui)
+        .changed()
+    });
+    if chosen {
+        let repeat = plays.repeat(timing.repeat);
+        bind.apply(
+            "Change repeat",
+            &[Edit::set(id.clone(), "repeat", json!(repeat))],
+        );
+        return;
+    }
+    if plays == Plays::Off {
+        return;
+    }
+    if let Repeat::Times(times) = timing.repeat {
+        let mut count = f64::from(times);
+        let response = property_row(ui, "Plays", |ui| {
+            NumericField::new(&mut count, "Plays")
+                .unit("times")
+                .range(2.0..=MOST_PLAYS)
+                .step(1.0)
+                .decimals(0)
+                .id_salt(("action-plays", id.as_str()))
+                .show(ui)
+        });
+        let times = count.round().clamp(2.0, MOST_PLAYS) as u32;
+        bind.field(&response, "Change plays", || {
+            vec![Edit::set(id.clone(), "repeat", json!(times))]
+        });
+    }
+    let mut alternate = timing.alternate;
+    let changed = property_row(ui, "Back & forth", |ui| {
+        segmented(ui, &mut alternate, &[(true, "On"), (false, "Off")]).changed()
+    });
+    if changed {
+        bind.apply(
+            "Change back and forth",
+            &[Edit::set(id.clone(), "alternate", json!(alternate))],
+        );
+    }
+    let (response, gap) = property_row(ui, "Pause", |ui| {
+        seconds_field(ui, timing.repeat_gap, "Pause between plays")
+    });
+    bind.field(&response, "Change pause", || {
+        vec![Edit::set(id.clone(), "repeat_gap", json!(gap))]
     });
 }
 
@@ -399,6 +526,37 @@ mod tests {
             settings_of(NodeType::SlideIn)[2].1,
             Control::Flag { label: "Fade" }
         );
+    }
+
+    #[test]
+    fn the_repeat_row_says_off_times_or_forever() {
+        assert_eq!(Plays::of(Repeat::Times(1)), Plays::Off);
+        assert_eq!(Plays::of(Repeat::Times(0)), Plays::Off);
+        assert_eq!(Plays::of(Repeat::Times(7)), Plays::Times);
+        assert_eq!(Plays::of(Repeat::Forever), Plays::Forever);
+        // Choosing Times starts at two, or keeps the number there was.
+        assert_eq!(Plays::Times.repeat(Repeat::Times(1)), Repeat::Times(2));
+        assert_eq!(Plays::Times.repeat(Repeat::Forever), Repeat::Times(2));
+        assert_eq!(Plays::Times.repeat(Repeat::Times(6)), Repeat::Times(6));
+        assert_eq!(Plays::Off.repeat(Repeat::Times(6)), Repeat::Times(1));
+        assert_eq!(Plays::Forever.repeat(Repeat::Times(6)), Repeat::Forever);
+    }
+
+    #[test]
+    fn repeating_is_not_one_of_the_settings_of_a_type() {
+        for ty in [
+            NodeType::Move,
+            NodeType::FadeIn,
+            NodeType::TextIn,
+            NodeType::Counter,
+        ] {
+            for (name, _) in settings_of(ty) {
+                assert!(
+                    !["repeat", "alternate", "repeat_gap"].contains(&name.as_str()),
+                    "{ty}: {name}"
+                );
+            }
+        }
     }
 
     #[test]

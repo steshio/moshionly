@@ -40,7 +40,7 @@ fn slot(span: &Span, stagger: f64, position: usize, count: usize) -> Span {
     let stagger = stagger.min(length / count.max(1) as f64);
     let each = length - stagger * count.saturating_sub(1) as f64;
     let start = span.start + stagger * position as f64;
-    Span::new(start, start + each, span.easing)
+    Span::new(start, start + each, span.easing).repeating(span.cycles)
 }
 
 /// What the effects do to one piece of text, on top of where layout put it.

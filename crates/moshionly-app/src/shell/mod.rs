@@ -6,6 +6,8 @@
 //! [`Shell::show`] draws the whole window once per frame and returns the
 //! commands it could not carry out itself.
 
+mod arrange_commands;
+mod canvas_menu;
 mod canvas_panel;
 mod chat_panel;
 mod component_commands;
@@ -16,6 +18,7 @@ mod files;
 mod inspector;
 mod layers_panel;
 pub mod layout;
+mod missing_fonts;
 mod parts;
 mod projects;
 mod tool_bar;
@@ -32,6 +35,7 @@ use moshionly_render::{FontLibrary, Renderer};
 
 use self::files::PathPrompt;
 use self::{
+    canvas_menu::CanvasMenu,
     canvas_panel::CanvasDrag,
     inspector::PanelTab,
     parts::{Edge, edge_line},
@@ -59,6 +63,7 @@ use crate::{
         Editor,
         actions::{ActionError, targets_of, with_emptied_folders},
         clips::{ClipDrag, clip_key, clip_of},
+        guides::GuideRef,
         pen::Pen,
         playback::{Playback, step_frames},
         text::TextEditing,
@@ -69,9 +74,26 @@ use crate::{
     settings::Settings,
     theme::{self, Theme, ThemeMode},
     timeline::{BarCommand, Timeline, TimelineEvent, TimelineLayout, TimelineState},
-    viewport::Camera,
+    viewport::{Camera, Measurement},
     widgets::{Grow, Toast, Toasts, splitter},
 };
+
+/// The command a context menu entry of the timeline's bars is, for those
+/// that are commands of the app (copying and pasting); the others work on
+/// the selected actions only.
+fn bar_command_id(command: BarCommand) -> Option<CommandId> {
+    match command {
+        BarCommand::CopyActions => Some(CommandId::CopyActions),
+        BarCommand::PasteActions => Some(CommandId::PasteActions),
+        BarCommand::CopyEasing => Some(CommandId::CopyEasing),
+        BarCommand::PasteEasing => Some(CommandId::PasteEasing),
+        BarCommand::Duplicate
+        | BarCommand::Delete
+        | BarCommand::Group
+        | BarCommand::Ungroup
+        | BarCommand::Stagger => None,
+    }
+}
 
 /// The editor window.
 pub struct Shell {
@@ -137,6 +159,13 @@ pub struct Shell {
     shown_selection: Vec<NodeId>,
     /// The selected actions as of the last frame, to notice changes.
     shown_actions: Vec<NodeId>,
+    /// Whether the actions were touched after the layers (a bar or a
+    /// folder clicked, an action chosen or pasted) and not the other way
+    /// round: Copy and Cut take what was touched last.
+    actions_touched_last: bool,
+    /// A click on the timeline chose actions since the last frame, so the
+    /// layers it selected with them are not a touch of the layers.
+    timeline_picked: bool,
     /// The actions and the videos last picked together on the timeline:
     /// while those actions stay selected, those videos' clips show as
     /// selected with them.
@@ -161,6 +190,18 @@ pub struct Shell {
     drag: Option<CanvasDrag>,
     /// Snapping guides to draw while dragging.
     guides: Vec<[Pos2; 2]>,
+    /// Whether the guide lines are drawn, and snapped to. Not remembered:
+    /// guides that were hidden last time would look lost.
+    show_guides: bool,
+    /// Guides cannot be moved, removed or added while this is on.
+    lock_guides: bool,
+    /// The guide that was clicked, which Delete removes.
+    selected_guide: Option<GuideRef>,
+    /// The guides the canvas was given in the last frame, in the order its
+    /// events number them.
+    guide_refs: Vec<GuideRef>,
+    /// The distances shown while a guide is dragged.
+    guide_measurements: Vec<Measurement>,
     /// The world position under the pointer, while it is over the canvas.
     pointer: Option<Pos2>,
     /// A path being drawn with the pen.
@@ -169,9 +210,12 @@ pub struct Shell {
     text_edit: Option<TextEditing>,
     /// How files are chosen.
     dialogs: Box<dyn Dialogs>,
-    /// The last layers copied in this window, for a paste chosen from a
-    /// menu (a paste by keyboard brings the system clipboard's text).
+    /// The last layers, actions or easing copied in this window, for a
+    /// paste chosen from a menu (a paste by keyboard brings the system
+    /// clipboard's text).
     clipboard: Option<String>,
+    /// What `clipboard` holds.
+    clipboard_kind: Option<crate::editor::clipboard::Kind>,
     /// An action waiting for an answer about unsaved changes.
     pending: Option<FileAction>,
     /// The window may close: the person said so.
@@ -194,12 +238,25 @@ pub struct Shell {
     recent_imports: VecDeque<(Instant, usize)>,
     /// The Export dialog, while it is open.
     export: Option<export_dialog::ExportDialog>,
+    /// The Replace fonts dialog, while it is open.
+    replace_fonts: Option<missing_fonts::ReplaceFonts>,
+    /// The missing fonts the notice over the canvas was hidden for: it
+    /// shows again when the fonts that are missing are others.
+    fonts_notice_hidden: Vec<String>,
     /// Home, the page with the person's projects.
     home: projects::HomeState,
     /// The project's name being changed in the top bar.
     project_rename: Option<crate::widgets::NameEdit>,
     /// The scene whose name is being changed on the canvas.
     scene_rename: Option<(NodeId, crate::widgets::NameEdit)>,
+    /// The right-click menu of the canvas, while it is open.
+    canvas_menu: Option<CanvasMenu>,
+    /// A press closed the canvas menu: the canvas ignores that press until
+    /// the button is let go.
+    menu_swallow: bool,
+    /// Where "Paste here" chosen from the canvas menu pastes: a point on
+    /// the canvas.
+    paste_at: Option<Pos2>,
 }
 
 /// What [`Shell::show`] hands back to the app.
@@ -293,11 +350,20 @@ impl Shell {
             CommandId::ImportMedia,
             Some(crate::media::FFMPEG_NEEDED.to_owned()),
         );
+        edit_commands::explain_edit_commands(&mut commands);
+        component_commands::explain_component_commands(&mut commands);
+        arrange_commands::explain_arrange_commands(&mut commands);
+        commands.set_disabled_reason(
+            CommandId::ReplaceFonts,
+            Some("No fonts are missing from this project.".to_owned()),
+        );
         let home = projects::HomeState::new(renderer.fonts().clone());
+        let mut inspector = InspectorState::default();
+        inspector.set_recent_fonts(settings.recent_fonts.clone());
         Self {
             settings,
             commands,
-            inspector: InspectorState::default(),
+            inspector,
             toasts: Toasts::default(),
             palette: Palette::default(),
             playback: Playback::new(),
@@ -325,6 +391,8 @@ impl Shell {
             layer_query: String::new(),
             shown_selection: Vec::new(),
             shown_actions: Vec::new(),
+            actions_touched_last: false,
+            timeline_picked: false,
             picked_clips: (Vec::new(), Vec::new()),
             reveal_row: None,
             renaming: None,
@@ -336,11 +404,17 @@ impl Shell {
             timeline_layout: None,
             drag: None,
             guides: Vec::new(),
+            show_guides: true,
+            lock_guides: false,
+            selected_guide: None,
+            guide_refs: Vec::new(),
+            guide_measurements: Vec::new(),
             pointer: None,
             pen: None,
             text_edit: None,
             dialogs: Box::new(NoDialogs),
             clipboard: None,
+            clipboard_kind: None,
             pending: None,
             closing: false,
             chat: None,
@@ -351,9 +425,14 @@ impl Shell {
             connect_open: false,
             recent_imports: VecDeque::new(),
             export: None,
+            replace_fonts: None,
+            fonts_notice_hidden: Vec::new(),
             home,
             project_rename: None,
             scene_rename: None,
+            canvas_menu: None,
+            menu_swallow: false,
+            paste_at: None,
         }
     }
 
@@ -517,6 +596,21 @@ impl Shell {
         &mut self.commands
     }
 
+    /// Whether the guide lines are showing.
+    pub fn guides_shown(&self) -> bool {
+        self.show_guides
+    }
+
+    /// Whether the guides are locked.
+    pub fn guides_locked(&self) -> bool {
+        self.lock_guides
+    }
+
+    /// The guide that was clicked, if one is selected.
+    pub fn selected_guide(&self) -> Option<&GuideRef> {
+        self.selected_guide.as_ref()
+    }
+
     /// The command palette, for opening it from outside.
     pub fn palette_mut(&mut self) -> &mut Palette {
         &mut self.palette
@@ -569,10 +663,16 @@ impl Shell {
         {
             self.scene_rename = None;
         }
+        // A font the font picker is only showing is put back before anything
+        // else this frame can begin an undo step of its own.
+        inspector::watch_font_preview(&mut self.inspector, &mut self.editor, &ctx);
         // Escape closes an open menu or the palette, and ends a path or text
         // being edited, before it means anything else.
         let overlay_open = self.overlay_open(&ctx);
         self.overlay_at_frame_start = overlay_open;
+        // A press outside the canvas menu closes it, before the canvas
+        // sees that press.
+        self.close_canvas_menu_on_press(&ctx);
 
         self.now = ctx.input(|i| i.time);
         self.editor.attach(&ctx);
@@ -618,6 +718,9 @@ impl Shell {
             system_theme_hint: (!theme::system_theme_known(&ctx))
                 .then_some(theme::SYSTEM_THEME_UNKNOWN),
             layout: self.settings.layout,
+            rulers: self.settings.view.rulers,
+            guides_shown: self.show_guides,
+            guides_locked: self.lock_guides,
             commands: &self.commands,
             leading_inset: self.title_inset.filter(|_| !fullscreen).unwrap_or(0.0),
             drags_window: self.title_inset.is_some(),
@@ -702,6 +805,13 @@ impl Shell {
         if let Some(message) = inspected.info {
             self.toasts.push(Toast::info(message));
         }
+        if let Some(family) = &inspected.chose_font
+            && self.settings.remember_font(family)
+        {
+            self.inspector
+                .set_recent_fonts(self.settings.recent_fonts.clone());
+            self.settings_changed = true;
+        }
         if inspected.replace_image {
             self.replace_image_dialog();
         }
@@ -727,14 +837,19 @@ impl Shell {
         }
 
         self.advance_playback(&ctx);
-        self.timeline_panel(ui, &layout);
+        requested.extend(self.timeline_panel(ui, &layout));
 
         self.splitters(ui, window, &layout);
 
-        // Toasts stack upwards from just above the tool bar. Messages from
-        // the engine name layers by id, for agents; people read names.
-        let toast_anchor = tool_bar::tool_bar_rect(layout.clear, theme).center_top()
-            - egui::vec2(0.0, theme.space.lg);
+        // Toasts stack upwards from just above the tool bar, or above the
+        // missing fonts notice when that sits there. Messages from the
+        // engine name layers by id, for agents; people read names.
+        let notice = self.fonts_notice(&ctx, layout.clear);
+        let bar = tool_bar::tool_bar_rect(layout.clear, theme);
+        let toast_anchor = egui::pos2(
+            bar.center().x,
+            notice.map_or(bar.top(), |notice| notice.top()) - theme.space.lg,
+        );
         let document = self.editor.document();
         self.toasts
             .reword_new(|text| crate::editor::describe::readable(document, text));
@@ -743,24 +858,36 @@ impl Shell {
         requested.extend(self.palette.show(&ctx, &self.commands));
         self.connect_dialog(&ctx);
         self.export_dialog(&ctx);
+        self.replace_fonts_dialog(&ctx);
         self.unsaved_prompt(&ctx);
         self.path_prompt(&ctx);
         self.nudge(&ctx);
+        requested.extend(self.show_canvas_menu(ui));
         let keyboard = self.keyboard(&ctx);
         // An Escape that ended typing in a field is spent on the field.
         let escape_spent = overlay_open || self.typed_last_frame;
-        requested.extend(
-            self.commands
-                .triggered(&ctx, keyboard)
-                .into_iter()
-                .filter(|id| !(escape_spent && *id == CommandId::Deselect)),
-        );
+        let pressed: Vec<CommandId> = self
+            .commands
+            .triggered(&ctx, keyboard)
+            .into_iter()
+            .filter(|id| !(escape_spent && *id == CommandId::Deselect))
+            .collect();
+        // A shortcut works on what the menu works on, which it then no
+        // longer needs to offer.
+        if !pressed.is_empty() {
+            self.canvas_menu = None;
+        }
+        requested.extend(pressed);
         self.typed_last_frame = !self.keyboard(&ctx).is_editor();
         let mut output = ShellOutput::default();
         for id in requested {
             if !self.run(&ctx, id) {
                 output.commands.push(id);
             }
+        }
+        self.paste_at = None;
+        if self.menu_swallow && !ctx.input(|i| i.pointer.any_down()) {
+            self.menu_swallow = false;
         }
         self.update_commands();
         // Messages added after the toasts were drawn show on the next frame.
@@ -784,9 +911,11 @@ impl Shell {
             || self.component_drag.is_some()
             || self.connect_open
             || self.export.is_some()
+            || self.replace_fonts.is_some()
             || self.path_prompt.is_some()
             || self.project_rename.is_some()
             || self.scene_rename.is_some()
+            || self.canvas_menu.is_some()
     }
 
     /// Who has the keyboard right now: the editor, or a field or the
@@ -797,11 +926,17 @@ impl Shell {
     }
 
     /// Whether the canvas holds an undo step open: a drag of the selection,
-    /// a layer being drawn, or text being added.
+    /// of a gradient's handle, a layer being drawn, or text being added.
     fn canvas_gesture(&self) -> bool {
         matches!(
             self.drag,
-            Some(CanvasDrag::Selection(_) | CanvasDrag::Create(_) | CanvasDrag::Animate(_))
+            Some(
+                CanvasDrag::Selection(_)
+                    | CanvasDrag::Gradient(_)
+                    | CanvasDrag::Create(_)
+                    | CanvasDrag::Animate(_)
+                    | CanvasDrag::Guide(_)
+            )
         ) || self
             .text_edit
             .as_ref()
@@ -1011,11 +1146,14 @@ impl Shell {
     }
 
     /// The arrow keys move the selection by a pixel, or ten with Shift,
-    /// unless a field or the palette has the keyboard.
+    /// unless a field, the palette or an open menu has the keyboard: a menu
+    /// uses them to move between its lines.
     fn nudge(&mut self, ctx: &Context) {
         if !self.keyboard(ctx).is_editor()
             || self.editor.selection.is_empty()
             || self.drag.is_some()
+            || self.canvas_menu.is_some()
+            || egui::Popup::is_any_open(ctx)
         {
             return;
         }
@@ -1053,16 +1191,25 @@ impl Shell {
     /// list and its actions in the timeline, and its artboard becomes the
     /// current one.
     fn follow_selection(&mut self) {
+        let mut touched_actions = std::mem::take(&mut self.timeline_picked);
         // Newly selected actions come into view on the timeline.
         if self.editor.actions() != self.shown_actions.as_slice() {
+            touched_actions = true;
             self.shown_actions = self.editor.actions().to_vec();
             if let Some(first) = self.shown_actions.first() {
                 self.timeline.reveal(Key::new(first.as_str()));
             }
         }
         let selection = self.editor.selection.ids().to_vec();
+        if touched_actions {
+            self.actions_touched_last = true;
+        }
         if selection == self.shown_selection {
             return;
+        }
+        // Select all, a Shift-click or a marquee changes the layers alone.
+        if !touched_actions {
+            self.actions_touched_last = false;
         }
         let document = std::sync::Arc::clone(self.editor.document());
         for id in &selection {
@@ -1087,6 +1234,8 @@ impl Shell {
             .collect();
         if kept.len() != self.editor.actions().len() {
             self.editor.set_actions(kept);
+            // Letting go of actions that lost their layers is not a touch.
+            self.shown_actions = self.editor.actions().to_vec();
         }
         self.reveal_row = selection.first().cloned();
         if let Some(first) = selection.first() {
@@ -1096,8 +1245,10 @@ impl Shell {
         self.shown_selection = selection;
     }
 
-    /// The timeline at the bottom: the current artboard's actions.
-    fn timeline_panel(&mut self, ui: &mut Ui, layout: &ShellLayout) {
+    /// The timeline at the bottom: the current artboard's actions. Returns
+    /// the commands its context menu asked for that the shell carries out
+    /// like any other command.
+    fn timeline_panel(&mut self, ui: &mut Ui, layout: &ShellLayout) -> Vec<CommandId> {
         let document = std::sync::Arc::clone(self.editor.document());
         let artboard = self.editor.artboard().cloned();
         let groups = artboard
@@ -1150,8 +1301,17 @@ impl Shell {
             }))
             .collect();
         let floating = self.settings.layout == LayoutStyle::Floating;
+        let disabled: Vec<(BarCommand, String)> = BarCommand::ALL
+            .into_iter()
+            .filter_map(|command| {
+                let id = bar_command_id(command).filter(|id| !self.commands.is_enabled(*id))?;
+                let reason = self.commands.disabled_reason(id).unwrap_or_default();
+                Some((command, reason.to_owned()))
+            })
+            .collect();
         let timeline = paint_side(ui, floating, "timeline", layout.timeline, |ui| {
             Timeline::new(&mut self.timeline, &groups)
+                .disabled_commands(&disabled)
                 .selection(&selected_bars)
                 .selected_group(selected_layer.as_ref())
                 .playhead(self.editor.playhead())
@@ -1166,9 +1326,16 @@ impl Shell {
             edge_line(ui, layout.timeline, Edge::Top);
         }
         self.timeline_layout = Some(timeline.layout);
+        let mut requested = Vec::new();
         for event in timeline.events {
-            self.timeline_event(event);
+            match event {
+                TimelineEvent::Command { command } if bar_command_id(command).is_some() => {
+                    requested.extend(bar_command_id(command));
+                }
+                event => self.timeline_event(event),
+            }
         }
+        requested
     }
 
     /// Applies what the user did on the timeline.
@@ -1209,12 +1376,14 @@ impl Shell {
                         .unwrap_or_default();
                     self.editor.selection.clear();
                     self.editor.set_actions(sound);
+                    self.picked_on_timeline();
                     self.show_actions();
                 } else if is_folder(&document, &key) {
                     // The folder itself, so that Delete, Duplicate and
                     // Ungroup work on it whole, with the actions in it.
                     self.editor.select_folder(&node(&key));
                     self.editor.select_targets();
+                    self.picked_on_timeline();
                     self.show_actions();
                 } else {
                     self.editor.selection.select(node(&key));
@@ -1281,6 +1450,7 @@ impl Shell {
     /// layers they animate; a video's clip selects the video. Sound alone
     /// selects no layer. Bars show their settings in the Animate tab.
     fn select_bars(&mut self, bars: &[Key]) {
+        self.picked_on_timeline();
         let document = std::sync::Arc::clone(self.editor.document());
         let mut videos = Vec::new();
         let mut actions = Vec::new();
@@ -1350,6 +1520,12 @@ impl Shell {
             return;
         }
         let result = match command {
+            // Copying and pasting are commands of the app, which the
+            // timeline hands over as such (see `bar_command_id`).
+            BarCommand::CopyActions
+            | BarCommand::PasteActions
+            | BarCommand::CopyEasing
+            | BarCommand::PasteEasing => return,
             BarCommand::Duplicate => self.editor.duplicate_actions().map(drop),
             BarCommand::Delete => self.editor.delete_actions().map(drop),
             BarCommand::Group => self.editor.group_actions().map(drop),
@@ -1395,16 +1571,39 @@ impl Shell {
         self.commands.set_enabled(CommandId::Redo, redo.is_some());
         self.commands.set_label(CommandId::Undo, undo);
         self.commands.set_label(CommandId::Redo, redo);
-        let selected = !self.editor.selection.is_empty();
+        let selected = !self.editor.selection.is_empty() || self.selected_guide.is_some();
         for id in [CommandId::Delete, CommandId::Deselect] {
             self.commands.set_enabled(id, selected);
         }
+        // Guides are cleared from the scene being worked on, unless locked.
+        let has_guides = self.editor.current_scene_has_guides();
+        self.commands
+            .set_enabled(CommandId::ClearGuides, has_guides && !self.lock_guides);
+        self.commands.set_disabled_reason(
+            CommandId::ClearGuides,
+            self.lock_guides
+                .then(|| "The guides are locked. Unlock them to clear them.".to_owned()),
+        );
         edit_commands::enable_edit_commands(&mut self.commands, &self.editor);
+        edit_commands::enable_action_commands(
+            &mut self.commands,
+            &self.editor,
+            self.clipboard_kind,
+        );
         component_commands::enable_component_commands(&mut self.commands, &self.editor);
+        arrange_commands::enable_arrange_commands(
+            &mut self.commands,
+            &self.editor,
+            self.inspector.tab == InspectorTab::Animate,
+        );
         // Selected actions can be deleted, copied and grouped on their own.
-        if self.on_actions() {
+        // Not while the canvas menu is open: its lines are about the layers,
+        // and choosing one lets go of the actions first.
+        if self.on_actions() && self.canvas_menu.is_none() {
             for id in [
                 CommandId::Delete,
+                CommandId::Copy,
+                CommandId::Cut,
                 CommandId::Duplicate,
                 CommandId::Group,
                 CommandId::Ungroup,
@@ -1418,6 +1617,9 @@ impl Shell {
         // Media is read with ffmpeg; without it the command says so.
         self.commands
             .set_enabled(CommandId::ImportMedia, self.media.is_some());
+        let fonts_missing = self.missing_font_count() > 0;
+        self.commands
+            .set_enabled(CommandId::ReplaceFonts, fonts_missing);
         let has_artboards = !self.editor.document().artboards().is_empty();
         self.commands
             .set_enabled(CommandId::SelectAll, has_artboards);
@@ -1533,6 +1735,10 @@ impl Shell {
     /// Playing and moving the playhead only make Animate the editing mode:
     /// someone watching what the chat made keeps the chat.
     fn show_actions(&mut self) {
+        // Actions are now what is selected, and Delete must reach them, not
+        // a guide that was selected before. (Layers selected with them clear
+        // the guide when the canvas is drawn, but sound has no layer.)
+        self.selected_guide = None;
         self.inspector.tab = InspectorTab::Animate;
         self.show_inspector();
     }
@@ -1544,6 +1750,10 @@ impl Shell {
         if let Some(chosen) = inspector::tab_strip(ui, shown) {
             match chosen {
                 PanelTab::Design | PanelTab::Animate => {
+                    // What the tab being left was doing ends with it: a font
+                    // its picker was showing is put back, a field's edit
+                    // is one undo step.
+                    inspector::finish_edit(&mut self.inspector, &mut self.editor);
                     if let Some(tab) = chosen.editing() {
                         self.inspector.tab = tab;
                     }
@@ -1559,11 +1769,15 @@ impl Shell {
                 ..RightPanel::default()
             }
         } else {
+            self.inspector.set_easing_copied(
+                self.clipboard_kind == Some(crate::editor::clipboard::Kind::Easing),
+            );
             RightPanel {
                 inspected: inspector::inspector(
                     ui,
                     &mut self.inspector,
                     &mut self.editor,
+                    &self.commands,
                     canvas_gesture,
                 ),
                 chat: None,
@@ -1571,11 +1785,26 @@ impl Shell {
         }
     }
 
+    /// Notes that a click on the timeline chose actions, and so also the
+    /// layers they animate (see [`follow_selection`](Self::follow_selection)).
+    fn picked_on_timeline(&mut self) {
+        self.timeline_picked = true;
+        self.actions_touched_last = true;
+    }
+
     /// Whether Delete, Duplicate, Group and Ungroup work on the selected
     /// actions rather than the selected layers: when actions are selected
     /// and the Animate tab, which shows them, is showing.
     fn on_actions(&self) -> bool {
         self.inspector.tab == InspectorTab::Animate && !self.editor.actions().is_empty()
+    }
+
+    /// Whether Copy and Cut take the selected actions rather than the
+    /// selected layers: [`on_actions`](Self::on_actions), and the actions
+    /// were touched after the layers, as select all, a Shift-click or a
+    /// marquee touch the layers.
+    pub(super) fn copies_actions(&self) -> bool {
+        self.on_actions() && self.actions_touched_last
     }
 
     /// Carries out a command if it is one the shell owns. Returns false for
@@ -1600,6 +1829,17 @@ impl Shell {
             CommandId::ThemeDark => self.set_theme(ctx, ThemeMode::Dark),
             CommandId::LayoutFloating => self.set_layout(LayoutStyle::Floating),
             CommandId::LayoutDocked => self.set_layout(LayoutStyle::Docked),
+            CommandId::ShowRulers => self.set_rulers(!self.settings.view.rulers),
+            CommandId::ShowGuides => {
+                self.show_guides = !self.show_guides;
+                self.selected_guide = None;
+            }
+            CommandId::LockGuides => {
+                self.lock_guides = !self.lock_guides;
+                self.selected_guide = None;
+            }
+            CommandId::ClearGuides => self.clear_guides(),
+            CommandId::Delete if self.selected_guide.is_some() => self.delete_selected_guide(),
             CommandId::CommandPalette => self.palette.toggle(),
             CommandId::Undo => self.undo_or_redo(true),
             CommandId::Redo => self.undo_or_redo(false),
@@ -1628,6 +1868,7 @@ impl Shell {
             CommandId::Deselect => {
                 self.editor.selection.clear();
                 self.editor.set_actions([]);
+                self.selected_guide = None;
             }
             CommandId::PlayPause => self.set_playing(!self.playback.is_playing()),
             CommandId::JumpToStart => self.editor.set_playhead(0.0),
@@ -1654,11 +1895,13 @@ impl Shell {
             }
             CommandId::AskAi => self.show_vibe(),
             CommandId::ConnectAgent => self.connect_open = true,
+            CommandId::ReplaceFonts => self.open_replace_fonts(),
             CommandId::Export => self.open_export_dialog(),
             CommandId::ImportImage => self.import_image_dialog(),
             CommandId::ImportMedia => self.import_media_dialog(),
             other if self.component_command(other) => {}
             other if self.edit_command(ctx, other) => {}
+            other if self.arrange_command(other) => {}
             CommandId::NewProject => self.request(FileAction::New),
             CommandId::GoHome => self.go_home(),
             CommandId::RenameProject => self.start_project_rename(),
@@ -1703,6 +1946,9 @@ impl Shell {
         } else {
             self.editor.redo()
         };
+        // A step may add or take away guides, which moves the others to
+        // other places in the list.
+        self.selected_guide = None;
         if let Err(error) = result {
             self.toasts.push(Toast::error(format!(
                 "That step could not be {}: {}",
@@ -1859,11 +2105,17 @@ impl Shell {
             .filter(|rect| rect.width() > 8.0 && rect.height() > 8.0)
             .unwrap_or(canvas);
         let margin = theme.space.lg;
+        // The rulers cover the edges of the canvas.
+        let ruler = if self.settings.view.rulers {
+            theme.size.canvas_ruler
+        } else {
+            0.0
+        };
         // The scene's name is drawn in the 20 points above it.
-        let top = theme.space.xxxl;
+        let top = theme.space.xxxl + ruler;
         let bottom = theme.size.tool_bar + theme.size.tool_bar_inset + theme.space.md;
         let area = Rect::from_min_max(
-            pos2(clear.left() + margin, clear.top() + top),
+            pos2(clear.left() + margin + ruler, clear.top() + top),
             pos2(
                 clear.right() - margin,
                 (clear.bottom() - bottom).max(clear.top() + margin),
@@ -1880,6 +2132,14 @@ impl Shell {
     /// True once, after panel sizes or the layout changed, so they can be saved.
     pub fn take_settings_changed(&mut self) -> bool {
         std::mem::take(&mut self.settings_changed)
+    }
+
+    /// Shows or hides the rulers, and remembers it.
+    fn set_rulers(&mut self, shown: bool) {
+        if self.settings.view.rulers != shown {
+            self.settings.view.rulers = shown;
+            self.settings_changed = true;
+        }
     }
 
     fn set_layout(&mut self, style: LayoutStyle) {
@@ -1927,10 +2187,18 @@ fn ends_a_canvas_drag(id: CommandId) -> bool {
             | CommandId::Redo
             | CommandId::Cut
             | CommandId::Paste
+            | CommandId::PasteActions
+            | CommandId::PasteEasing
+            | CommandId::PasteHere
+            | CommandId::ToggleHidden
+            | CommandId::ToggleLocked
             | CommandId::Duplicate
             | CommandId::Delete
+            | CommandId::ClearGuides
             | CommandId::Group
             | CommandId::Ungroup
+            | CommandId::UseAsMask
+            | CommandId::RemoveMask
             | CommandId::BringToFront
             | CommandId::BringForward
             | CommandId::SendBackward
@@ -1939,6 +2207,15 @@ fn ends_a_canvas_drag(id: CommandId) -> bool {
             | CommandId::InsertInstance
             | CommandId::GoToMainComponent
             | CommandId::DetachInstance
+            | CommandId::AlignLeft
+            | CommandId::AlignHorizontalCenter
+            | CommandId::AlignRight
+            | CommandId::AlignTop
+            | CommandId::AlignVerticalCenter
+            | CommandId::AlignBottom
+            | CommandId::DistributeHorizontal
+            | CommandId::DistributeVertical
+            | CommandId::TidyUp
             | CommandId::NewProject
             | CommandId::OpenProject
             | CommandId::Save
@@ -1946,6 +2223,7 @@ fn ends_a_canvas_drag(id: CommandId) -> bool {
             | CommandId::ImportImage
             | CommandId::ImportMedia
             | CommandId::Export
+            | CommandId::ReplaceFonts
     ) || Tool::from_command(id).is_some()
 }
 
@@ -1967,6 +2245,7 @@ fn tool_cursor(tool: Tool) -> CursorIcon {
 
 #[cfg(test)]
 mod tests {
+    use egui::vec2;
     use moshionly_render::AssetLoader;
 
     use super::*;
@@ -1981,6 +2260,57 @@ mod tests {
         Shell::headless(Settings::default(), session, renderer)
     }
 
+    #[test]
+    fn the_arrange_commands_end_a_drag_in_progress() {
+        let arrange: Vec<CommandId> = CommandId::ALL
+            .iter()
+            .copied()
+            .filter(|id| id.category() == crate::commands::Category::Arrange)
+            .collect();
+        assert_eq!(arrange.len(), 9);
+        for id in arrange {
+            assert!(ends_a_canvas_drag(id), "{id:?} changes the document");
+        }
+    }
+
+    #[test]
+    fn use_as_mask_and_remove_mask_end_a_drag_in_progress() {
+        for id in [CommandId::UseAsMask, CommandId::RemoveMask] {
+            assert!(ends_a_canvas_drag(id), "{id:?} changes the document");
+        }
+    }
+
+    #[test]
+    fn a_rename_started_from_a_menu_shows_its_row() {
+        let layer_rows_of = |shell: &Shell| {
+            crate::editor::tree::layer_rows(
+                shell.editor().document(),
+                &shell.tree,
+                &shell.layer_query,
+            )
+        };
+        let title = NodeId::from("title");
+        let mut shell = demo_shell();
+        shell.editor_mut().selection.select(title.clone());
+        shell.follow_selection();
+        // The layers search hides every row, and the group around the title
+        // is folded again after it was shown.
+        shell.layer_query = "zzz".to_owned();
+        let document = std::sync::Arc::clone(shell.editor().document());
+        shell
+            .tree
+            .set_expanded(&document, &NodeId::from("card"), false);
+        assert!(layer_rows_of(&shell).is_empty());
+
+        shell.edit_command(&egui::Context::default(), CommandId::RenameLayer);
+        assert_eq!(shell.renaming.as_ref().map(|(id, _)| id), Some(&title));
+        assert!(
+            layer_rows_of(&shell).iter().any(|row| row.id == title),
+            "the field would be drawn in a row, and there is none"
+        );
+        assert!(shell.layer_query.is_empty());
+    }
+
     fn span(shell: &Shell, id: &str) -> (f64, f64) {
         let document = shell.editor().document();
         document
@@ -1989,6 +2319,40 @@ mod tests {
             .data
             .span()
             .unwrap()
+    }
+
+    #[test]
+    fn zoom_to_fit_with_rulers_on_keeps_the_content_clear_of_the_strips() {
+        let canvas = Rect::from_min_size(pos2(0.0, 0.0), vec2(1400.0, 900.0));
+        let ruler = Theme::light().size.canvas_ruler;
+        // A wide scene fills the room from side to side and a tall one from
+        // top to bottom, so each shows where its edge may start.
+        let wide = Rect::from_min_size(pos2(0.0, 0.0), vec2(4000.0, 100.0));
+        let tall = Rect::from_min_size(pos2(0.0, 0.0), vec2(100.0, 4000.0));
+        let corner = |rulers: bool, world: Rect| {
+            let mut shell = demo_shell();
+            shell.settings.view.rulers = rulers;
+            shell.fit(canvas, world);
+            shell.camera.world_to_screen(canvas, world.min)
+        };
+        let (on, off) = (corner(true, wide), corner(false, wide));
+        assert!(
+            on.x >= canvas.left() + ruler,
+            "{on:?} is under the left ruler"
+        );
+        assert!(
+            (on.x - off.x - ruler).abs() < 0.01,
+            "{on:?} against {off:?}"
+        );
+        let (on, off) = (corner(true, tall), corner(false, tall));
+        assert!(
+            on.y >= canvas.top() + ruler,
+            "{on:?} is under the top ruler"
+        );
+        assert!(
+            (on.y - off.y - ruler).abs() < 0.01,
+            "{on:?} against {off:?}"
+        );
     }
 
     #[test]
@@ -2373,6 +2737,53 @@ mod tests {
     }
 
     #[test]
+    fn delete_removes_the_sound_chosen_after_a_guide_not_the_guide() {
+        let document = moshionly_core::io::parse(
+            r##"{"format":"moshionly","version":5,"name":"Media","nodes":[
+            {"id":"ab","parent":null,"index":"a0","type":"artboard","duration":5000,
+             "guides":[{"axis":"vertical","position":96}]},
+            {"id":"song","parent":"ab","index":"a0","type":"audio","source":"/no/song.mp3",
+             "start":0,"end":2000}
+            ]}"##,
+        )
+        .unwrap();
+        type Choose = fn(&mut Shell);
+        let chosen: [(&str, Choose); 2] = [
+            ("the Sound row", |shell| {
+                shell.timeline_event(TimelineEvent::GroupClicked {
+                    key: Key::new(SOUND_GROUP),
+                });
+            }),
+            ("the sound's bar", |shell| {
+                shell.timeline_event(TimelineEvent::SelectionChanged {
+                    bars: vec![Key::new("song")],
+                });
+            }),
+        ];
+        for (what, choose) in chosen {
+            let renderer = Renderer::new(FontLibrary::bundled(), AssetLoader::default());
+            let mut shell = Shell::headless(
+                Settings::default(),
+                SessionHandle::from_document(document.clone()),
+                renderer,
+            );
+            let scene = NodeId::from("ab");
+            shell.selected_guide = Some(GuideRef {
+                scene: scene.clone(),
+                index: 0,
+            });
+            choose(&mut shell);
+            assert!(shell.selected_guide().is_none(), "{what}");
+            assert!(shell.run(&Context::default(), CommandId::Delete));
+            assert!(
+                !shell.editor().document().contains(&NodeId::from("song")),
+                "{what}: the sound goes"
+            );
+            assert_eq!(shell.editor().guides_of(&scene).len(), 1, "{what}");
+        }
+    }
+
+    #[test]
     fn deleting_a_clip_from_the_timeline_deletes_its_video() {
         let mut shell = media_shell();
         shell.timeline_event(TimelineEvent::SelectionChanged {
@@ -2387,6 +2798,392 @@ mod tests {
             command: BarCommand::Delete,
         });
         assert!(shell.editor().document().contains(&NodeId::from("song")));
+    }
+
+    /// The actions on `layer`: type and span, by start time.
+    fn actions_on(shell: &Shell, layer: &str) -> Vec<(moshionly_core::NodeType, (f64, f64))> {
+        shell
+            .editor()
+            .document()
+            .animations_targeting(&NodeId::from(layer))
+            .iter()
+            .map(|node| (node.node_type(), node.data.span().unwrap()))
+            .collect()
+    }
+
+    fn toast_texts(shell: &Shell) -> Vec<String> {
+        shell
+            .toasts
+            .iter()
+            .map(|toast| toast.text.clone())
+            .collect()
+    }
+
+    /// Selects the bars of `actions` on the timeline, as clicking them does.
+    fn click_bars(shell: &mut Shell, actions: &[&str]) {
+        shell.timeline_event(TimelineEvent::SelectionChanged {
+            bars: actions.iter().copied().map(Key::new).collect(),
+        });
+    }
+
+    #[test]
+    fn actions_copied_on_the_timeline_are_pasted_onto_another_layer() {
+        use moshionly_core::NodeType;
+        let mut shell = demo_shell();
+        let ctx = Context::default();
+        click_bars(&mut shell, &["cardfade", "cardslide"]);
+        shell.update_commands();
+        // The card is selected too, but the bars were clicked last: Copy
+        // takes the actions, not the card.
+        assert!(shell.run(&ctx, CommandId::Copy));
+        assert_eq!(
+            shell.clipboard_kind,
+            Some(crate::editor::clipboard::Kind::Actions)
+        );
+        // Another layer: the actions are let go, and Paste puts copies
+        // onto it, the earliest at the playhead.
+        shell.editor_mut().selection.select(NodeId::from("accent"));
+        shell.follow_selection();
+        assert!(shell.editor().actions().is_empty());
+        shell.editor_mut().set_playhead(1000.0);
+        assert!(shell.run(&ctx, CommandId::Paste));
+        assert_eq!(
+            actions_on(&shell, "accent"),
+            [
+                (NodeType::FadeIn, (1000.0, 1500.0)),
+                (NodeType::SlideIn, (1000.0, 1700.0))
+            ]
+        );
+        assert_eq!(shell.editor().actions().len(), 2, "the copies are selected");
+        assert_eq!(shell.inspector_tab(), InspectorTab::Animate);
+        assert!(toast_texts(&shell).is_empty());
+        // One undo takes both away.
+        shell.editor_mut().undo().unwrap();
+        assert!(actions_on(&shell, "accent").is_empty());
+        // The card kept its own.
+        assert_eq!(actions_on(&shell, "card").len(), 2);
+    }
+
+    #[test]
+    fn pasting_with_an_action_selected_goes_onto_its_layer() {
+        let mut shell = demo_shell();
+        let ctx = Context::default();
+        click_bars(&mut shell, &["dotin"]);
+        assert!(shell.run(&ctx, CommandId::Copy));
+        shell.editor_mut().set_playhead(300.0);
+        assert!(shell.run(&ctx, CommandId::Paste));
+        let on_dot = actions_on(&shell, "dot");
+        assert_eq!(on_dot.len(), 2);
+        assert_eq!(
+            on_dot[0].1,
+            (300.0, 900.0),
+            "at the playhead, as long as it was"
+        );
+        // With nothing selected there is nowhere to paste.
+        shell.editor_mut().selection.clear();
+        shell.editor_mut().set_actions([]);
+        assert!(shell.run(&ctx, CommandId::Paste), "with nothing selected");
+        assert!(
+            toast_texts(&shell)
+                .last()
+                .unwrap()
+                .starts_with("Select a layer")
+        );
+    }
+
+    #[test]
+    fn cut_takes_the_actions_away_and_paste_brings_them_back_elsewhere() {
+        use moshionly_core::NodeType;
+        let mut shell = demo_shell();
+        let ctx = Context::default();
+        click_bars(&mut shell, &["cardslide"]);
+        assert!(shell.run(&ctx, CommandId::Cut));
+        assert!(
+            !shell
+                .editor()
+                .document()
+                .contains(&NodeId::from("cardslide"))
+        );
+        assert!(shell.editor().document().contains(&NodeId::from("card")));
+        shell.editor_mut().selection.select(NodeId::from("dot"));
+        shell.follow_selection();
+        shell.editor_mut().set_playhead(100.0);
+        assert!(shell.run(&ctx, CommandId::Paste));
+        assert!(
+            actions_on(&shell, "dot").contains(&(NodeType::SlideIn, (100.0, 800.0))),
+            "{:?}",
+            actions_on(&shell, "dot")
+        );
+    }
+
+    /// Adds a song to the demo's scene, which no layer owns.
+    fn add_song(shell: &mut Shell) {
+        let song = moshionly_core::Node::from_value(serde_json::json!({
+            "id": "song", "parent": "scene", "index": "a9", "type": "audio",
+            "source": "/no/song.mp3", "start": 0, "end": 3000
+        }))
+        .unwrap();
+        shell
+            .editor_mut()
+            .apply("Add sound", &[moshionly_core::Edit::add(song)])
+            .unwrap();
+    }
+
+    #[test]
+    fn cut_takes_away_only_the_actions_it_copied_and_not_the_sound() {
+        let mut shell = demo_shell();
+        let ctx = Context::default();
+        add_song(&mut shell);
+        let has = |shell: &Shell, id: &str| shell.editor().document().contains(&NodeId::from(id));
+        // A fade and the sound are selected: the fade is cut, the sound,
+        // which cannot be copied, stays.
+        click_bars(&mut shell, &["cardfade", "song"]);
+        assert!(shell.run(&ctx, CommandId::Cut));
+        assert!(!has(&shell, "cardfade"));
+        assert!(has(&shell, "song"), "sound is not on the clipboard");
+        assert!(has(&shell, "cardslide"));
+        let text = shell.clipboard.clone().unwrap();
+        let Ok(crate::editor::clipboard::Pasted::Actions(copied)) =
+            crate::editor::clipboard::read_any(&text)
+        else {
+            panic!("not actions");
+        };
+        assert_eq!(copied.len(), 1);
+        // One undo brings back the fade alone.
+        shell.editor_mut().undo().unwrap();
+        assert!(has(&shell, "cardfade") && has(&shell, "song"));
+        // With only the sound selected there is nothing to cut.
+        click_bars(&mut shell, &["song"]);
+        assert!(shell.run(&ctx, CommandId::Cut));
+        assert!(has(&shell, "song"));
+        assert!(
+            toast_texts(&shell)
+                .last()
+                .unwrap()
+                .starts_with("There is no action")
+        );
+    }
+
+    #[test]
+    fn copy_follows_what_was_touched_last_on_the_timeline_or_among_the_layers() {
+        use crate::editor::clipboard::Kind;
+        let mut shell = demo_shell();
+        let ctx = Context::default();
+        // Each step is a frame: the shell notices the selection in it.
+        let frame = |shell: &mut Shell| shell.follow_selection();
+        click_bars(&mut shell, &["titlein"]);
+        frame(&mut shell);
+        assert!(shell.run(&ctx, CommandId::Copy));
+        assert_eq!(shell.clipboard_kind, Some(Kind::Actions));
+        // Select all, then Shift-click and a marquee, are about the
+        // layers, though the action's layer is among them.
+        assert!(shell.run(&ctx, CommandId::SelectAll));
+        frame(&mut shell);
+        assert_eq!(shell.editor().actions(), [NodeId::from("titlein")]);
+        assert!(shell.run(&ctx, CommandId::Copy));
+        assert_eq!(shell.clipboard_kind, Some(Kind::Layers));
+        for how in 0..2 {
+            click_bars(&mut shell, &["titlein"]);
+            frame(&mut shell);
+            assert!(shell.run(&ctx, CommandId::Copy));
+            assert_eq!(shell.clipboard_kind, Some(Kind::Actions), "bar {how}");
+            if how == 0 {
+                shell.editor_mut().selection.toggle(NodeId::from("accent"));
+            } else {
+                let both = [NodeId::from("title"), NodeId::from("dot")];
+                shell.editor_mut().selection.set(both);
+            }
+            frame(&mut shell);
+            assert!(shell.run(&ctx, CommandId::Copy));
+            assert_eq!(shell.clipboard_kind, Some(Kind::Layers), "layers {how}");
+        }
+        // An action chosen in the Animate tab is the last touch too.
+        shell.editor_mut().set_actions([NodeId::from("cardfade")]);
+        frame(&mut shell);
+        assert!(shell.run(&ctx, CommandId::Copy));
+        assert_eq!(shell.clipboard_kind, Some(Kind::Actions));
+    }
+
+    #[test]
+    fn pasting_actions_or_easing_ends_a_drag_on_the_timeline() {
+        let ctx = Context::default();
+        for (copy, paste) in [
+            (CommandId::CopyActions, CommandId::PasteActions),
+            (CommandId::CopyEasing, CommandId::PasteEasing),
+        ] {
+            let mut shell = demo_shell();
+            click_bars(&mut shell, &["dotin"]);
+            assert!(shell.run(&ctx, copy));
+            click_bars(&mut shell, &["cardfade"]);
+            shell.timeline_event(TimelineEvent::BarMoved {
+                key: Key::new("cardfade"),
+                start: 100.0,
+                end: 600.0,
+            });
+            assert!(shell.editor().in_gesture());
+            assert!(shell.run(&ctx, paste));
+            assert!(!shell.editor().in_gesture(), "{paste:?}");
+            shell.timeline_event(TimelineEvent::EditFinished);
+            // The paste is a step of its own: one undo leaves the move.
+            let label = shell.editor().undo_label();
+            assert!(label.as_deref().unwrap().starts_with("Undo Paste"));
+            shell.editor_mut().undo().unwrap();
+            assert_eq!(span(&shell, "cardfade"), (100.0, 600.0), "{paste:?}");
+            assert_eq!(
+                shell.editor().undo_label().as_deref(),
+                Some("Undo Move action")
+            );
+        }
+    }
+
+    #[test]
+    fn what_does_not_fit_the_layer_is_left_out_and_said() {
+        use moshionly_core::NodeType;
+        let mut shell = demo_shell();
+        let ctx = Context::default();
+        // A text animation does not work on a rectangle.
+        click_bars(&mut shell, &["titlein"]);
+        assert!(shell.run(&ctx, CommandId::Copy));
+        shell.editor_mut().selection.select(NodeId::from("accent"));
+        shell.follow_selection();
+        let label = shell.editor().undo_label();
+        assert!(shell.run(&ctx, CommandId::Paste));
+        assert!(actions_on(&shell, "accent").is_empty());
+        assert_eq!(shell.editor().undo_label(), label, "nothing was done");
+        assert_eq!(
+            toast_texts(&shell),
+            ["That action doesn't work on that layer."]
+        );
+        // Some fit and some do not: the fit are pasted, and the count said.
+        click_bars(&mut shell, &["titlein", "cardfade"]);
+        assert!(shell.run(&ctx, CommandId::Copy));
+        shell.editor_mut().selection.select(NodeId::from("accent"));
+        shell.follow_selection();
+        assert!(shell.run(&ctx, CommandId::Paste));
+        assert_eq!(actions_on(&shell, "accent").len(), 1);
+        assert_eq!(actions_on(&shell, "accent")[0].0, NodeType::FadeIn);
+        assert_eq!(
+            toast_texts(&shell).last().unwrap(),
+            "1 action was left out: it doesn't work on that layer."
+        );
+    }
+
+    #[test]
+    fn copy_actions_on_a_layer_takes_all_of_its_actions() {
+        let mut shell = demo_shell();
+        let ctx = Context::default();
+        shell.editor_mut().selection.select(NodeId::from("card"));
+        shell.update_commands();
+        assert!(shell.commands.is_enabled(CommandId::CopyActions));
+        assert!(shell.run(&ctx, CommandId::CopyActions));
+        let text = shell.clipboard.clone().unwrap();
+        let Ok(crate::editor::clipboard::Pasted::Actions(copied)) =
+            crate::editor::clipboard::read_any(&text)
+        else {
+            panic!("not actions");
+        };
+        assert_eq!(copied.len(), 2, "the fade and the slide");
+        // Layers copied are not actions: Paste actions says so.
+        assert!(shell.run(&ctx, CommandId::Copy));
+        assert_eq!(
+            shell.clipboard_kind,
+            Some(crate::editor::clipboard::Kind::Layers)
+        );
+        shell.editor_mut().selection.select(NodeId::from("accent"));
+        assert!(shell.run(&ctx, CommandId::PasteActions));
+        assert_eq!(
+            toast_texts(&shell).last().unwrap(),
+            "What you copied is layers. Copy some actions first."
+        );
+        assert!(actions_on(&shell, "accent").is_empty());
+        // A layer with no actions has none to copy.
+        shell.editor_mut().selection.select(NodeId::from("accent"));
+        shell.update_commands();
+        assert!(!shell.commands.is_enabled(CommandId::CopyActions));
+        assert!(shell.run(&ctx, CommandId::CopyActions));
+        assert_eq!(
+            shell.clipboard_kind,
+            Some(crate::editor::clipboard::Kind::Layers)
+        );
+        assert!(
+            toast_texts(&shell)
+                .last()
+                .unwrap()
+                .starts_with("There is no action")
+        );
+    }
+
+    #[test]
+    fn easing_is_copied_from_one_action_and_pasted_onto_others() {
+        use moshionly_core::{Easing, Edit};
+        let mut shell = demo_shell();
+        let ctx = Context::default();
+        let bounce = Easing::Bounce { intensity: 80.0 };
+        shell
+            .editor_mut()
+            .apply(
+                "Set",
+                &[Edit::set(
+                    "dotin",
+                    "easing",
+                    serde_json::to_value(bounce).unwrap(),
+                )],
+            )
+            .unwrap();
+        let easing = |shell: &Shell, id: &str| {
+            shell
+                .editor()
+                .document()
+                .get(&NodeId::from(id))
+                .unwrap()
+                .data
+                .easing()
+                .copied()
+        };
+        // Nothing to paste yet, and nothing selected to copy from.
+        click_bars(&mut shell, &["cardfade", "cardslide"]);
+        shell.update_commands();
+        assert!(shell.commands.is_enabled(CommandId::CopyEasing));
+        assert!(!shell.commands.is_enabled(CommandId::PasteEasing));
+        assert_eq!(
+            shell.commands.disabled_reason(CommandId::PasteEasing),
+            Some("Copy an easing first.")
+        );
+        click_bars(&mut shell, &["dotin"]);
+        assert!(shell.run(&ctx, CommandId::CopyEasing));
+        assert_eq!(
+            shell.clipboard_kind,
+            Some(crate::editor::clipboard::Kind::Easing)
+        );
+        click_bars(&mut shell, &["cardfade", "cardslide"]);
+        shell.update_commands();
+        assert!(shell.commands.is_enabled(CommandId::PasteEasing));
+        assert!(shell.run(&ctx, CommandId::PasteEasing));
+        assert_eq!(easing(&shell, "cardfade"), Some(bounce));
+        assert_eq!(easing(&shell, "cardslide"), Some(bounce));
+        assert_eq!(
+            shell.editor().undo_label().as_deref(),
+            Some("Undo Paste easing")
+        );
+        // One step for both.
+        shell.editor_mut().undo().unwrap();
+        assert_ne!(easing(&shell, "cardfade"), Some(bounce));
+        assert_ne!(easing(&shell, "cardslide"), Some(bounce));
+        // Paste does the same with an easing on the clipboard.
+        assert!(shell.run(&ctx, CommandId::Paste));
+        assert_eq!(easing(&shell, "cardfade"), Some(bounce));
+        // With no action selected it asks for one.
+        shell.editor_mut().selection.clear();
+        shell.editor_mut().set_actions([]);
+        assert!(shell.run(&ctx, CommandId::PasteEasing));
+        assert_eq!(
+            toast_texts(&shell).last().unwrap(),
+            "Select the actions to give that easing to."
+        );
+        // Copying an easing from a layer's actions takes none of them.
+        shell.editor_mut().selection.select(NodeId::from("card"));
+        shell.update_commands();
+        assert!(!shell.commands.is_enabled(CommandId::CopyEasing));
     }
 
     #[test]

@@ -66,6 +66,7 @@ pub struct Timeline<'a> {
     looping: bool,
     snapping: bool,
     follow: bool,
+    disabled: &'a [(BarCommand, String)],
 }
 
 /// What [`Timeline::show`] reports back.
@@ -90,6 +91,7 @@ impl<'a> Timeline<'a> {
             looping: false,
             snapping: true,
             follow: false,
+            disabled: &[],
         }
     }
 
@@ -142,6 +144,14 @@ impl<'a> Timeline<'a> {
         self
     }
 
+    /// The commands of a bar's context menu that cannot be used now, each
+    /// with the reason: they are shown greyed out, and the reason when the
+    /// pointer rests on them.
+    pub fn disabled_commands(mut self, disabled: &'a [(BarCommand, String)]) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
     /// Draws the timeline in `rect`.
     pub fn show(self, ui: &mut Ui, rect: Rect) -> TimelineOutput {
         let theme = Theme::of(ui);
@@ -157,6 +167,7 @@ impl<'a> Timeline<'a> {
             looping,
             snapping,
             follow,
+            disabled,
         } = self;
         let id = ui.make_persistent_id("timeline");
         let mut events = Vec::new();
@@ -164,10 +175,14 @@ impl<'a> Timeline<'a> {
         let duration = duration.max(0.0);
         let end = duration.max(model::last_end(groups));
 
-        // Zoom so the scene fits: on first show and when asked.
+        // Zoom so the scene fits: on first show and when asked. Later plays
+        // of a repeating action are left out, so that a high count of plays
+        // does not make the scene a sliver; they can be scrolled to.
         if state.fit_requested && rect.width() > 0.0 {
+            let first_plays = groups.iter().flat_map(|group| &group.bars);
+            let fit = first_plays.fold(duration, |end, bar| end.max(bar.end));
             let room = TimelineLayout::compute(rect, state, theme).fit_width();
-            state.points_per_second = scale::zoom_to_fit(end.max(1.0), room);
+            state.points_per_second = scale::zoom_to_fit(fit.max(1.0), room);
             state.scroll_x = 0.0;
             state.fit_requested = false;
         }
@@ -366,6 +381,42 @@ impl<'a> Timeline<'a> {
                     };
                     bars::paint_bar(ui, &tracks_painter, bar_rect, &bar.label, bar.icon, look);
 
+                    // The later plays of a repeating action, as faint
+                    // copies. A click on one selects the action.
+                    if let Some(repeats) = bar.repeats {
+                        let right = s.time(layout.tracks.right());
+                        let until = match repeats.plays {
+                            Some(_) => right,
+                            None => right.min(duration),
+                        };
+                        let mut area: Option<Rect> = None;
+                        for replay in bar.replays(until) {
+                            let copy = layout.bar_rect(index, replay.start, replay.end);
+                            if copy.right() < layout.tracks.left() {
+                                continue;
+                            }
+                            bars::paint_replay(ui, &tracks_painter, copy, look, replay.backwards);
+                            area = Some(area.map_or(copy, |area| area.union(copy)));
+                        }
+                        let clicked = area
+                            .filter(|_| !bar.fixed && !group.locked)
+                            .and_then(|area| {
+                                interact_in(
+                                    ui,
+                                    area,
+                                    layout.tracks,
+                                    id.with(("replays", bar.key.as_str())),
+                                    Sense::click(),
+                                )
+                            })
+                            .is_some_and(|response| response.clicked());
+                        if clicked {
+                            events.push(TimelineEvent::SelectionChanged {
+                                bars: selection_after_click(selection, &bar.key, toggle),
+                            });
+                        }
+                    }
+
                     // The ends: grabbing one resizes the bar. A marker of
                     // an instant has no length to change: all of it moves.
                     for edge in [Edge::Start, Edge::End] {
@@ -437,7 +488,7 @@ impl<'a> Timeline<'a> {
                                 bars: vec![bar.key.clone()],
                             });
                         }
-                        bar_menu(response, &mut events);
+                        bar_menu(response, disabled, &mut events);
                     }
                     if response.is_some_and(|r| r.drag_started()) && state.drag.is_none() {
                         // Dragging a bar that is not selected selects it first.
@@ -681,17 +732,33 @@ fn originals_of(groups: &[Group], keys: &[Key]) -> Vec<Original> {
 }
 
 /// The context menu of a bar: what can be done with the selected bars.
-fn bar_menu(response: &egui::Response, events: &mut Vec<TimelineEvent>) {
+/// Commands in `disabled` are shown greyed out, with their reason.
+fn bar_menu(
+    response: &egui::Response,
+    disabled: &[(BarCommand, String)],
+    events: &mut Vec<TimelineEvent>,
+) {
     context_menu(response, |ui| {
         for command in BarCommand::ALL {
             let mut item = MenuItem::new(command.label()).danger(command == BarCommand::Delete);
             if let Some(icon) = command_icon(command) {
                 item = item.icon(icon);
             }
-            if command == BarCommand::Delete || command == BarCommand::Stagger {
+            if matches!(
+                command,
+                BarCommand::Duplicate | BarCommand::Delete | BarCommand::Stagger
+            ) {
                 menu_separator(ui);
             }
-            if ui.add(item).clicked() {
+            let reason = disabled
+                .iter()
+                .find_map(|(grey, reason)| (*grey == command).then_some(reason));
+            let shown = ui.add_enabled(reason.is_none(), item);
+            let shown = match reason {
+                Some(reason) => shown.on_disabled_hover_text(reason),
+                None => shown,
+            };
+            if shown.clicked() {
                 events.push(TimelineEvent::Command { command });
             }
         }
@@ -701,6 +768,10 @@ fn bar_menu(response: &egui::Response, events: &mut Vec<TimelineEvent>) {
 /// The icon of a context menu command.
 fn command_icon(command: BarCommand) -> Option<&'static str> {
     match command {
+        BarCommand::CopyActions
+        | BarCommand::PasteActions
+        | BarCommand::CopyEasing
+        | BarCommand::PasteEasing => None,
         BarCommand::Duplicate => Some(icons::COPY),
         BarCommand::Delete => Some(icons::TRASH),
         BarCommand::Group => Some(icons::FOLDER_SIMPLE),

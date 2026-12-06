@@ -4,7 +4,10 @@ use egui::{Event, Key, MouseWheelUnit, Pos2, TouchPhase, Vec2, pos2, vec2};
 use egui_kittest::Harness;
 use moshionly_app::{
     theme,
-    viewport::{Anchor, Camera, Handle, LineEnd, OrientedBox, Overlays, Viewport, ViewportEvent},
+    viewport::{
+        Anchor, Camera, GradientHandle, GradientHandles, Handle, LineEnd, OrientedBox, Overlays,
+        Viewport, ViewportEvent,
+    },
 };
 
 /// The viewport fills a window of this size, so its centre is at 200, 150.
@@ -221,6 +224,67 @@ fn dragging_a_corner_of_the_selection_reports_the_handle() {
         events
             .iter()
             .all(|event| !matches!(event, ViewportEvent::DragStarted { .. }))
+    );
+}
+
+/// The selection box of [`selection`] with a linear gradient's two points on
+/// it: the start on the middle of the right edge, 20 world units from the
+/// corner's own resize handle, and the end on the corner itself.
+fn selection_with_a_gradient() -> Overlays {
+    let color = egui::Color32::BLACK;
+    Overlays {
+        gradient: Some(GradientHandles {
+            points: vec![
+                (GradientHandle::Start, pos2(140.0, 100.0), color),
+                (GradientHandle::End, pos2(140.0, 130.0), color),
+            ],
+            lines: vec![[pos2(140.0, 100.0), pos2(140.0, 130.0)]],
+            ellipse: Vec::new(),
+        }),
+        ..selection()
+    }
+}
+
+#[test]
+fn a_gradients_points_are_grabbed_before_the_selection_boxs_handles() {
+    let mut harness = harness_with(camera(), selection_with_a_gradient());
+    // The middle of the right edge, and the corner: both are on the box.
+    for (at, expected) in [
+        (pos2(280.0, 150.0), GradientHandle::Start),
+        (pos2(280.0, 210.0), GradientHandle::End),
+    ] {
+        harness.hover_at(at);
+        harness.run();
+        assert_eq!(
+            harness.state().handle,
+            Some(Handle::Gradient(expected)),
+            "hovering {at:?}"
+        );
+    }
+    let (start, end) = (pos2(280.0, 150.0), pos2(250.0, 170.0));
+    harness.drag_at(start);
+    harness.hover_at(pos2(265.0, 160.0));
+    harness.hover_at(end);
+    harness.drop_at(end);
+    harness.run();
+    let events = &harness.state().events;
+    let handle = Handle::Gradient(GradientHandle::Start);
+    assert!(
+        matches!(events.first(), Some(ViewportEvent::HandleDragStarted { handle: h, world, .. })
+            if *h == handle && close(*world, pos2(140.0, 100.0))),
+        "{events:?}"
+    );
+    assert!(
+        matches!(events.last(), Some(ViewportEvent::HandleDragStopped { handle: h, world, .. })
+            if *h == handle && close(*world, pos2(125.0, 110.0))),
+        "{events:?}"
+    );
+    // Off the points the box's own handles still work: its top-left corner.
+    harness.hover_at(pos2(120.0, 90.0));
+    harness.run();
+    assert_eq!(
+        harness.state().handle,
+        Some(Handle::Resize(Anchor::TopLeft))
     );
 }
 

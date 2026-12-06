@@ -21,8 +21,9 @@ use crate::id::NodeId;
 use crate::index;
 use crate::model::{
     BlendMode, ClipTiming, CornerRadius, DirectionalBlur, DirectionalBlurChange, Family, Glow,
-    GlowChange, Gradient, LayerProps, Node, NodeData, NodeType, Noise, NoiseChange, Paint,
-    PathData, Shadow, ShadowChange, SizeChange, Stroke, StrokeChange, Timing,
+    GlowChange, Gradient, Guide, LayerProps, MAX_GUIDES, Node, NodeData, NodeType, Noise,
+    NoiseChange, Paint, PathData, Repeat, Shadow, ShadowChange, SizeChange, Stroke, StrokeChange,
+    Timing,
 };
 
 /// What kind of rule a [`Problem`] is about.
@@ -183,6 +184,7 @@ pub(crate) fn check_values(node: &Node) -> Result<(), Problem> {
             check.at_least("duration", artboard.duration, 1.0)?;
             check.artboard_defaults(&artboard.layer)?;
             check.paint("fill", artboard.fill.as_ref())?;
+            check.guides(&artboard.guides)?;
         }
         NodeData::Group(group) => {
             check.paint("fill", group.fill.as_ref())?;
@@ -510,6 +512,23 @@ impl Values<'_> {
         Ok(())
     }
 
+    /// The guides of an artboard: not too many, each at a real position.
+    fn guides(&self, guides: &[Guide]) -> Result<(), Problem> {
+        if guides.len() > MAX_GUIDES {
+            return Err(self.fail(
+                "guides",
+                format!(
+                    "has {} guides, but an artboard can have at most {MAX_GUIDES}",
+                    guides.len()
+                ),
+            ));
+        }
+        for (n, guide) in guides.iter().enumerate() {
+            self.finite(&format!("guides[{n}].position"), guide.position)?;
+        }
+        Ok(())
+    }
+
     fn timing(&self, timing: &Timing) -> Result<(), Problem> {
         self.not_negative("start", timing.start)?;
         self.finite("end", timing.end)?;
@@ -525,7 +544,22 @@ impl Values<'_> {
                 ),
             ));
         }
+        self.repeat(timing)?;
         self.easing(&timing.easing)
+    }
+
+    /// The repeat settings of an animation: at least one play, and a pause
+    /// that is not negative.
+    fn repeat(&self, timing: &Timing) -> Result<(), Problem> {
+        if timing.repeat == Repeat::Times(0) {
+            return Err(self.fail(
+                "repeat",
+                "is 0, but an action plays at least once; use 1 for once, a larger number for \
+                 more, or \"forever\""
+                    .into(),
+            ));
+        }
+        self.not_negative("repeat_gap", timing.repeat_gap)
     }
 
     /// The `source` of a video or an audio item: a file path. Media files
@@ -1164,6 +1198,48 @@ mod tests {
     }
 
     #[test]
+    fn guides_need_real_positions_and_there_are_not_too_many() {
+        let artboard = |guides: Value| {
+            let fields = json!({
+                "id": "n1", "parent": null, "index": "a0", "type": "artboard", "guides": guides
+            });
+            Node::from_value(fields).map(|node| check_values(&node))
+        };
+        // Reading refuses what is not a guide at all.
+        assert!(artboard(json!([{ "axis": "diagonal", "position": 1 }])).is_err());
+        assert!(artboard(json!([{ "axis": "vertical" }])).is_err());
+        assert!(artboard(json!([{ "axis": "vertical", "position": 1, "colour": "red" }])).is_err());
+        // Negative and far-out positions mark things outside the artboard.
+        let outside = json!([
+            { "axis": "vertical", "position": -120 },
+            { "axis": "horizontal", "position": 99999.5 }
+        ]);
+        assert!(artboard(outside).unwrap().is_ok());
+        // The count is limited, with a message that says how many.
+        let guides = |count: usize| {
+            Value::Array(
+                (0..count)
+                    .map(|n| json!({ "axis": "vertical", "position": n }))
+                    .collect(),
+            )
+        };
+        assert!(artboard(guides(200)).unwrap().is_ok());
+        let problem = artboard(guides(201)).unwrap().unwrap_err();
+        assert_eq!(problem.kind, ProblemKind::OutOfRange);
+        assert_eq!(problem.field.as_deref(), Some("guides"));
+        assert!(problem.message.contains("201 guides"), "{problem}");
+        assert!(problem.message.contains("at most 200"), "{problem}");
+        // Other layers have no guides.
+        assert!(
+            Node::from_value(json!({
+                "id": "n1", "parent": "ab", "index": "a0", "type": "rect",
+                "guides": [{ "axis": "vertical", "position": 1 }]
+            }))
+            .is_err()
+        );
+    }
+
+    #[test]
     fn gradients_need_two_ordered_stops() {
         let gradient = |stops: Value| json!({ "type": "rect", "fill": { "type": "linear_gradient", "stops": stops } });
         let too_few = complaint(gradient(json!([{ "offset": 0, "color": "#FF0000" }])));
@@ -1246,6 +1322,8 @@ mod tests {
             (json!({ "type": "grow_in", "scale": -1 }), "scale"),
             (json!({ "type": "blur_out", "blur": -1 }), "blur"),
             (json!({ "type": "text_in", "stagger": -1 }), "stagger"),
+            (json!({ "type": "fade_in", "repeat": 0 }), "repeat"),
+            (json!({ "type": "move", "repeat_gap": -10 }), "repeat_gap"),
         ];
         for (fields, field) in cases {
             let problem = animation(fields.clone());
@@ -1253,6 +1331,13 @@ mod tests {
         }
         let backwards = animation(json!({ "type": "move", "end": 50 }));
         assert!(backwards.message.contains("at least 100"), "{backwards}");
+        let never = animation(json!({ "type": "move", "repeat": 0 }));
+        assert!(never.message.contains("plays at least once"), "{never}");
+        for fine in [json!(1), json!(8), json!("forever")] {
+            let fields =
+                json!({ "type": "move", "target": "x", "start": 0, "end": 10, "repeat": fine });
+            assert!(check_values(&node(fields)).is_ok());
+        }
     }
 
     #[test]
