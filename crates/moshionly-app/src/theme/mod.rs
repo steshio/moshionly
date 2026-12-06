@@ -357,6 +357,14 @@ mod tests {
             // specified accent, so the bar is the colour, not a stricter ratio.
             assert!(contrast(c.text_on_accent, c.accent) >= 2.9);
             assert!(contrast(c.accent_text, c.surface) >= 4.0);
+            // The name of a hidden layer that is selected is drawn in
+            // `text_secondary` on `selected_muted`: weaker than full text,
+            // and still easy to read.
+            assert!(
+                contrast(c.text_secondary, c.selected_muted) >= 3.5,
+                "hidden and selected, dark={}",
+                theme.dark
+            );
             // Text on every selected fill keeps the contrast the old pale
             // blue gave it, and the icons beside it are drawn in `text`.
             for (name, fill) in [

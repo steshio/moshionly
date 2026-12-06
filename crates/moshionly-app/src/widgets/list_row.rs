@@ -13,8 +13,10 @@ use crate::theme::{Theme, icons};
 ///
 /// Selection is neutral grey, never the accent: a selected row has the
 /// `selected` fill and full-strength text, a selected row of a hidden layer
-/// the weaker `selected_muted`, and a row inside a selected group the weaker
-/// still `selected_within`. All three are stronger than the hover fill.
+/// the weaker `selected_muted` with its name in the secondary text colour
+/// (the faded colour of a hidden row is too faint on it), and a row inside a
+/// selected group the weaker still `selected_within`. All three are stronger
+/// than the hover fill.
 #[must_use = "call show()"]
 pub struct ListRow<'a> {
     label: &'a str,
@@ -195,7 +197,12 @@ impl<'a> ListRow<'a> {
         }
         x += arrow_width;
 
-        let (ink, icon_ink) = if self.dimmed {
+        let (ink, icon_ink) = if self.dimmed && self.selected {
+            // A hidden layer that is selected: the grey it sits on is too
+            // strong for the faded colour to stay readable, so it is drawn
+            // one step up, still weaker than the full-strength text.
+            (c.text_secondary, c.text_secondary)
+        } else if self.dimmed {
             (c.text_tertiary, c.text_tertiary)
         } else if let Some(tint) = self.tint {
             (tint, tint)

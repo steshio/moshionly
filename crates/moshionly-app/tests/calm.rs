@@ -11,7 +11,7 @@ use moshionly_app::{
     settings::Settings,
     shell::{InspectorTab, Shell, ShellLayout},
     theme::{self, Theme, icons},
-    widgets::{Grow, IconButton, Slider, Toast, Toasts, splitter, tabs},
+    widgets::{Grow, IconButton, ListRow, Slider, Toast, Toasts, splitter, tabs},
 };
 use moshionly_core::NodeId;
 use moshionly_render::{AssetLoader, FontLibrary, Renderer};
@@ -171,6 +171,54 @@ fn a_selected_layer_and_action_in_the_timeline_are_grey() {
             blue_fills(&fills, theme).is_empty(),
             "blue in the timeline, dark={dark}: {:?}",
             blue_fills(&fills, theme)
+        );
+    }
+}
+
+/// The colour a row's name, or any other text, was painted in.
+fn ink_of(output: &egui::FullOutput, text: &str) -> egui::Color32 {
+    painted_text(output)
+        .into_iter()
+        .find(|t| t.text == text)
+        .unwrap_or_else(|| panic!("no text {text:?} was painted"))
+        .color
+}
+
+#[test]
+fn the_name_of_a_hidden_row_that_is_selected_stays_readable() {
+    for (egui_theme, theme) in themes() {
+        let harness = drawing(egui_theme, |ui| {
+            for (label, selected, dimmed) in [
+                ("Plain", false, false),
+                ("Chosen", true, false),
+                ("Hidden", false, true),
+                ("Chosen and hidden", true, true),
+            ] {
+                ListRow::new(label)
+                    .selected(selected)
+                    .dimmed(dimmed)
+                    .show(ui, |_, _| {});
+            }
+        });
+        let (c, dark) = (&theme.color, theme.dark);
+        let out = harness.output();
+        // A hidden row that is not selected keeps its faded colour.
+        assert_eq!(ink_of(out, "Hidden"), c.text_tertiary, "dark={dark}");
+        // Selected and hidden is one step up: readable on the grey it sits
+        // on, and still weaker than a row that is selected and shown.
+        assert_eq!(
+            ink_of(out, "Chosen and hidden"),
+            c.text_secondary,
+            "dark={dark}"
+        );
+        assert_eq!(ink_of(out, "Chosen"), c.text, "dark={dark}");
+        assert_eq!(ink_of(out, "Plain"), c.text, "dark={dark}");
+        // That row is the weaker selection grey.
+        assert!(
+            painted_rects(out)
+                .iter()
+                .any(|p| p.fill == c.selected_muted),
+            "no muted selection fill, dark={dark}"
         );
     }
 }
