@@ -266,12 +266,39 @@ fn the_transport_buttons_report_what_was_asked() {
     harness.run();
     harness.get_by_label("Loop playback").click();
     harness.run();
-    harness.get_by_label("Jump to start").click();
-    harness.run();
     let events = &harness.state().events;
     assert!(events.contains(&TimelineEvent::PlayToggled { playing: true }));
     assert!(events.contains(&TimelineEvent::LoopToggled { looping: true }));
-    assert!(events.contains(&TimelineEvent::JumpedToStart));
+}
+
+#[test]
+fn the_transport_is_play_and_loop_then_the_time_and_nothing_else() {
+    let harness = harness();
+    // No buttons to jump to the start or the end: those are Home and End.
+    assert!(harness.query_by_label("Jump to start").is_none());
+    assert!(harness.query_by_label("Jump to end").is_none());
+    // Play, then Loop, side by side, then the time, all in the corner above
+    // the label column.
+    let layout = harness.state().layout();
+    let play = harness.get_by_label("Play").rect();
+    let looping = harness.get_by_label("Loop playback").rect();
+    let time = harness
+        .get_by_label_contains("Time 0:00.00 of 0:04.00")
+        .rect();
+    assert!(play.right() <= looping.left(), "{play:?} then {looping:?}");
+    assert!(looping.right() <= time.left(), "{looping:?} then {time:?}");
+    assert_eq!(
+        play.left() - layout.transport.left(),
+        8.0,
+        "starts at the padding"
+    );
+    // Without the two buttons the time has room to spare in the default
+    // column.
+    assert!(
+        time.right() <= layout.transport.right() - 24.0,
+        "{time:?} in {:?}",
+        layout.transport
+    );
 }
 
 #[test]

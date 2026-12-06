@@ -19,7 +19,9 @@ use crate::{
 /// Least distance between two ruler labels, in points.
 const LABEL_SPACING: f32 = 72.0;
 
-/// The transport controls and the time readout, above the label column.
+/// The transport and the time readout, above the label column: Play or
+/// Pause, Loop, then the time. Jumping to the start and the end is for the
+/// keys (Home and End) and the commands, not buttons.
 pub(super) fn transport(
     ui: &mut Ui,
     layout: &TimelineLayout,
@@ -44,12 +46,6 @@ pub(super) fn transport(
     bar.spacing_mut().item_spacing.x = theme.space.xxs;
     bar.add_space(theme.space.md);
 
-    if bar
-        .add(IconButton::new(icons::SKIP_BACK).tooltip("Jump to start"))
-        .clicked()
-    {
-        events.push(TimelineEvent::JumpedToStart);
-    }
     let (icon, tip) = if playing {
         (icons::PAUSE, "Pause")
     } else {
@@ -57,12 +53,6 @@ pub(super) fn transport(
     };
     if bar.add(IconButton::new(icon).tooltip(tip)).clicked() {
         events.push(TimelineEvent::PlayToggled { playing: !playing });
-    }
-    if bar
-        .add(IconButton::new(icons::SKIP_FORWARD).tooltip("Jump to end"))
-        .clicked()
-    {
-        events.push(TimelineEvent::JumpedToEnd);
     }
     if bar
         .add(

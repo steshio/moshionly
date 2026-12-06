@@ -291,10 +291,6 @@ pub enum TimelineEvent {
         /// The state asked for.
         looping: bool,
     },
-    /// The jump-to-start button was clicked.
-    JumpedToStart,
-    /// The jump-to-end button was clicked.
-    JumpedToEnd,
     /// A command was chosen from the context menu of the selected bars.
     Command {
         /// The command.
