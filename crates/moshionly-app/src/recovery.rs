@@ -250,7 +250,7 @@ fn leftovers(folder: &Path, own: &str) -> Vec<Leftover> {
             }
         }
     }
-    found.sort_by(|a, b| b.saved.cmp(&a.saved));
+    found.sort_by_key(|leftover| std::cmp::Reverse(leftover.saved));
     let mut projects = HashSet::new();
     let (keep, older): (Vec<_>, Vec<_>) = found.into_iter().partition(|leftover| {
         leftover
