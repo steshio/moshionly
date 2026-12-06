@@ -84,6 +84,8 @@ const LAYERS: &[Entry] = &[
     Separator,
     Command(CommandId::Group),
     Command(CommandId::Ungroup),
+    Command(CommandId::UseAsMask),
+    Command(CommandId::RemoveMask),
     Separator,
     Command(CommandId::BringToFront),
     Command(CommandId::BringForward),

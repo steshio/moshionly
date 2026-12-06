@@ -1978,6 +1978,8 @@ fn ends_a_canvas_drag(id: CommandId) -> bool {
             | CommandId::Delete
             | CommandId::Group
             | CommandId::Ungroup
+            | CommandId::UseAsMask
+            | CommandId::RemoveMask
             | CommandId::BringToFront
             | CommandId::BringForward
             | CommandId::SendBackward
@@ -2041,6 +2043,13 @@ mod tests {
             .collect();
         assert_eq!(arrange.len(), 9);
         for id in arrange {
+            assert!(ends_a_canvas_drag(id), "{id:?} changes the document");
+        }
+    }
+
+    #[test]
+    fn use_as_mask_and_remove_mask_end_a_drag_in_progress() {
+        for id in [CommandId::UseAsMask, CommandId::RemoveMask] {
             assert!(ends_a_canvas_drag(id), "{id:?} changes the document");
         }
     }

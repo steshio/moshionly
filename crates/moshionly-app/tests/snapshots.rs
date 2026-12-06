@@ -2026,3 +2026,91 @@ fn main_menu_arrange() {
         println!("wrote {}", path.display());
     }
 }
+
+/// The layers panel after Use as mask on the demo's accent bar, which masks
+/// the layers above it in the card: the mask group is open, and the bar at
+/// its foot has the mask icon. Then the menu of a right click on the group's
+/// row, with Use as mask and Remove mask.
+///
+/// Pictures: `mask-layers-panel-<variant>.png`, `mask-layers-menu-<variant>.png`.
+#[test]
+fn mask_in_the_layers_panel() {
+    use egui_kittest::kittest::Queryable as _;
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1440.0, 900.0);
+    for variant in Variant::ALL {
+        let mut harness = interactive(size, variant);
+        harness
+            .state_mut()
+            .editor_mut()
+            .selection
+            .select(moshionly_core::NodeId::from("accent"));
+        harness.run_steps(4);
+        let shortcut = moshionly_app::commands::CommandId::UseAsMask
+            .shortcut()
+            .expect("it has a shortcut");
+        harness.key_press_modifiers(shortcut.modifiers, shortcut.logical_key);
+        harness.run_steps(6);
+        // The mask itself selected, as a click on its row would.
+        harness
+            .state_mut()
+            .editor_mut()
+            .selection
+            .select(moshionly_core::NodeId::from("accent"));
+        harness.run_steps(6);
+
+        // The rows of the layers panel, not the timeline's of the same names.
+        let row = |harness: &egui_kittest::Harness<'_, Shell>, label: &str| {
+            harness
+                .get_all_by_role_and_label(egui::accesskit::Role::ListItem, label)
+                .map(|node| node.rect())
+                .min_by(|a, b| a.top().total_cmp(&b.top()))
+                .unwrap_or_else(|| panic!("no row called {label}"))
+        };
+        let panel = row(&harness, "Launch day")
+            .union(row(&harness, "Accent"))
+            .expand2(vec2(12.0, 28.0));
+        save_crop(&mut harness, panel, size, variant, "mask-layers-panel");
+
+        let group = row(&harness, "Mask group").center();
+        right_click_at(&mut harness, group);
+        // From the group's row to the menu's last line, Delete, with room
+        // below it for the menu's bottom edge.
+        let menu = harness
+            .get_by_label("Remove mask")
+            .rect()
+            .union(harness.get_by_label("Duplicate").rect())
+            .union(harness.get_by_label("Send to back").rect())
+            .union(harness.get_by_label("Delete").rect())
+            .union(row(&harness, "Mask group"))
+            .expand(28.0);
+        save_crop(&mut harness, menu, size, variant, "mask-layers-menu");
+    }
+}
+
+/// Writes `area` of the window, rendered as `variant`, as
+/// `<name>-<variant>.png`.
+fn save_crop(
+    harness: &mut egui_kittest::Harness<'_, Shell>,
+    area: egui::Rect,
+    size: egui::Vec2,
+    variant: Variant,
+    name: &str,
+) {
+    let image = harness.render().expect("render snapshot");
+    assert_rendered(&image, size, variant);
+    let ppp = variant.pixels_per_point;
+    let crop = image::imageops::crop_imm(
+        &image,
+        (area.left().max(0.0) * ppp) as u32,
+        (area.top().max(0.0) * ppp) as u32,
+        (area.width().min(size.x - area.left().max(0.0)) * ppp) as u32,
+        (area.height().min(size.y - area.top().max(0.0)) * ppp) as u32,
+    )
+    .to_image();
+    let path = common::output_dir().join(format!("{name}-{}.png", variant.suffix()));
+    crop.save(&path).expect("write snapshot");
+    println!("wrote {}", path.display());
+}

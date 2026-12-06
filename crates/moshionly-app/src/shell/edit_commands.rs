@@ -1,5 +1,5 @@
 //! The Edit commands that work on the selected layers: copy, cut, paste,
-//! duplicate, group, ungroup and the stacking order.
+//! duplicate, group, ungroup, masks and the stacking order.
 
 use egui::{Context, Pos2};
 use moshionly_core::build::{self, GroupKind, Place, Reorder};
@@ -9,7 +9,7 @@ use moshionly_core::{Document, Edit, Family, Node, NodeId, NodeType};
 use super::{LayersTab, Shell, files::sentence};
 use crate::{
     commands::{CommandId, CommandRegistry},
-    editor::{Editor, assets, clipboard, describe::display_name},
+    editor::{Editor, assets, clipboard, describe::display_name, tree::is_mask},
     key::Key,
     widgets::Toast,
 };
@@ -48,6 +48,8 @@ impl Shell {
             CommandId::Duplicate => self.duplicate(),
             CommandId::Group => self.group(),
             CommandId::Ungroup => self.ungroup(),
+            CommandId::UseAsMask => self.use_as_mask(),
+            CommandId::RemoveMask => self.remove_mask(),
             CommandId::BringToFront => self.reorder(Reorder::ToFront),
             CommandId::BringForward => self.reorder(Reorder::Forward),
             CommandId::SendBackward => self.reorder(Reorder::Backward),
@@ -224,24 +226,47 @@ impl Shell {
     /// Puts the selected layers in a new group and selects it.
     fn group(&mut self) {
         let ids = self.editor.selection.ids().to_vec();
+        self.make_group(&ids, GroupKind::Group, "Group");
+    }
+
+    /// Makes the selection a mask group and selects it: the backmost layer
+    /// is the mask, and shows the others only where it is opaque.
+    fn use_as_mask(&mut self) {
+        let document = std::sync::Arc::clone(self.editor.document());
+        // When the command is greyed out this finds nothing to do too, so a
+        // stray call cannot make a mask of what is no use to it.
+        if let Ok(ids) = mask_plan(&document, self.editor.selection.ids())
+            && let Some(group) = self.make_group(&ids, GroupKind::Mask, "Use as mask")
+        {
+            // Opened, so that the layers panel shows which layer is the mask.
+            let document = std::sync::Arc::clone(self.editor.document());
+            self.tree.set_expanded(&document, &group, true);
+        }
+    }
+
+    /// Wraps `ids` in a new group of `kind` as one undo step, and selects
+    /// it. Returns the group, or `None` when nothing was grouped.
+    fn make_group(&mut self, ids: &[NodeId], kind: GroupKind, summary: &str) -> Option<NodeId> {
         // Text that hugs its words is given the box it is drawn in first,
         // in the same step, so that the group is made around the words.
-        let settle = self.editor.settle_edits(&ids, false);
+        let settle = self.editor.settle_edits(ids, false);
         let mut working = (**self.editor.document()).clone();
         if let Err(error) = working.apply(&settle) {
             self.toasts.push(Toast::error(error.problem.to_string()));
-            return;
+            return None;
         }
-        match build::group(&working, &ids, GroupKind::Group) {
+        match build::group(&working, ids, kind) {
             Ok((group, edits)) => {
-                if self.apply_or_toast("Group", &[settle, edits].concat()) {
-                    self.editor.selection.select(group);
+                if self.apply_or_toast(summary, &[settle, edits].concat()) {
+                    self.editor.selection.select(group.clone());
+                    return Some(group);
                 }
             }
             Err(error) => self
                 .toasts
                 .push(Toast::warning(sentence(&error.to_string()))),
         }
+        None
     }
 
     /// Dissolves the selected groups and selects what was in them.
@@ -255,10 +280,25 @@ impl Shell {
             .filter(|id| is_group(&document, id))
             .cloned()
             .collect();
+        self.dissolve(&groups, "Ungroup");
+    }
+
+    /// Turns the mask groups of the selection back into plain layers, and
+    /// selects them: a selected mask group, or the group of a selected mask.
+    fn remove_mask(&mut self) {
+        let document = std::sync::Arc::clone(self.editor.document());
+        let groups = mask_groups(&document, self.editor.selection.ids());
+        self.dissolve(&groups, "Remove mask");
+    }
+
+    /// Takes `groups` apart in one undo step called `summary` and selects
+    /// what was in them.
+    fn dissolve(&mut self, groups: &[NodeId], summary: &str) {
+        let document = std::sync::Arc::clone(self.editor.document());
         let mut working = (*document).clone();
         let mut edits = Vec::new();
         let mut freed = Vec::new();
-        for group in &groups {
+        for group in groups {
             freed.extend(working.children(group, Family::Layer).iter().cloned());
             match build::ungroup(&working, group) {
                 Ok(more) => {
@@ -271,7 +311,7 @@ impl Shell {
                     .push(Toast::warning(sentence(&error.to_string()))),
             }
         }
-        if self.apply_or_toast("Ungroup", &edits) {
+        if self.apply_or_toast(summary, &edits) {
             // A group freed from a selected group may itself have been
             // dissolved: select only what is left.
             let document = std::sync::Arc::clone(self.editor.document());
@@ -343,6 +383,85 @@ fn is_group(document: &Document, id: &NodeId) -> bool {
     document
         .get(id)
         .is_some_and(|node| matches!(node.node_type(), NodeType::Group | NodeType::MaskGroup))
+}
+
+/// The layers a mask group is made of for the selection: the selected
+/// layers that are not inside another selected one, or, when just one layer
+/// is selected, that layer and the layers in front of it in its parent,
+/// which it will mask, as in Figma. Empty when a scene is selected. The
+/// backmost layer is the mask (see [`build::group`]).
+fn mask_layers(document: &Document, selected: &[NodeId]) -> Vec<NodeId> {
+    let top: Vec<NodeId> = selected
+        .iter()
+        .filter(|id| !selected.iter().any(|other| document.is_ancestor(other, id)))
+        .cloned()
+        .collect();
+    let scene = |id: &NodeId| {
+        document
+            .get(id)
+            .is_none_or(|node| node.node_type() == NodeType::Artboard)
+    };
+    if top.iter().any(scene) {
+        return Vec::new();
+    }
+    match top.as_slice() {
+        // A group and a layer inside it are two selected layers, though
+        // `top` keeps one: that is not "one layer alone".
+        [only] if selected.len() == 1 => {
+            let siblings = document.siblings(only);
+            let at = siblings.iter().position(|sibling| sibling == only);
+            at.map_or(top, |at| siblings[at..].to_vec())
+        }
+        _ => top,
+    }
+}
+
+/// The layers Use as mask makes a mask group of for the selection, or what
+/// to tell the person when it cannot run.
+fn mask_plan(document: &Document, selected: &[NodeId]) -> Result<Vec<NodeId>, &'static str> {
+    let layers = mask_layers(document, selected);
+    // A layer that already is the mask of its group would be taken out of
+    // it: the new group becomes that group's mask, and when it takes all
+    // the layers of the group, nothing is left for it to mask and the whole
+    // group stops showing.
+    if layers.iter().any(|id| is_mask(document, id)) {
+        return Err(if selected.len() == 1 {
+            ALREADY_A_MASK
+        } else {
+            A_SELECTED_LAYER_IS_A_MASK
+        });
+    }
+    match layers.as_slice() {
+        [_, _, ..] => Ok(layers),
+        // One layer with nothing in front of it has nothing to mask: say
+        // so, rather than the general advice.
+        [_] if selected.len() == 1 => Err(NOTHING_TO_MASK),
+        _ => Err(SELECT_A_MASK),
+    }
+}
+
+/// The mask groups Remove mask takes apart for the selection: the selected
+/// mask groups, and the group of each selected mask layer.
+fn mask_groups(document: &Document, selected: &[NodeId]) -> Vec<NodeId> {
+    let mut groups: Vec<NodeId> = Vec::new();
+    for id in selected {
+        let group = if document
+            .get(id)
+            .is_some_and(|node| node.node_type() == NodeType::MaskGroup)
+        {
+            Some(id)
+        } else if is_mask(document, id) {
+            document.get(id).and_then(|node| node.parent.as_ref())
+        } else {
+            None
+        };
+        if let Some(group) = group
+            && !groups.contains(group)
+        {
+            groups.push(group.clone());
+        }
+    }
+    groups
 }
 
 /// What is said when Paste or Paste here finds nothing to paste.
@@ -571,7 +690,28 @@ pub(super) fn enable_edit_commands(registry: &mut CommandRegistry, editor: &Edit
         CommandId::Ungroup,
         ids.iter().any(|id| is_group(document, id)),
     );
+    let mask = mask_plan(document, ids);
+    registry.set_enabled(CommandId::UseAsMask, mask.is_ok());
+    let reason = mask.err().unwrap_or(SELECT_A_MASK);
+    registry.set_disabled_reason(CommandId::UseAsMask, Some(reason.to_owned()));
+    registry.set_enabled(
+        CommandId::RemoveMask,
+        !mask_groups(document, ids).is_empty(),
+    );
 }
+
+/// Why Use as mask cannot run for a selection of no use to it.
+const SELECT_A_MASK: &str = "Select the shape to use as the mask and the layers it should mask.";
+
+/// Why Use as mask cannot run for a layer that already is a mask.
+const ALREADY_A_MASK: &str = "This layer is already a mask. Use Remove mask to take it off.";
+
+/// Why Use as mask cannot run when a mask is among the selected layers.
+const A_SELECTED_LAYER_IS_A_MASK: &str =
+    "One of the selected layers is already a mask. Use Remove mask to take it off.";
+
+/// Why Use as mask cannot run for one layer that nothing is in front of.
+const NOTHING_TO_MASK: &str = "Nothing is in front of this layer. The layer furthest back becomes the mask, so select it with the layers in front of it, or send it backward first.";
 
 /// Names the commands that switch something after what they do to the
 /// selection now: "Hide layer" or "Show layer", "Lock scene", "Rename
@@ -627,6 +767,11 @@ pub(super) fn explain_edit_commands(registry: &mut CommandRegistry) {
         (CommandId::Delete, "Select something to delete."),
         (CommandId::Group, "Select layers to put in a group."),
         (CommandId::Ungroup, "Select a group to take apart."),
+        (CommandId::UseAsMask, SELECT_A_MASK),
+        (
+            CommandId::RemoveMask,
+            "Select a mask, or the group it is in, to remove it.",
+        ),
         (CommandId::BringToFront, "Select a layer to move."),
         (CommandId::BringForward, "Select a layer to move."),
         (CommandId::SendBackward, "Select a layer to move."),
@@ -646,6 +791,127 @@ mod tests {
     use moshionly_core::io;
 
     use super::*;
+
+    /// A scene with a backdrop, a card group (a sticker, a label, a
+    /// spotlight mask group of a lamp and a floor, and a badge), a reveal
+    /// mask group of a window and a photo, and a caption, back to front.
+    fn masks() -> Document {
+        io::parse(
+            r##"{"format":"moshionly","version":1,"name":"Test","nodes":[
+            {"id":"ab","parent":null,"index":"a0","type":"artboard","width":1000,"height":1000},
+            {"id":"backdrop","parent":"ab","index":"a0","type":"rect"},
+            {"id":"card","parent":"ab","index":"a1","type":"group"},
+            {"id":"sticker","parent":"card","index":"a0","type":"rect"},
+            {"id":"label","parent":"card","index":"a1","type":"ellipse"},
+            {"id":"spotlight","parent":"card","index":"a2","type":"mask_group"},
+            {"id":"lamp","parent":"spotlight","index":"a0","type":"ellipse"},
+            {"id":"floor","parent":"spotlight","index":"a1","type":"rect"},
+            {"id":"badge","parent":"card","index":"a3","type":"rect"},
+            {"id":"reveal","parent":"ab","index":"a2","type":"mask_group"},
+            {"id":"window","parent":"reveal","index":"a0","type":"ellipse"},
+            {"id":"photo","parent":"reveal","index":"a1","type":"rect"},
+            {"id":"caption","parent":"ab","index":"a3","type":"rect"}
+            ]}"##,
+        )
+        .unwrap()
+    }
+
+    fn ids(names: &[&str]) -> Vec<NodeId> {
+        names.iter().map(|name| NodeId::from(*name)).collect()
+    }
+
+    #[test]
+    fn one_selected_layer_takes_the_layers_in_front_of_it_in_its_own_group() {
+        let document = masks();
+        let layers = |selected: &[&str]| mask_layers(&document, &ids(selected));
+        // At the scene, and inside a group, and inside a mask group: what
+        // is in front of it in the same parent, and nothing of other groups.
+        assert_eq!(
+            layers(&["backdrop"]),
+            ids(&["backdrop", "card", "reveal", "caption"])
+        );
+        assert_eq!(layers(&["reveal"]), ids(&["reveal", "caption"]));
+        assert_eq!(
+            layers(&["sticker"]),
+            ids(&["sticker", "label", "spotlight", "badge"])
+        );
+        assert_eq!(layers(&["label"]), ids(&["label", "spotlight", "badge"]));
+        assert_eq!(layers(&["lamp"]), ids(&["lamp", "floor"]));
+        // The front layer of its parent has nothing in front of it.
+        assert_eq!(layers(&["caption"]), ids(&["caption"]));
+        assert_eq!(layers(&["badge"]), ids(&["badge"]));
+        assert_eq!(layers(&["floor"]), ids(&["floor"]));
+    }
+
+    #[test]
+    fn several_selected_layers_are_the_mask_group_without_what_is_in_front() {
+        let document = masks();
+        let layers = |selected: &[&str]| mask_layers(&document, &ids(selected));
+        // Just what was selected, from one parent or from several.
+        assert_eq!(layers(&["label", "badge"]), ids(&["label", "badge"]));
+        assert_eq!(layers(&["label", "caption"]), ids(&["label", "caption"]));
+        // A layer inside a selected group goes with the group, and is no
+        // layer alone: nothing in front of the group is taken.
+        assert_eq!(layers(&["card", "label"]), ids(&["card"]));
+        assert_eq!(layers(&["label", "card"]), ids(&["card"]));
+        assert_eq!(
+            layers(&["card", "sticker", "caption"]),
+            ids(&["card", "caption"])
+        );
+        // A scene is no layer, alone or among layers, and nor is nothing.
+        assert!(layers(&["ab"]).is_empty());
+        assert!(layers(&["ab", "backdrop"]).is_empty());
+        assert!(layers(&["backdrop", "ab"]).is_empty());
+        assert!(layers(&["ghost"]).is_empty());
+        assert!(layers(&[]).is_empty());
+    }
+
+    #[test]
+    fn use_as_mask_runs_for_layers_to_mask_and_says_why_it_cannot_otherwise() {
+        let document = masks();
+        let plan = |selected: &[&str]| mask_plan(&document, &ids(selected));
+        assert_eq!(plan(&["label"]), Ok(ids(&["label", "spotlight", "badge"])));
+        assert_eq!(plan(&["label", "badge"]), Ok(ids(&["label", "badge"])));
+        // A mask group is a layer like another: it is no mask layer.
+        assert_eq!(plan(&["spotlight"]), Ok(ids(&["spotlight", "badge"])));
+        assert_eq!(plan(&["reveal"]), Ok(ids(&["reveal", "caption"])));
+        // Nothing in front: one layer alone says so, nothing else does.
+        assert_eq!(plan(&["badge"]), Err(NOTHING_TO_MASK));
+        assert_eq!(plan(&["floor"]), Err(NOTHING_TO_MASK));
+        assert_eq!(plan(&["card", "label"]), Err(SELECT_A_MASK));
+        assert_eq!(plan(&["ab"]), Err(SELECT_A_MASK));
+        assert_eq!(plan(&[]), Err(SELECT_A_MASK));
+        // A mask is not made a mask again, with the layers it masks or not.
+        assert_eq!(plan(&["window"]), Err(ALREADY_A_MASK));
+        assert_eq!(plan(&["lamp"]), Err(ALREADY_A_MASK));
+        assert_eq!(plan(&["window", "photo"]), Err(A_SELECTED_LAYER_IS_A_MASK));
+        assert_eq!(plan(&["lamp", "caption"]), Err(A_SELECTED_LAYER_IS_A_MASK));
+    }
+
+    #[test]
+    fn remove_mask_finds_the_mask_group_of_a_group_or_of_its_mask() {
+        let document = masks();
+        let groups = |selected: &[&str]| mask_groups(&document, &ids(selected));
+        // The mask group itself, or its mask, wherever it is.
+        assert_eq!(groups(&["reveal"]), ids(&["reveal"]));
+        assert_eq!(groups(&["window"]), ids(&["reveal"]));
+        assert_eq!(groups(&["spotlight"]), ids(&["spotlight"]));
+        assert_eq!(groups(&["lamp"]), ids(&["spotlight"]));
+        // What the mask shows is no mask, nor is a plain group or its first
+        // layer, nor a scene.
+        assert!(groups(&["photo"]).is_empty());
+        assert!(groups(&["floor"]).is_empty());
+        assert!(groups(&["card"]).is_empty());
+        assert!(groups(&["sticker"]).is_empty());
+        assert!(groups(&["ab"]).is_empty());
+        assert!(groups(&[]).is_empty());
+        // A group once, though its mask and the group are both selected;
+        // two groups when two are asked for; the others are let be.
+        assert_eq!(groups(&["window", "photo"]), ids(&["reveal"]));
+        assert_eq!(groups(&["reveal", "window"]), ids(&["reveal"]));
+        assert_eq!(groups(&["window", "lamp"]), ids(&["reveal", "spotlight"]));
+        assert_eq!(groups(&["caption", "reveal"]), ids(&["reveal"]));
+    }
 
     #[test]
     fn selected_layers_move_in_the_stacking_order_as_a_block() {
