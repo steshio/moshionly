@@ -86,6 +86,15 @@ const fn cmd_alt(logical_key: Key) -> Option<KeyboardShortcut> {
     ))
 }
 
+const fn cmd_alt_shift(logical_key: Key) -> Option<KeyboardShortcut> {
+    Some(KeyboardShortcut::new(
+        Modifiers::COMMAND
+            .plus(Modifiers::ALT)
+            .plus(Modifiers::SHIFT),
+        logical_key,
+    ))
+}
+
 /// Control and Option (⌃⌥) on a Mac, Ctrl and Alt elsewhere, where the
 /// command key is Ctrl.
 const fn ctrl_alt(logical_key: Key) -> Option<KeyboardShortcut> {
@@ -172,8 +181,14 @@ commands! {
     Cut: Edit, "Cut", None, cmd(Key::X);
     Copy: Edit, "Copy", Some(icons::COPY), cmd(Key::C);
     Paste: Edit, "Paste", None, cmd(Key::V);
-    // The new Edit commands below have no shortcut yet.
+    // Paste here has no shortcut yet.
     PasteHere: Edit, "Paste here", None, None;
+    // Copy and Paste take selected actions too; these two always mean actions.
+    CopyActions: Edit, "Copy actions", None, None;
+    PasteActions: Edit, "Paste actions", None, None;
+    // ⇧⌘C is kept for copying a picture of the selection.
+    CopyEasing: Edit, "Copy easing", None, cmd_alt_shift(Key::C);
+    PasteEasing: Edit, "Paste easing", None, cmd_alt_shift(Key::V);
     Duplicate: Edit, "Duplicate", None, cmd(Key::D);
     Delete: Edit, "Delete", Some(icons::TRASH), key(Key::Backspace);
     SelectAll: Edit, "Select all", Some(icons::SELECTION_ALL), cmd(Key::A);
@@ -768,6 +783,37 @@ mod tests {
             frame(&ctx, &mut registry, press(Modifiers::NONE, Key::S)),
             [CommandId::ToolStar]
         );
+    }
+
+    #[test]
+    fn easing_has_shortcuts_that_leave_copy_and_paste_alone() {
+        let ctx = Context::default();
+        let mut registry = CommandRegistry::new();
+        let all = Modifiers::COMMAND
+            .plus(Modifiers::ALT)
+            .plus(Modifiers::SHIFT);
+        assert_eq!(
+            frame(&ctx, &mut registry, press(all, Key::C)),
+            [CommandId::CopyEasing]
+        );
+        assert_eq!(
+            frame(&ctx, &mut registry, press(all, Key::V)),
+            [CommandId::PasteEasing]
+        );
+        // ⌘C and ⌘V stay Copy and Paste.
+        assert_eq!(
+            frame(&ctx, &mut registry, press(Modifiers::COMMAND, Key::C)),
+            [CommandId::Copy]
+        );
+        assert_eq!(
+            frame(&ctx, &mut registry, press(Modifiers::COMMAND, Key::V)),
+            [CommandId::Paste]
+        );
+        let shortcut = CommandId::CopyEasing.shortcut().unwrap();
+        assert_eq!(shortcut_text(&shortcut, true), "⌥⇧⌘C");
+        // The actions' commands are chosen from menus.
+        assert_eq!(CommandId::CopyActions.shortcut(), None);
+        assert_eq!(CommandId::PasteActions.shortcut(), None);
     }
 
     #[test]

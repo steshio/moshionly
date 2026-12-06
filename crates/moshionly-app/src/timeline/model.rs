@@ -146,6 +146,14 @@ impl Group {
 /// Something asked for from the context menu of the selected bars.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum BarCommand {
+    /// Put the selected actions on the clipboard, to paste onto layers.
+    CopyActions,
+    /// Paste the copied actions onto the selected layers.
+    PasteActions,
+    /// Put the easing of the selected action on the clipboard.
+    CopyEasing,
+    /// Give the copied easing to the selected actions.
+    PasteEasing,
     /// Copy the selected actions onto new rows.
     Duplicate,
     /// Remove the selected actions.
@@ -160,7 +168,11 @@ pub enum BarCommand {
 
 impl BarCommand {
     /// Every command, in menu order.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 9] = [
+        Self::CopyActions,
+        Self::PasteActions,
+        Self::CopyEasing,
+        Self::PasteEasing,
         Self::Duplicate,
         Self::Delete,
         Self::Group,
@@ -171,6 +183,10 @@ impl BarCommand {
     /// The name shown in the menu.
     pub fn label(self) -> &'static str {
         match self {
+            Self::CopyActions => "Copy actions",
+            Self::PasteActions => "Paste actions",
+            Self::CopyEasing => "Copy easing",
+            Self::PasteEasing => "Paste easing",
             Self::Duplicate => "Duplicate",
             Self::Delete => "Delete",
             Self::Group => "Group",

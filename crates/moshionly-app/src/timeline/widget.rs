@@ -66,6 +66,7 @@ pub struct Timeline<'a> {
     looping: bool,
     snapping: bool,
     follow: bool,
+    disabled: &'a [(BarCommand, String)],
 }
 
 /// What [`Timeline::show`] reports back.
@@ -90,6 +91,7 @@ impl<'a> Timeline<'a> {
             looping: false,
             snapping: true,
             follow: false,
+            disabled: &[],
         }
     }
 
@@ -142,6 +144,14 @@ impl<'a> Timeline<'a> {
         self
     }
 
+    /// The commands of a bar's context menu that cannot be used now, each
+    /// with the reason: they are shown greyed out, and the reason when the
+    /// pointer rests on them.
+    pub fn disabled_commands(mut self, disabled: &'a [(BarCommand, String)]) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
     /// Draws the timeline in `rect`.
     pub fn show(self, ui: &mut Ui, rect: Rect) -> TimelineOutput {
         let theme = Theme::of(ui);
@@ -157,6 +167,7 @@ impl<'a> Timeline<'a> {
             looping,
             snapping,
             follow,
+            disabled,
         } = self;
         let id = ui.make_persistent_id("timeline");
         let mut events = Vec::new();
@@ -477,7 +488,7 @@ impl<'a> Timeline<'a> {
                                 bars: vec![bar.key.clone()],
                             });
                         }
-                        bar_menu(response, &mut events);
+                        bar_menu(response, disabled, &mut events);
                     }
                     if response.is_some_and(|r| r.drag_started()) && state.drag.is_none() {
                         // Dragging a bar that is not selected selects it first.
@@ -721,17 +732,33 @@ fn originals_of(groups: &[Group], keys: &[Key]) -> Vec<Original> {
 }
 
 /// The context menu of a bar: what can be done with the selected bars.
-fn bar_menu(response: &egui::Response, events: &mut Vec<TimelineEvent>) {
+/// Commands in `disabled` are shown greyed out, with their reason.
+fn bar_menu(
+    response: &egui::Response,
+    disabled: &[(BarCommand, String)],
+    events: &mut Vec<TimelineEvent>,
+) {
     context_menu(response, |ui| {
         for command in BarCommand::ALL {
             let mut item = MenuItem::new(command.label()).danger(command == BarCommand::Delete);
             if let Some(icon) = command_icon(command) {
                 item = item.icon(icon);
             }
-            if command == BarCommand::Delete || command == BarCommand::Stagger {
+            if matches!(
+                command,
+                BarCommand::Duplicate | BarCommand::Delete | BarCommand::Stagger
+            ) {
                 menu_separator(ui);
             }
-            if ui.add(item).clicked() {
+            let reason = disabled
+                .iter()
+                .find_map(|(grey, reason)| (*grey == command).then_some(reason));
+            let shown = ui.add_enabled(reason.is_none(), item);
+            let shown = match reason {
+                Some(reason) => shown.on_disabled_hover_text(reason),
+                None => shown,
+            };
+            if shown.clicked() {
                 events.push(TimelineEvent::Command { command });
             }
         }
@@ -741,6 +768,10 @@ fn bar_menu(response: &egui::Response, events: &mut Vec<TimelineEvent>) {
 /// The icon of a context menu command.
 fn command_icon(command: BarCommand) -> Option<&'static str> {
     match command {
+        BarCommand::CopyActions
+        | BarCommand::PasteActions
+        | BarCommand::CopyEasing
+        | BarCommand::PasteEasing => None,
         BarCommand::Duplicate => Some(icons::COPY),
         BarCommand::Delete => Some(icons::TRASH),
         BarCommand::Group => Some(icons::FOLDER_SIMPLE),

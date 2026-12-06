@@ -127,6 +127,8 @@ pub const LINK_SIMPLE_BREAK: &str = "\u{e2e8}";
 pub const TRASH: &str = "\u{e4a6}";
 /// The `copy` icon.
 pub const COPY: &str = "\u{e1ca}";
+/// The `clipboard` icon.
+pub const CLIPBOARD: &str = "\u{e196}";
 /// The `gear-six` icon.
 pub const GEAR_SIX: &str = "\u{e272}";
 /// The `sun` icon.

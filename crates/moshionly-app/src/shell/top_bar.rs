@@ -372,7 +372,10 @@ fn main_menu(ui: &mut Ui, bar: &TopBar<'_>) -> Option<Chosen> {
     } else {
         files
     };
-    let height = longest.max(with_recent) as f32 * row;
+    // A window too short for the whole list scrolls the commands.
+    let room =
+        (ui.ctx().content_rect().bottom() - ui.cursor().top() - theme.space.lg).max(row * 6.0);
+    let height = (longest.max(with_recent) as f32 * row).min(room);
 
     ui.spacing_mut().item_spacing = Vec2::new(0.0, 1.0);
     let columns = ui.horizontal_top(|ui| {
@@ -394,50 +397,55 @@ fn main_menu(ui: &mut Ui, bar: &TopBar<'_>) -> Option<Chosen> {
         ui.add_space(theme.space.xs * 2.0 + 1.0);
         ui.vertical(|ui| {
             ui.set_width(COMMAND_WIDTH);
-            for id in CommandId::ALL
-                .iter()
-                .copied()
-                .filter(|id| id.category() == active)
-            {
-                let checked = match id {
-                    CommandId::ThemeSystem => Some(bar.theme_mode == ThemeMode::System),
-                    CommandId::ThemeLight => Some(bar.theme_mode == ThemeMode::Light),
-                    CommandId::ThemeDark => Some(bar.theme_mode == ThemeMode::Dark),
-                    CommandId::LayoutFloating => Some(bar.layout == LayoutStyle::Floating),
-                    CommandId::LayoutDocked => Some(bar.layout == LayoutStyle::Docked),
-                    CommandId::ShowRulers => Some(bar.rulers),
-                    CommandId::ShowGuides => Some(bar.guides_shown),
-                    CommandId::LockGuides => Some(bar.guides_locked),
-                    _ => None,
-                };
-                let row = command_row(ui, id, bar.commands, checked);
-                let row = match bar.system_theme_hint {
-                    Some(hint) if id == CommandId::ThemeSystem => row.on_hover_text(hint),
-                    _ if id == CommandId::ShowRulers => row.on_hover_text(
-                        "Hides only the rulers. Guides stay until you hide them with Show guides.",
-                    ),
-                    _ => row,
-                };
-                if row.clicked() {
-                    chosen = Some(Chosen::Command(id));
-                }
-            }
-            if active == Category::File && !bar.recent.is_empty() {
-                crate::widgets::menu_separator(ui);
-                crate::widgets::menu_heading(ui, "Recent");
-                for path in bar.recent.iter().take(RECENT_SHOWN) {
-                    let name = path.file_name().map_or_else(
-                        || path.display().to_string(),
-                        |n| n.to_string_lossy().into_owned(),
-                    );
-                    let item = ui
-                        .add(MenuItem::new(&name).icon(icons::FILE))
-                        .on_hover_text(path.display().to_string());
-                    if item.clicked() {
-                        chosen = Some(Chosen::Recent(path.clone()));
+            egui::ScrollArea::vertical()
+                .max_height(room)
+                .id_salt("main-menu-commands")
+                .show(ui, |ui| {
+                    for id in CommandId::ALL
+                        .iter()
+                        .copied()
+                        .filter(|id| id.category() == active)
+                    {
+                        let checked = match id {
+                            CommandId::ThemeSystem => Some(bar.theme_mode == ThemeMode::System),
+                            CommandId::ThemeLight => Some(bar.theme_mode == ThemeMode::Light),
+                            CommandId::ThemeDark => Some(bar.theme_mode == ThemeMode::Dark),
+                            CommandId::LayoutFloating => Some(bar.layout == LayoutStyle::Floating),
+                            CommandId::LayoutDocked => Some(bar.layout == LayoutStyle::Docked),
+                            CommandId::ShowRulers => Some(bar.rulers),
+                            CommandId::ShowGuides => Some(bar.guides_shown),
+                            CommandId::LockGuides => Some(bar.guides_locked),
+                            _ => None,
+                        };
+                        let row = command_row(ui, id, bar.commands, checked);
+                        let row = match bar.system_theme_hint {
+                            Some(hint) if id == CommandId::ThemeSystem => row.on_hover_text(hint),
+                            _ if id == CommandId::ShowRulers => row.on_hover_text(
+                                "Hides only the rulers. Guides stay until you hide them with Show guides.",
+                            ),
+                            _ => row,
+                        };
+                        if row.clicked() {
+                            chosen = Some(Chosen::Command(id));
+                        }
                     }
-                }
-            }
+                    if active == Category::File && !bar.recent.is_empty() {
+                        crate::widgets::menu_separator(ui);
+                        crate::widgets::menu_heading(ui, "Recent");
+                        for path in bar.recent.iter().take(RECENT_SHOWN) {
+                            let name = path.file_name().map_or_else(
+                                || path.display().to_string(),
+                                |n| n.to_string_lossy().into_owned(),
+                            );
+                            let item = ui
+                                .add(MenuItem::new(&name).icon(icons::FILE))
+                                .on_hover_text(path.display().to_string());
+                            if item.clicked() {
+                                chosen = Some(Chosen::Recent(path.clone()));
+                            }
+                        }
+                    }
+                });
         });
     });
     let rect = columns.response.rect;

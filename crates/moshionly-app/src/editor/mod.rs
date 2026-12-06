@@ -28,7 +28,8 @@
 //!   typing text on the canvas.
 //! - [`media`]: bringing video and sound files in as video layers and
 //!   audio items.
-//! - [`clipboard`]: copying and pasting layers as Moshionly's JSON.
+//! - [`clipboard`]: copying and pasting layers, actions and easing as
+//!   Moshionly's JSON.
 //! - [`components`]: main components, where new instances of them go, and
 //!   what deleting a main does to its instances.
 //! - [`snap`]: snapping to edges and centres, with guides.

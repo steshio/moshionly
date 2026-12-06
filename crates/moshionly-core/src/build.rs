@@ -658,7 +658,7 @@ pub fn add_artboard(
 /// A name for a copy that does not collide with `taken`. An empty name
 /// stays empty. `"Scene 1"` with `"Scene 1"` already taken becomes
 /// `"Scene 2"`; a name with no number, `"Hero"`, becomes `"Hero 1"`.
-fn unique_copy_name(name: &str, taken: &[String]) -> String {
+pub fn unique_copy_name(name: &str, taken: &[String]) -> String {
     if name.is_empty() || !taken.iter().any(|other| other == name) {
         return name.to_owned();
     }

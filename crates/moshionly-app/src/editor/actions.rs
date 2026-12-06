@@ -3,8 +3,8 @@
 //!
 //! An action is one animation node. This module says which actions a layer
 //! can take and how the add menu lists them, where a new action starts, and
-//! writes the edits that add, retime, stagger, duplicate, group and remove
-//! actions. The rules are plain functions of a document; the [`Editor`]
+//! writes the edits that add, retime, stagger, duplicate, group, paste and
+//! remove actions, and that give actions an easing copied from another. The rules are plain functions of a document; the [`Editor`]
 //! methods at the bottom apply each change as one undo step and keep the
 //! selected actions in step with what they did.
 
@@ -12,10 +12,11 @@ use std::collections::HashSet;
 
 use moshionly_core::build::{self, BuildError};
 use moshionly_core::validate::animation_applies_to;
-use moshionly_core::{Document, Edit, EditError, Family, Node, NodeId, NodeType};
+use moshionly_core::{Document, Easing, Edit, EditError, Family, Node, NodeId, NodeType};
 use serde_json::json;
 
 use super::Editor;
+use super::clipboard::{self, ActionsClipboard, ActionsPasted, PasteError};
 use super::describe::{next_name, type_label};
 
 /// Why actions could not be changed.
@@ -487,6 +488,43 @@ pub fn folder_name(document: &Document) -> String {
     next_name("Folder", names)
 }
 
+/// The actions among `ids` that have an easing to change, each once, a
+/// selected folder standing for the actions in it. Instants (`show` and
+/// `hide`) and sound have none.
+pub fn eased_actions(document: &Document, ids: &[NodeId]) -> Vec<NodeId> {
+    leaf_actions(document, ids)
+        .into_iter()
+        .filter(|id| {
+            document
+                .get(id)
+                .is_some_and(|node| node.data.easing().is_some())
+        })
+        .collect()
+}
+
+/// The easing of the first of the actions among `ids` that has one: what
+/// "Copy easing" takes.
+pub fn easing_of(document: &Document, ids: &[NodeId]) -> Option<Easing> {
+    eased_actions(document, ids)
+        .iter()
+        .find_map(|id| document.get(id)?.data.easing().copied())
+}
+
+/// Edits that give `easing` to each of `actions` that does not have it.
+pub fn easing_edits(document: &Document, actions: &[NodeId], easing: &Easing) -> Vec<Edit> {
+    let value = serde_json::to_value(easing).unwrap_or_default();
+    actions
+        .iter()
+        .filter(|id| {
+            document
+                .get(id)
+                .and_then(|node| node.data.easing())
+                .is_some_and(|now| now != easing)
+        })
+        .map(|id| Edit::set(id.clone(), "easing", value.clone()))
+        .collect()
+}
+
 /// The actions that target `layers`, by start time.
 pub fn actions_of(document: &Document, layers: &[NodeId]) -> Vec<NodeId> {
     let ids: Vec<NodeId> = layers
@@ -619,6 +657,42 @@ impl Editor {
             .collect();
         self.actions.clone_from(&ids);
         Ok(ids)
+    }
+
+    /// Pastes the actions in `copied` onto each of `layers`, as
+    /// [`clipboard::paste_actions`] says, with the earliest at the
+    /// playhead, as one undo step. The new actions become the selected
+    /// actions. Returns what was done and left out; when nothing fit, the
+    /// document is not changed.
+    pub fn paste_actions(
+        &mut self,
+        copied: &ActionsClipboard,
+        layers: &[NodeId],
+    ) -> Result<ActionsPasted, PasteError> {
+        let document = std::sync::Arc::clone(&self.document);
+        let pasted = clipboard::paste_actions(&document, copied, layers, self.playhead)?;
+        let summary = if pasted.pasted == 1 {
+            "Paste action"
+        } else {
+            "Paste actions"
+        };
+        let changed = self
+            .apply(summary, &pasted.edits)
+            .map_err(|error| PasteError::Refused(error.problem.message))?;
+        if changed {
+            self.set_actions(pasted.added.iter().cloned());
+        }
+        Ok(pasted)
+    }
+
+    /// Gives `easing` to the selected actions that have an easing, as one
+    /// undo step. Returns how many of the selected actions have one at all.
+    pub fn paste_easing(&mut self, easing: &Easing) -> Result<usize, ActionError> {
+        let document = std::sync::Arc::clone(&self.document);
+        let actions = eased_actions(&document, &self.actions);
+        let edits = easing_edits(&document, &actions, easing);
+        self.apply("Paste easing", &edits)?;
+        Ok(actions.len())
     }
 
     /// Puts the selected actions in a new folder on the timeline's top
@@ -933,6 +1007,141 @@ mod tests {
         assert!(!editor.document().contains(&fade));
         assert!(editor.actions().is_empty());
         assert_eq!(editor.undo_label().as_deref(), Some("Undo Delete actions"));
+    }
+
+    /// A fade and a slide on the loose rect, both at the start, copied as
+    /// the clipboard holds them.
+    fn copied_fade_and_slide(editor: &mut Editor) -> (Vec<NodeId>, ActionsClipboard) {
+        editor.selection.select(id("loose"));
+        let fade = editor.add_actions(NodeType::FadeIn, 0.0).unwrap()[0].clone();
+        let slide = editor.add_actions(NodeType::SlideIn, 0.0).unwrap()[0].clone();
+        let text = clipboard::copy_actions(editor.document(), &[fade.clone(), slide.clone()])
+            .expect("the actions copy");
+        let Ok(clipboard::Pasted::Actions(copied)) = clipboard::read_any(&text) else {
+            panic!("the clipboard holds actions");
+        };
+        (vec![fade, slide], copied)
+    }
+
+    #[test]
+    fn pasted_actions_are_one_undo_step_and_become_the_selected_actions() {
+        let mut editor = editor();
+        let (_, copied) = copied_fade_and_slide(&mut editor);
+        editor.set_playhead(300.0);
+        let layers = [id("turned"), id("card")];
+        let pasted = editor.paste_actions(&copied, &layers).unwrap();
+        assert_eq!((pasted.pasted, pasted.skipped), (4, 0));
+        assert_eq!(editor.actions(), pasted.added.as_slice());
+        let document = editor.document();
+        for layer in layers {
+            let starts: Vec<f64> = document
+                .animations_targeting(&layer)
+                .iter()
+                .map(|node| node.data.span().unwrap().0)
+                .collect();
+            assert_eq!(starts, [300.0, 300.0], "{layer}");
+        }
+        assert_eq!(editor.undo_label().as_deref(), Some("Undo Paste actions"));
+        // One undo takes every copy away.
+        editor.undo().unwrap();
+        assert!(
+            pasted
+                .added
+                .iter()
+                .all(|new| !editor.document().contains(new))
+        );
+        editor.redo().unwrap();
+        assert!(
+            pasted
+                .added
+                .iter()
+                .all(|new| editor.document().contains(new))
+        );
+        // One action pasted says so in the undo step.
+        let one = ActionsClipboard {
+            nodes: copied.nodes[..1].to_vec(),
+        };
+        editor.paste_actions(&one, &[id("dot")]).unwrap();
+        assert_eq!(editor.undo_label().as_deref(), Some("Undo Paste action"));
+    }
+
+    #[test]
+    fn pasting_what_fits_no_layer_changes_nothing() {
+        let mut editor = editor();
+        let (_, copied) = copied_fade_and_slide(&mut editor);
+        let label = editor.undo_label();
+        let before = editor.actions().to_vec();
+        // A scene takes only a fill.
+        let pasted = editor.paste_actions(&copied, &[id("ab")]).unwrap();
+        assert_eq!((pasted.pasted, pasted.skipped), (0, 2));
+        assert_eq!(editor.undo_label(), label, "no undo step was made");
+        assert_eq!(editor.actions(), before.as_slice());
+        let empty = ActionsClipboard { nodes: Vec::new() };
+        assert!(matches!(
+            editor.paste_actions(&empty, &[id("loose")]),
+            Err(PasteError::NoActions)
+        ));
+    }
+
+    #[test]
+    fn easing_is_given_to_the_selected_actions_that_have_one() {
+        let mut editor = editor();
+        editor.selection.select(id("loose"));
+        let fade = editor.add_actions(NodeType::FadeIn, 0.0).unwrap()[0].clone();
+        let show = editor.add_actions(NodeType::Show, 0.0).unwrap()[0].clone();
+        let slide = editor.add_actions(NodeType::SlideIn, 0.0).unwrap()[0].clone();
+        let bounce = Easing::Bounce { intensity: 80.0 };
+        editor
+            .apply(
+                "Set",
+                &[Edit::set(
+                    slide.clone(),
+                    "easing",
+                    serde_json::to_value(bounce).unwrap(),
+                )],
+            )
+            .unwrap();
+        let easing = |editor: &Editor, action: &NodeId| {
+            editor
+                .document()
+                .get(action)
+                .unwrap()
+                .data
+                .easing()
+                .copied()
+        };
+        // The curve of the first selected action that has one.
+        let document = std::sync::Arc::clone(editor.document());
+        assert_eq!(
+            easing_of(&document, &[show.clone(), slide.clone()]),
+            Some(bounce)
+        );
+        assert_eq!(easing_of(&document, std::slice::from_ref(&show)), None);
+        assert_eq!(
+            eased_actions(&document, &[show.clone(), fade.clone(), slide.clone()]),
+            [fade.clone(), slide.clone()]
+        );
+        // Given to a fade and a show: only the fade has an easing.
+        editor.set_actions([fade.clone(), show.clone()]);
+        assert_eq!(editor.paste_easing(&bounce).unwrap(), 1);
+        assert_eq!(easing(&editor, &fade), Some(bounce));
+        assert_eq!(easing(&editor, &show), None);
+        assert_eq!(editor.undo_label().as_deref(), Some("Undo Paste easing"));
+        editor.undo().unwrap();
+        assert_ne!(easing(&editor, &fade), Some(bounce));
+        editor.redo().unwrap();
+        // The same curve again changes nothing, and no undo step is made.
+        editor.undo().unwrap();
+        editor.set_actions([slide.clone()]);
+        assert_eq!(editor.paste_easing(&bounce).unwrap(), 1);
+        assert_eq!(
+            editor.undo_label().as_deref(),
+            Some("Undo Set"),
+            "the slide already had it"
+        );
+        // Actions with no easing at all: none to change.
+        editor.set_actions([show.clone()]);
+        assert_eq!(editor.paste_easing(&bounce).unwrap(), 0);
     }
 
     #[test]

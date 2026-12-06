@@ -117,9 +117,17 @@ pub struct InspectorState {
     /// Milliseconds between actions added to several layers at once, and
     /// between actions spaced out one after another.
     stagger: f64,
+    /// An easing was the last thing copied, so "Paste easing" has one to
+    /// paste.
+    easing_copied: bool,
 }
 
 impl InspectorState {
+    /// Tells the inspector whether an easing is on the clipboard.
+    pub fn set_easing_copied(&mut self, copied: bool) {
+        self.easing_copied = copied;
+    }
+
     /// Whether the Fill section is open: the canvas shows the handles of a
     /// gradient while it is.
     pub fn fill_open(&self) -> bool {
@@ -188,6 +196,7 @@ impl Default for InspectorState {
             font_preview: None,
             font_picker: None,
             stagger: 100.0,
+            easing_copied: false,
         }
     }
 }
