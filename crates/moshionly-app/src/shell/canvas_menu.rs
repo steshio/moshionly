@@ -22,6 +22,7 @@ use moshionly_core::NodeType;
 
 use super::{
     InspectorTab, Shell,
+    arrange_commands::LIST_WIDTH,
     inspector::add_menu_items,
     parts::{command_entry, command_entry_blocked},
     tool_bar::tool_bar_rect,
@@ -30,7 +31,7 @@ use crate::{
     commands::{CommandId, CommandRegistry},
     editor::actions::{MenuSection, menu_for},
     theme::{Theme, icons},
-    widgets::{MenuItem, menu_at, menu_separator, submenu},
+    widgets::{MenuItem, menu_at, menu_separator, submenu, submenu_of_width},
 };
 
 /// What a right click landed on.
@@ -59,13 +60,16 @@ pub(super) enum Entry {
     /// Add action, the Animate tab's list of actions to add. It is only
     /// there while the Animate tab is the editing mode.
     AddAction,
+    /// Arrange: a further list with the commands of the Arrange menu, to
+    /// line the layers up, space them out and tidy them into a grid.
+    Arrange,
     /// A hairline between groups. Doubled ones, and those at the start or
     /// end of the list, are left out, so a group that is not shown leaves
     /// no gap.
     Separator,
 }
 
-use Entry::{AddAction, Command, Named, OneScene, Separator};
+use Entry::{AddAction, Arrange, Command, Named, OneScene, Separator};
 
 /// The menu of a right click on layers: what works on the selection.
 const LAYERS: &[Entry] = &[
@@ -85,6 +89,8 @@ const LAYERS: &[Entry] = &[
     Command(CommandId::BringForward),
     Command(CommandId::SendBackward),
     Command(CommandId::SendToBack),
+    Separator,
+    Arrange,
     Separator,
     Command(CommandId::ToggleHidden),
     Command(CommandId::ToggleLocked),
@@ -367,6 +373,7 @@ fn add_entries(ui: &mut Ui, entries: &[Entry], inputs: &Inputs<'_>, drawn: &mut 
                 command_entry_blocked(ui, *id, label, reason);
             }
             OneScene(id, label, _) => command_line(ui, *id, Some(label), inputs, drawn),
+            Arrange => arrange_entry(ui, inputs, drawn),
             AddAction => {
                 let available = !inputs.actions.is_empty();
                 let item = MenuItem::new("Add action").icon(icons::PLUS).submenu(true);
@@ -385,6 +392,55 @@ fn add_entries(ui: &mut Ui, entries: &[Entry], inputs: &Inputs<'_>, drawn: &mut 
             }
         }
     }
+}
+
+/// The groups of the Arrange list, with a hairline between them: line up
+/// across, line up down, space out, tidy up.
+const ARRANGE_GROUPS: [&[CommandId]; 4] = [
+    &[
+        CommandId::AlignLeft,
+        CommandId::AlignHorizontalCenter,
+        CommandId::AlignRight,
+    ],
+    &[
+        CommandId::AlignTop,
+        CommandId::AlignVerticalCenter,
+        CommandId::AlignBottom,
+    ],
+    &[
+        CommandId::DistributeHorizontal,
+        CommandId::DistributeVertical,
+    ],
+    &[CommandId::TidyUp],
+];
+
+/// The Arrange line, and its list of commands beside it while the pointer
+/// rests on it. The line is greyed out, saying why, when none of its
+/// commands can run.
+fn arrange_entry(ui: &mut Ui, inputs: &Inputs<'_>, drawn: &mut Drawn) {
+    let available = ARRANGE_GROUPS
+        .iter()
+        .flat_map(|group| group.iter())
+        .any(|id| inputs.registry.is_enabled(*id));
+    let item = MenuItem::new("Arrange")
+        .icon(icons::ALIGN_LEFT)
+        .submenu(true);
+    let line = ui.add_enabled(available, item);
+    let line = match inputs.registry.disabled_reason(CommandId::AlignLeft) {
+        Some(reason) if !available => line.on_disabled_hover_text(reason),
+        _ => line,
+    };
+    let rect = submenu_of_width(ui, &line, LIST_WIDTH, |ui| {
+        for (at, group) in ARRANGE_GROUPS.iter().enumerate() {
+            if at > 0 {
+                menu_separator(ui);
+            }
+            for id in *group {
+                command_line(ui, *id, None, inputs, drawn);
+            }
+        }
+    });
+    drawn.rects.extend(rect);
 }
 
 /// One line for a command.
@@ -414,6 +470,7 @@ mod tests {
             .iter()
             .flat_map(|entry| match entry {
                 Command(id) | Named(id, _) | OneScene(id, ..) => vec![*id],
+                Arrange => ARRANGE_GROUPS.concat(),
                 AddAction | Separator => Vec::new(),
             })
             .collect()
@@ -455,6 +512,15 @@ mod tests {
             "Go to main component",
             "Detach instance",
             "Rename layer",
+            "Align left",
+            "Align horizontal center",
+            "Align right",
+            "Align top",
+            "Align vertical center",
+            "Align bottom",
+            "Distribute horizontal spacing",
+            "Distribute vertical spacing",
+            "Tidy up",
         ] {
             assert!(names.contains(&wanted), "{wanted} is missing");
         }
@@ -470,6 +536,7 @@ mod tests {
         let mut registry = CommandRegistry::new();
         super::super::edit_commands::explain_edit_commands(&mut registry);
         super::super::component_commands::explain_component_commands(&mut registry);
+        super::super::arrange_commands::explain_arrange_commands(&mut registry);
         for target in EVERY_TARGET {
             for id in commands_of(entries(target)) {
                 if always_on.contains(&id) {
@@ -518,6 +585,19 @@ mod tests {
         assert!(has(LAYERS));
         assert!(!has(CANVAS));
         assert!(!has(SCENE));
+    }
+
+    #[test]
+    fn arrange_is_only_in_the_layers_menu_and_lists_every_arrange_command() {
+        let has = |entries: &[Entry]| entries.iter().any(|e| matches!(e, Arrange));
+        assert!(has(LAYERS));
+        assert!(!has(CANVAS));
+        assert!(!has(SCENE));
+        let mut listed = ARRANGE_GROUPS.concat();
+        listed.sort_by_key(|id| format!("{id:?}"));
+        let mut every = super::super::arrange_commands::ARRANGE_COMMANDS.to_vec();
+        every.sort_by_key(|id| format!("{id:?}"));
+        assert_eq!(listed, every);
     }
 
     #[test]

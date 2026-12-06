@@ -352,6 +352,14 @@ mod tests {
             describe("apply_edits", &components),
             "make component 2 nodes, detach “copy”"
         );
+        let lining_up = json!({ "operations": [
+            { "op": "align", "ids": ["a", "b", "c"], "to": "left" },
+            { "op": "distribute", "ids": ["a", "b", "c"], "axis": "vertical" },
+        ]});
+        assert_eq!(
+            describe("apply_edits", &lining_up),
+            "align 3 nodes, distribute 3 nodes"
+        );
     }
 
     #[test]

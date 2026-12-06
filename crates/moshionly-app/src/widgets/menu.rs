@@ -300,22 +300,39 @@ pub fn menu_at(
 /// the pointer rests on it or the keyboard enters it. Returns the further
 /// menu's rectangle while it is open.
 pub fn submenu(ui: &Ui, item: &Response, add_items: impl FnOnce(&mut Ui)) -> Option<Rect> {
-    let theme = Theme::of(ui);
+    submenu_of_width(ui, item, Theme::of(ui).size.menu_width, add_items)
+}
+
+/// [`submenu`] with a list `width` points wide, frame included, instead of
+/// the width of a menu. For lines with long names and shortcuts: a line is
+/// as wide as its words ask, and one wider than the list sticks out of it
+/// while the others and the hairlines stop short.
+pub fn submenu_of_width(
+    ui: &Ui,
+    item: &Response,
+    width: f32,
+    add_items: impl FnOnce(&mut Ui),
+) -> Option<Rect> {
+    let room = width - Theme::of(ui).space.xs * 2.0;
     SubMenu::new()
         .show(ui, item, |ui| {
             // A popup starts with a room 600 points wide, and a list that
             // fills it is far wider than its lines.
-            ui.set_max_width(theme.size.menu_width - theme.space.xs * 2.0);
-            menu_body(ui, add_items);
+            ui.set_max_width(room);
+            menu_body_of_width(ui, width, add_items);
         })
         .map(|shown| shown.response.rect)
 }
 
 /// Sets up the spacing shared by all menus and runs `add_items`.
 pub(crate) fn menu_body(ui: &mut Ui, add_items: impl FnOnce(&mut Ui)) {
-    let theme = Theme::of(ui);
+    menu_body_of_width(ui, Theme::of(ui).size.menu_width, add_items);
+}
+
+/// [`menu_body`] for a menu `width` points wide, frame included.
+fn menu_body_of_width(ui: &mut Ui, width: f32, add_items: impl FnOnce(&mut Ui)) {
     ui.spacing_mut().item_spacing = Vec2::new(0.0, 1.0);
-    ui.set_min_width(theme.size.menu_width - theme.space.xs * 2.0);
+    ui.set_min_width(width - Theme::of(ui).space.xs * 2.0);
     add_items(ui);
 }
 

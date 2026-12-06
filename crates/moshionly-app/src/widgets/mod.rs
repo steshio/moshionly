@@ -27,6 +27,7 @@ pub use empty_state::empty_state;
 pub use list_row::{ListRow, ListRowResponse, row_toggle};
 pub use menu::{
     Dropdown, MenuItem, context_menu, menu_at, menu_heading, menu_separator, popup_frame, submenu,
+    submenu_of_width,
 };
 pub use modal::{ModalFrame, ModalFrameResponse, modal_footer};
 pub use numeric::{NumericField, NumericResponse};

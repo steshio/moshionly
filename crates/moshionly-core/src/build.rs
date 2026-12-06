@@ -6,12 +6,14 @@
 //! [`Document::apply`]), so that the change is validated and can be undone
 //! like any other.
 
+mod arrange;
 mod component;
 
 use std::collections::{HashMap, HashSet};
 
 use serde_json::{Map, Value, json};
 
+pub use arrange::{Align, Arrange, Axis, align, check_arrange, distribute, tidy_up};
 pub(crate) use component::detach_instances_of;
 pub use component::{
     DetachLoss, add_instance, detach, detach_losses, instances_follow_mains, make_component,
@@ -63,6 +65,22 @@ pub enum BuildError {
     /// No ids were passed in.
     #[error("no nodes were given, so there is nothing to do")]
     Empty,
+    /// The layers to line up cannot move: they are locked, or inside a
+    /// locked group. The text says which, as a clause that starts a
+    /// sentence: `rect "a" is locked`, or `rect "a" is inside the locked
+    /// group "g"`.
+    #[error("{0}, so nothing can be moved")]
+    Locked(String),
+    /// Fewer layers can move than lining them up needs.
+    #[error("{action} needs at least {needed} layers that can move, and only {found} can")]
+    TooFew {
+        /// What was asked, as a gerund: "distributing".
+        action: &'static str,
+        /// How many layers it needs.
+        needed: usize,
+        /// How many of those given can move.
+        found: usize,
+    },
     /// The nodes passed in are spread over several scenes.
     #[error("the nodes are in different scenes; pick nodes from one scene")]
     DifferentArtboards,

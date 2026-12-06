@@ -189,7 +189,8 @@ pub fn edge_line(ui: &Ui, rect: Rect, edge: Edge) {
 }
 
 /// One menu line for a command, with its icon and shortcut, greyed out when
-/// the command is disabled, with the reason when the pointer rests on it.
+/// the command is disabled, with the reason when the pointer rests on it,
+/// or the command's hint (see [`CommandRegistry::hint`]) while it can run.
 /// `checked` makes it a checkable item. Returns true when it was clicked.
 pub fn command_item(
     ui: &mut Ui,
@@ -225,9 +226,10 @@ pub fn command_entry(
 ) -> Response {
     let label = label.unwrap_or_else(|| commands.label(id));
     let response = command_line(ui, id, label, checked, danger, commands.is_enabled(id));
-    match commands.disabled_reason(id) {
-        Some(reason) => response.on_disabled_hover_text(reason),
-        None => response,
+    match (commands.disabled_reason(id), commands.hint(id)) {
+        (Some(reason), _) => response.on_disabled_hover_text(reason),
+        (None, Some(hint)) if commands.is_enabled(id) => response.on_hover_text(hint),
+        _ => response,
     }
 }
 

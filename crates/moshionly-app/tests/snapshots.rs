@@ -1539,6 +1539,15 @@ fn home_card_menu() {
 /// The demo in a window of `size` that takes clicks and keys, as a
 /// person's would, and renders in `variant`.
 fn interactive(size: egui::Vec2, variant: Variant) -> egui_kittest::Harness<'static, Shell> {
+    interactive_with(size, variant, demo_shell())
+}
+
+/// [`interactive`] on `shell`.
+fn interactive_with(
+    size: egui::Vec2,
+    variant: Variant,
+    shell: Shell,
+) -> egui_kittest::Harness<'static, Shell> {
     let mut harness = egui_kittest::Harness::builder()
         .with_size(size)
         .with_pixels_per_point(variant.pixels_per_point)
@@ -1554,7 +1563,7 @@ fn interactive(size: egui::Vec2, variant: Variant) -> egui_kittest::Harness<'sta
             |ui, shell: &mut Shell| {
                 shell.show(ui);
             },
-            demo_shell(),
+            shell,
         );
     harness.run();
     harness
@@ -1823,4 +1832,197 @@ fn canvas_menu_several_scenes() {
             "Select one scene to export.",
         ]
     });
+}
+
+/// The Design tab with the row of align buttons at the top, for three layers
+/// of the card, in the whole docked window at the default width of the
+/// right panel and at its narrowest.
+///
+/// Pictures: `design-align-row-{default,min}-<variant>.png`.
+#[test]
+fn design_align_row() {
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1440.0, 900.0);
+    for variant in Variant::ALL {
+        for (name, narrow) in [("default", false), ("min", true)] {
+            let mut shell = demo_shell();
+            shell.editor_mut().selection.set(
+                ["title", "raised", "dot"]
+                    .map(moshionly_core::NodeId::from)
+                    .to_vec(),
+            );
+            let (path, image) = snapshot(
+                &format!("design-align-row-{name}"),
+                size,
+                variant,
+                move |ui| {
+                    if narrow {
+                        shell.panels_mut().right = Theme::of(ui).size.panel_min;
+                    }
+                    shell.show(ui);
+                },
+            );
+            assert_rendered(&image, size, variant);
+            println!("wrote {}", path.display());
+        }
+    }
+}
+
+/// The menu behind the row's last button with one layer selected: what
+/// spaces layers out is greyed out, and the pointer rests on a line that
+/// says why.
+#[test]
+fn design_align_more_menu() {
+    use egui_kittest::kittest::Queryable as _;
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1440.0, 900.0);
+    for variant in Variant::ALL {
+        let mut shell = demo_shell();
+        shell
+            .editor_mut()
+            .selection
+            .select(moshionly_core::NodeId::from("dot"));
+        let mut harness = interactive_with(size, variant, shell);
+        harness.get_by_label("Space out and tidy up").click();
+        harness.run_steps(8);
+        let line = harness
+            .get_by_label("Distribute vertical spacing")
+            .rect()
+            .center();
+        harness.hover_at(line);
+        harness.run_steps(40);
+        let labels = [
+            "Align left",
+            "Space out and tidy up",
+            "Tidy up",
+            "Select three or more layers to space out.",
+        ];
+        let mut area: Option<egui::Rect> = None;
+        for label in labels {
+            for node in harness.get_all_by_label(label) {
+                let rect = node.rect();
+                area = Some(area.map_or(rect, |sum| sum.union(rect)));
+            }
+        }
+        let area = area.expect("the menu has lines").expand(40.0);
+        let image = harness.render().expect("render snapshot");
+        assert_rendered(&image, size, variant);
+        let ppp = variant.pixels_per_point;
+        let crop = image::imageops::crop_imm(
+            &image,
+            (area.left().max(0.0) * ppp) as u32,
+            (area.top().max(0.0) * ppp) as u32,
+            (area.width().min(size.x - area.left().max(0.0)) * ppp) as u32,
+            (area.height().min(size.y - area.top().max(0.0)) * ppp) as u32,
+        )
+        .to_image();
+        let path = common::output_dir().join(format!("design-align-more-{}.png", variant.suffix()));
+        crop.save(&path).expect("write snapshot");
+        println!("wrote {}", path.display());
+    }
+}
+
+/// The menu of a right click on layers with its Arrange list open, three
+/// layers of the card selected, the pointer on a line that says what it
+/// does.
+#[test]
+fn canvas_menu_arrange() {
+    use egui_kittest::kittest::Queryable as _;
+    canvas_menu_picture("canvas-menu-arrange", |harness| {
+        harness.state_mut().editor_mut().selection.set(
+            ["title", "raised", "dot"]
+                .map(moshionly_core::NodeId::from)
+                .to_vec(),
+        );
+        harness.run_steps(4);
+        let on_title = on_screen(harness, egui::pos2(300.0, 425.0));
+        right_click_at(harness, on_title);
+        let arrange = harness.get_by_label("Arrange").rect().center();
+        harness.hover_at(arrange);
+        harness.run_steps(12);
+        // The line in the menu, not the button of the same name in the tab.
+        let line = harness
+            .get_all_by_label("Distribute horizontal spacing")
+            .next()
+            .expect("the list is open")
+            .rect()
+            .center();
+        harness.hover_at(line);
+        harness.run_steps(40);
+        vec![
+            "Cut",
+            "Rename layer",
+            "Tidy up",
+            "Make the gaps between the layers equal, from left to right. The outer two stay put.",
+        ]
+    });
+}
+
+/// The main menu on its Arrange page, three layers of the card selected,
+/// the pointer on the longest line: the lines of the page are as wide as
+/// each other, so the hover colour and the column of shortcuts end at the
+/// same edge.
+#[test]
+fn main_menu_arrange() {
+    use egui_kittest::kittest::Queryable as _;
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1440.0, 900.0);
+    for variant in Variant::ALL {
+        let mut shell = demo_shell();
+        shell.editor_mut().selection.set(
+            ["title", "raised", "dot"]
+                .map(moshionly_core::NodeId::from)
+                .to_vec(),
+        );
+        let mut harness = interactive_with(size, variant, shell);
+        harness.get_by_label_contains("Main menu:").click();
+        harness.run_steps(6);
+        let arrange = harness.get_by_label("Arrange").rect().center();
+        harness.hover_at(arrange);
+        harness.run_steps(6);
+        // The line in the menu, not the button of the same name in the tab.
+        let nearest = |harness: &egui_kittest::Harness<'_, Shell>, label: &str| {
+            harness
+                .get_all_by_label(label)
+                .min_by(|a, b| {
+                    let distance =
+                        |node: &egui_kittest::Node<'_>| node.rect().center().distance(arrange);
+                    distance(a).total_cmp(&distance(b))
+                })
+                .unwrap_or_else(|| panic!("no line called {label}"))
+                .rect()
+        };
+        // The pointer rests on the line for a moment, not long enough for
+        // its tooltip, which would cover the lines under it.
+        let line = nearest(&harness, "Distribute horizontal spacing").center();
+        harness.hover_at(line);
+        harness.run_steps(6);
+        let mut area = nearest(&harness, "File")
+            .union(nearest(&harness, "Tools"))
+            .union(nearest(&harness, "Align left"))
+            .union(nearest(&harness, "Tidy up"))
+            .expand(28.0);
+        // The menu is as tall as its longest page.
+        area.max.y += 160.0;
+        let image = harness.render().expect("render snapshot");
+        assert_rendered(&image, size, variant);
+        let ppp = variant.pixels_per_point;
+        let crop = image::imageops::crop_imm(
+            &image,
+            (area.left().max(0.0) * ppp) as u32,
+            (area.top().max(0.0) * ppp) as u32,
+            (area.width().min(size.x - area.left().max(0.0)) * ppp) as u32,
+            (area.height().min(size.y - area.top().max(0.0)) * ppp) as u32,
+        )
+        .to_image();
+        let path = common::output_dir().join(format!("main-menu-arrange-{}.png", variant.suffix()));
+        crop.save(&path).expect("write snapshot");
+        println!("wrote {}", path.display());
+    }
 }
