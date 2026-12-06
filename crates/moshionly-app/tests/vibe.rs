@@ -1140,6 +1140,13 @@ fn a_message_held_back_goes_when_the_answer_ends_while_another_tab_shows() {
             .map(|queued| queued.text.clone())
     };
     assert_eq!(held(&harness).as_deref(), Some("Then bounce"));
+    // The first request leaves on another thread: give a busy computer time.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while provider.requests().is_empty() {
+        assert!(Instant::now() < deadline, "the first message never went");
+        harness.step();
+        std::thread::sleep(Duration::from_millis(2));
+    }
     assert_eq!(provider.requests().len(), 1);
 
     // The person goes to watch the design while the answer comes.

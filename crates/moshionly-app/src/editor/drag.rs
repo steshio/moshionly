@@ -199,6 +199,8 @@ impl Editor {
         let (summary, inside) = match handle {
             Handle::Resize(_) => ("Resize", true),
             Handle::Rotate(_) => ("Rotate", false),
+            // A gradient's point is dragged by `begin_gradient_drag`.
+            Handle::Gradient(_) => return None,
         };
         if !self.begin_drag_gesture(summary, inside) {
             return None;
@@ -224,6 +226,7 @@ impl Editor {
                     pivot: Pos2::new(pivot.center.x as f32, pivot.center.y as f32),
                 })
             }
+            Handle::Gradient(_) => None,
         };
         if drag.is_none() {
             self.commit_gesture();

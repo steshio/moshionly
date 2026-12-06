@@ -40,6 +40,7 @@
 //! - [`inspect`]: reading properties across a selection, mixed or not.
 //! - [`effects`]: a layer's shadow, blur, glow, grain and directional
 //!   blur, added, changed and removed layer by layer.
+//! - [`gradient`]: a gradient's stops, direction and handles.
 
 pub mod actions;
 pub mod assets;
@@ -50,6 +51,7 @@ pub mod create;
 pub mod describe;
 pub mod drag;
 pub mod effects;
+pub mod gradient;
 pub mod inspect;
 pub mod media;
 pub mod motion;

@@ -13,6 +13,7 @@ use crate::{
         Pick,
         create::{CreateDrag, CreateError, click_origin, tool_type},
         drag::Drag,
+        gradient::GradientDrag,
         inspect::{artboard_of, text_of},
         motion::MoveDrag,
         pen::{Pen, PenPress},
@@ -20,7 +21,7 @@ use crate::{
     },
     key::Key,
     theme::Theme,
-    viewport::{Artboard, Overlays, Viewport, ViewportEvent},
+    viewport::{Artboard, Handle, Overlays, Viewport, ViewportEvent},
     widgets::Toast,
 };
 
@@ -41,6 +42,8 @@ pub(super) enum CanvasDrag {
         /// What was selected before, kept when Shift is held.
         base: Vec<NodeId>,
     },
+    /// Moving a point of the gradient being edited.
+    Gradient(GradientDrag),
     /// Drawing a new layer with a drawing tool.
     Create(CreateDrag),
     /// Pulling out the handles of the pen's newest anchor.
@@ -223,6 +226,12 @@ impl Shell {
                 .collect();
         } else {
             overlays.selection = self.editor.selection_box();
+            // The handles of a gradient show while its Fill section does,
+            // and the inspector is on screen to show it: the Animate tab
+            // is the other branch, and Vibe takes the panel's place.
+            if self.inspector.fill_open() && !self.is_vibe_showing() {
+                overlays.gradient = self.editor.gradient_handles();
+            }
         }
         if let Some(hover) = self.editor.hover.clone()
             && !self.editor.selection.contains(&hover)
@@ -309,6 +318,15 @@ impl Shell {
             }
             ViewportEvent::DragStarted { world, modifiers } => {
                 self.start_drag(world, modifiers, zoom);
+            }
+            ViewportEvent::HandleDragStarted {
+                handle: Handle::Gradient(handle),
+                ..
+            } => {
+                self.drag = self
+                    .editor
+                    .begin_gradient_drag(handle)
+                    .map(CanvasDrag::Gradient);
             }
             ViewportEvent::HandleDragStarted { handle, world, .. } => {
                 self.drag = self
@@ -755,6 +773,14 @@ impl Shell {
                     }
                 }
             }
+            Some(CanvasDrag::Gradient(drag)) => {
+                let drag = drag.clone();
+                if let Err(error) = self.editor.drag_gradient(&drag, world, modifiers.shift) {
+                    self.toasts.push(Toast::error(error.problem.message));
+                    let _ = self.editor.cancel_gesture();
+                    self.drag = None;
+                }
+            }
             Some(CanvasDrag::Animate(drag)) => {
                 let drag = drag.clone();
                 if let Err(error) = self.editor.drag_animate_move(&drag, world, modifiers) {
@@ -786,6 +812,7 @@ impl Shell {
     pub(super) fn end_canvas_drag(&mut self) {
         match self.drag.take() {
             Some(CanvasDrag::Selection(_)) => self.editor.end_drag(),
+            Some(CanvasDrag::Gradient(_)) => self.editor.end_gradient_drag(),
             Some(CanvasDrag::Animate(drag)) => self.editor.end_animate_move(&drag),
             Some(CanvasDrag::Create(drag)) => {
                 if drag.text {
@@ -807,6 +834,7 @@ impl Shell {
     fn stop_drag(&mut self) {
         match self.drag.take() {
             Some(CanvasDrag::Selection(_)) => self.editor.end_drag(),
+            Some(CanvasDrag::Gradient(_)) => self.editor.end_gradient_drag(),
             Some(CanvasDrag::Animate(drag)) => self.editor.end_animate_move(&drag),
             _ => {}
         }

@@ -829,11 +829,16 @@ impl Shell {
     }
 
     /// Whether the canvas holds an undo step open: a drag of the selection,
-    /// a layer being drawn, or text being added.
+    /// of a gradient's handle, a layer being drawn, or text being added.
     fn canvas_gesture(&self) -> bool {
         matches!(
             self.drag,
-            Some(CanvasDrag::Selection(_) | CanvasDrag::Create(_) | CanvasDrag::Animate(_))
+            Some(
+                CanvasDrag::Selection(_)
+                    | CanvasDrag::Gradient(_)
+                    | CanvasDrag::Create(_)
+                    | CanvasDrag::Animate(_)
+            )
         ) || self
             .text_edit
             .as_ref()

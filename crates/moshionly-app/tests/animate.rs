@@ -474,6 +474,122 @@ fn a_resize_shows_the_size_it_keeps_until_one_is_typed() {
     assert!(harness.query_by_label("Design value").is_some());
 }
 
+/// The editor on a box with a fill action whose From and To are both
+/// gradients, the action selected in the Animate tab.
+fn on_a_fill_action() -> Harness<'static, Shell> {
+    let document = moshionly_core::io::parse(
+        r##"{"format":"moshionly","version":4,"name":"T","nodes":[
+        {"id":"ab","parent":null,"index":"a0","type":"artboard","width":600,"height":400,"duration":2000},
+        {"id":"box","parent":"ab","index":"a0","type":"rect","x":100,"y":100,"width":300,"height":200,"fill":"#FF0000"},
+        {"id":"tint","parent":"ab","index":"a0","type":"fill","target":"box","start":0,"end":1000,
+         "from":{"type":"linear_gradient","stops":[{"offset":0,"color":"#FF0000"},{"offset":1,"color":"#0000FF"}]},
+         "to":{"type":"linear_gradient","start":[0,0.5],"end":[1,0.5],"stops":[{"offset":0,"color":"#00FF00"},{"offset":1,"color":"#FFFF00"}]}}
+        ]}"##,
+    )
+    .unwrap();
+    let mut harness = harness_on(SessionHandle::from_document(document));
+    {
+        let shell = harness.state_mut();
+        shell.editor_mut().selection.select(NodeId::from("box"));
+        shell.editor_mut().set_actions([NodeId::from("tint")]);
+        shell.inspector_mut().tab = InspectorTab::Animate;
+    }
+    harness.run();
+    harness.run();
+    harness
+}
+
+/// The `from` or `to` of the fill action, as the document has it.
+fn tint_value(harness: &Harness<'_, Shell>, end: &str) -> serde_json::Value {
+    let document = harness.state().editor().document();
+    document.get(&NodeId::from("tint")).unwrap().to_value()[end].clone()
+}
+
+#[test]
+fn a_fill_actions_from_and_to_are_edited_like_the_design_tabs_fill() {
+    let mut harness = on_a_fill_action();
+    // Each end has the rows of a gradient: a kind, a bar, a direction and its
+    // stops.
+    assert_eq!(harness.get_all_by_label("Gradient bar").count(), 2);
+    assert!(
+        harness
+            .query_by_label("From fill paint: Linear gradient")
+            .is_some()
+    );
+    assert!(
+        harness
+            .query_by_label("To fill paint: Linear gradient")
+            .is_some()
+    );
+    assert_eq!(
+        tint_value(&harness, "to")["stops"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+
+    // A stop added to the end changes only the end, as one step.
+    // (Clicked through accessibility: the panel is longer than the window.)
+    harness
+        .get_all_by_label("Add stop")
+        .nth(1)
+        .unwrap()
+        .click_accesskit();
+    harness.run();
+    assert_eq!(
+        tint_value(&harness, "to")["stops"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+    assert_eq!(
+        tint_value(&harness, "from")["stops"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(
+        harness.state().editor().undo_label().as_deref(),
+        Some("Undo Add gradient stop")
+    );
+
+    // Its direction is typed, in the field of its own.
+    let angle = harness.get_all_by_label("Gradient angle").nth(1).unwrap();
+    assert_eq!(angle.accesskit_node().numeric_value(), Some(0.0));
+    angle.click_accesskit();
+    harness.run();
+    harness
+        .get_all_by_label("Gradient angle")
+        .nth(1)
+        .unwrap()
+        .type_text("90");
+    harness.run();
+    harness.key_press(Key::Enter);
+    harness.run();
+    // Top to bottom is what a gradient is when its start and end are left out.
+    let to = tint_value(&harness, "to");
+    assert!(to.get("start").is_none() && to.get("end").is_none(), "{to}");
+    assert_eq!(to["type"], "linear_gradient");
+    assert!(
+        tint_value(&harness, "from").get("start").is_none(),
+        "From is as it was"
+    );
+
+    // The kind changes at one end and the other keeps its own.
+    harness
+        .get_by_label("To fill paint: Linear gradient")
+        .click_accesskit();
+    harness.run();
+    harness.get_by_label("Radial gradient").click_accesskit();
+    harness.run();
+    assert_eq!(tint_value(&harness, "to")["type"], "radial_gradient");
+    assert_eq!(tint_value(&harness, "to")["rotation"], 90.0);
+    assert_eq!(tint_value(&harness, "from")["type"], "linear_gradient");
+}
+
 #[test]
 fn the_timeline_context_menu_works_on_the_selected_actions() {
     let mut harness = demo();
