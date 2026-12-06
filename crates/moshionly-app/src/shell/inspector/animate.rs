@@ -23,7 +23,7 @@ use crate::{
     widgets::{
         IconButton, ListRow, MenuItem, NumericField, TextButton, divider, empty_state,
         menu_heading, menu_separator, numeric::format_value, padded, popup_frame, property_row,
-        section_header,
+        quiet_ink, section_header,
     },
 };
 
@@ -243,7 +243,7 @@ fn action_list(
                 ui.label(
                     RichText::new(time_span(start, end))
                         .font(theme.small())
-                        .color(theme.color.text_secondary),
+                        .color(quiet_ink(theme, selected, theme.color.text_secondary)),
                 );
             });
         if row.response.clicked() {

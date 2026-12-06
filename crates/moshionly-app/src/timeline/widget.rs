@@ -869,13 +869,23 @@ fn group_label(
         if group.folder {
             return;
         }
-        hide_clicked = row_toggle(ui, &mut hidden, icons::EYE_SLASH, icons::EYE, hovered);
+        // A layer's row is not drawn on the selection grey here, only under
+        // the faint band, so its toggles keep their ordinary colours.
+        hide_clicked = row_toggle(
+            ui,
+            &mut hidden,
+            icons::EYE_SLASH,
+            icons::EYE,
+            hovered,
+            false,
+        );
         lock_clicked = row_toggle(
             ui,
             &mut locked,
             icons::LOCK_SIMPLE,
             icons::LOCK_SIMPLE_OPEN,
             hovered,
+            false,
         );
     });
     let key = || group.key.clone();

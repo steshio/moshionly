@@ -20,7 +20,7 @@ use crate::{
     theme::{Theme, Tone, icons},
     widgets::{
         IconButton, ListRow, MenuItem, TextField, context_menu, control_row, empty_state,
-        menu_heading, menu_separator, padded, row_toggle, search_field, tabs,
+        menu_heading, menu_separator, padded, quiet_ink, row_toggle, search_field, tabs,
     },
 };
 
@@ -174,7 +174,14 @@ pub(super) fn layers_panel(ui: &mut Ui, panel: &mut LayersPanel<'_>) -> LayersOu
                 let is_artboard = row.node_type == NodeType::Artboard;
                 let shown = list_row.show(ui, |ui, hovered| {
                     if !is_artboard {
-                        row_toggle(ui, &mut hidden, icons::EYE_SLASH, icons::EYE, hovered);
+                        row_toggle(
+                            ui,
+                            &mut hidden,
+                            icons::EYE_SLASH,
+                            icons::EYE,
+                            hovered,
+                            selected,
+                        );
                     }
                     row_toggle(
                         ui,
@@ -182,6 +189,7 @@ pub(super) fn layers_panel(ui: &mut Ui, panel: &mut LayersPanel<'_>) -> LayersOu
                         icons::LOCK_SIMPLE,
                         icons::LOCK_SIMPLE_OPEN,
                         hovered,
+                        selected,
                     );
                 });
                 if panel.reveal == Some(&row.id) {
@@ -459,10 +467,12 @@ fn components_list(ui: &mut Ui, panel: &mut LayersPanel<'_>, out: &mut LayersOut
                 }
                 let count = instance_count(entry.instances);
                 let mut show = false;
+                let selected = panel.editor.selection.contains(&entry.id);
+                let count_ink = quiet_ink(theme, selected, theme.color.text_tertiary);
                 let shown = ListRow::new(&entry.name)
                     .icon(icons::DIAMONDS_FOUR)
                     .tint(Some(violet))
-                    .selected(panel.editor.selection.contains(&entry.id))
+                    .selected(selected)
                     .id_salt(format!("component {}", entry.id))
                     .show(ui, |ui, hovered| {
                         if hovered {
@@ -474,11 +484,7 @@ fn components_list(ui: &mut Ui, panel: &mut LayersPanel<'_>, out: &mut LayersOut
                                 )
                                 .clicked();
                         }
-                        ui.label(
-                            RichText::new(&count)
-                                .font(theme.small())
-                                .color(theme.color.text_tertiary),
-                        );
+                        ui.label(RichText::new(&count).font(theme.small()).color(count_ink));
                     });
                 let response = shown
                     .response

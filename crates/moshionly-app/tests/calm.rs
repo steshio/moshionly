@@ -4,14 +4,14 @@
 
 mod painted;
 
-use egui::{Pos2, Rect, pos2, vec2};
+use egui::{Key, Modifiers, Pos2, Rect, pos2, vec2};
 use egui_kittest::{Harness, kittest::Queryable as _};
 use moshionly_agent::SessionHandle;
 use moshionly_app::{
     settings::Settings,
     shell::{InspectorTab, Shell, ShellLayout},
     theme::{self, Theme, icons},
-    widgets::{Grow, IconButton, ListRow, Slider, Toast, Toasts, splitter, tabs},
+    widgets::{Grow, IconButton, ListRow, Slider, Toast, Toasts, row_toggle, splitter, tabs},
 };
 use moshionly_core::NodeId;
 use moshionly_render::{AssetLoader, FontLibrary, Renderer};
@@ -219,6 +219,98 @@ fn the_name_of_a_hidden_row_that_is_selected_stays_readable() {
                 .iter()
                 .any(|p| p.fill == c.selected_muted),
             "no muted selection fill, dark={dark}"
+        );
+    }
+}
+
+#[test]
+fn the_lock_on_a_selected_row_is_drawn_in_the_text_colour() {
+    for (egui_theme, theme) in themes() {
+        let harness = drawing(egui_theme, |ui| {
+            for selected in [true, false] {
+                ListRow::new(if selected { "Chosen" } else { "Plain" })
+                    .selected(selected)
+                    .show(ui, |ui, hovered| {
+                        let mut locked = true;
+                        row_toggle(
+                            ui,
+                            &mut locked,
+                            icons::LOCK_SIMPLE,
+                            icons::LOCK_SIMPLE_OPEN,
+                            hovered,
+                            selected,
+                        );
+                    });
+            }
+        });
+        let mut locks: Vec<_> = painted_text(harness.output())
+            .into_iter()
+            .filter(|t| t.text == icons::LOCK_SIMPLE)
+            .collect();
+        assert_eq!(locks.len(), 2, "a lock on each row, dark={}", theme.dark);
+        locks.sort_by(|a, b| a.pos.y.total_cmp(&b.pos.y));
+        // On the selection grey the lock is full strength; on a plain row it
+        // keeps its quieter colour.
+        assert_eq!(locks[0].color, theme.color.text, "dark={}", theme.dark);
+        assert_eq!(
+            locks[1].color, theme.color.text_secondary,
+            "dark={}",
+            theme.dark
+        );
+    }
+}
+
+#[test]
+fn the_time_of_a_selected_action_is_drawn_in_the_text_colour() {
+    for (egui_theme, theme) in themes() {
+        let mut harness = editor_with_an_action(egui_theme);
+        let c = &theme.color;
+        // The title's letter-by-letter action runs from 0.5 to 1.5 seconds.
+        assert_eq!(
+            ink_of(harness.output(), "0.5 – 1.5 s"),
+            c.text,
+            "selected, dark={}",
+            theme.dark
+        );
+        // Not selected, it is back to the quieter colour.
+        harness
+            .state_mut()
+            .editor_mut()
+            .set_actions(Vec::<NodeId>::new());
+        harness.run();
+        assert_eq!(
+            ink_of(harness.output(), "0.5 – 1.5 s"),
+            c.text_secondary,
+            "not selected, dark={}",
+            theme.dark
+        );
+    }
+}
+
+#[test]
+fn the_count_on_a_selected_component_row_is_drawn_in_the_text_colour() {
+    for (egui_theme, theme) in themes() {
+        // The demo's card becomes a component (⌥⌘K), and the panel shows
+        // the components.
+        let mut harness = editor_with(egui_theme, "card");
+        harness.key_press_modifiers(Modifiers::COMMAND | Modifiers::ALT, Key::K);
+        harness.run();
+        harness.get_by_label("Components").click();
+        harness.run();
+        let c = &theme.color;
+        assert_eq!(
+            ink_of(harness.output(), "No instances"),
+            c.text,
+            "selected, dark={}",
+            theme.dark
+        );
+        harness.key_press(Key::Escape);
+        harness.run();
+        assert_eq!(
+            ink_of(harness.output(), "No instances"),
+            c.text_tertiary,
+            "not selected, dark={}",
+            theme.dark
         );
     }
 }

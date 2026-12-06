@@ -128,13 +128,14 @@ fn controls_gallery(ui: &mut egui::Ui) {
         .show(ui, |ui, hovered| {
             let mut locked = true;
             let mut hidden = false;
-            row_toggle(ui, &mut hidden, icons::EYE_SLASH, icons::EYE, hovered);
+            row_toggle(ui, &mut hidden, icons::EYE_SLASH, icons::EYE, hovered, true);
             row_toggle(
                 ui,
                 &mut locked,
                 icons::LOCK_SIMPLE,
                 icons::LOCK_SIMPLE_OPEN,
                 hovered,
+                true,
             );
         });
     ListRow::new("Title with a long name that will not fit")

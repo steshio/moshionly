@@ -365,6 +365,15 @@ mod tests {
                 "hidden and selected, dark={}",
                 theme.dark
             );
+            // The secondary text colour is not used for words on `selected`:
+            // a selected row draws its times, counts and locks in `text`
+            // (`widgets::quiet_ink`). This is the floor, for the icons that
+            // are drawn in `text_secondary` there on hover, which need 3:1.
+            assert!(
+                contrast(c.text_secondary, c.selected) >= 3.5,
+                "secondary on selected, dark={}",
+                theme.dark
+            );
             // Text on every selected fill keeps the contrast the old pale
             // blue gave it, and the icons beside it are drawn in `text`.
             for (name, fill) in [

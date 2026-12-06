@@ -261,9 +261,24 @@ impl<'a> ListRow<'a> {
     }
 }
 
+/// The colour for a part of a row that sits quieter than its name: a time,
+/// a count, a lock. `quiet` is what it is drawn in on an ordinary row. On a
+/// selected row the grey is too strong for the quiet colours to stay
+/// readable (the secondary text colour reaches only about 3.6 to 1 on it,
+/// where the app asks 4.5 for text), so there it is the full text colour.
+pub fn quiet_ink(theme: &Theme, row_selected: bool, quiet: Color32) -> Color32 {
+    if row_selected {
+        theme.color.text
+    } else {
+        quiet
+    }
+}
+
 /// A trailing toggle for a [`ListRow`]: a small icon that is always visible
 /// while `value` is true (the layer is hidden or locked) and otherwise only
-/// while the row is hovered.
+/// while the row is hovered. `row_selected` says the row is drawn on the
+/// selection grey, where the icon is drawn one step stronger so it stays
+/// readable.
 ///
 /// Returns true when the value was flipped this frame.
 pub fn row_toggle(
@@ -272,6 +287,7 @@ pub fn row_toggle(
     icon_on: &str,
     icon_off: &str,
     row_hovered: bool,
+    row_selected: bool,
 ) -> bool {
     let theme = Theme::of(ui);
     let c = &theme.color;
@@ -281,6 +297,8 @@ pub fn row_toggle(
         let ink = if response.hovered() {
             c.text
         } else if *value {
+            quiet_ink(theme, row_selected, c.text_secondary)
+        } else if row_selected {
             c.text_secondary
         } else {
             c.text_tertiary

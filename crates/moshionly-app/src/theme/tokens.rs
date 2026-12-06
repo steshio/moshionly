@@ -118,7 +118,9 @@ pub struct Palette {
     pub focus_ring: Color32,
     /// A selected list row (layers, the timeline's labels), and a toggle
     /// that is on. Neutral grey, clearly stronger than the hover fill
-    /// ([`Self::well`]), with text on it at full strength.
+    /// ([`Self::well`]), with text on it at full strength: the secondary
+    /// text colour reaches only about 3.6 to 1 on it, so a selected row
+    /// draws its quieter parts in `text` too (`widgets::quiet_ink`).
     pub selected: Color32,
     /// A selected row whose layer is hidden: still selected, not on the
     /// canvas. Weaker than [`Self::selected`].
