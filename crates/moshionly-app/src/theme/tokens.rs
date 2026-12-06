@@ -409,7 +409,7 @@ pub(super) const LIGHT_PALETTE: Palette = Palette {
     selected: rgb(0xD8D8DE),
     selected_muted: rgb(0xE0E0E6),
     selected_within: rgb(0xE8E8EC),
-    selected_band: rgba(0x1C1C20, 18),
+    selected_band: rgba(0x202020, 16),
     timeline_bar: rgb(0xE4E4E8),
     timeline_bar_selected: rgb(0xD4D4DA),
     timeline_bar_border: rgb(0xC8C8D0),

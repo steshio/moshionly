@@ -1,10 +1,12 @@
 //! Drives the timeline the way a user would, without a window.
 
+mod painted;
+
 use egui::{Event, Pos2, Vec2, pos2, vec2};
 use egui_kittest::{Harness, kittest::Queryable as _};
 use moshionly_app::{
     key::Key,
-    theme::{self, Tone},
+    theme::{self, Theme, Tone},
     timeline::{Bar, Group, Repeats, Timeline, TimelineEvent, TimelineLayout, TimelineState},
 };
 
@@ -424,6 +426,50 @@ fn a_rubber_band_selects_the_bars_it_touches() {
             .events
             .contains(&TimelineEvent::EditFinished)
     );
+}
+
+#[test]
+fn the_rubber_band_is_grey_while_it_is_dragged() {
+    // These tests draw in the dark theme, which a window with no word from
+    // the system gets.
+    let mut harness = harness();
+    let layout = harness.state().layout();
+    let from = pos2(layout.scale.x(1700.0), layout.row_rect(1).center().y);
+    let to = pos2(layout.scale.x(300.0), layout.row_rect(4).center().y);
+    harness.hover_at(from);
+    harness.drag_at(from);
+    harness.hover_at(from + (to - from) / 2.0);
+    harness.hover_at(to);
+    harness.run();
+    let c = &Theme::dark().color;
+    let band = painted::painted_rects(harness.output())
+        .into_iter()
+        .find(|p| p.fill == c.selected_band && p.rect.width() < layout.tracks.width() - 1.0)
+        .expect("the rubber band is drawn");
+    assert_eq!(band.stroke.color, c.text_secondary);
+    assert!(
+        painted::painted_rects(harness.output())
+            .iter()
+            .all(|p| p.fill != c.marquee_fill),
+        "the canvas's blue band is not used here"
+    );
+}
+
+#[test]
+fn hovering_a_bar_darkens_its_outline_and_does_not_turn_it_blue() {
+    let mut harness = harness();
+    let bar = harness.state().layout().bar_rect(2, 200.0, 1100.0);
+    harness.hover_at(bar.center());
+    harness.run();
+    let c = &Theme::dark().color;
+    let outline = painted::painted_rects(harness.output())
+        .into_iter()
+        .find(|p| (p.rect.min - bar.min).length() < 1.0 && (p.rect.max - bar.max).length() < 1.0)
+        .expect("the bar is drawn")
+        .stroke
+        .color;
+    assert_eq!(outline, c.text_tertiary);
+    assert!(!painted::is_blue(outline));
 }
 
 #[test]

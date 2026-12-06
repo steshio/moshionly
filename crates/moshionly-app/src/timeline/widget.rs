@@ -108,7 +108,8 @@ impl<'a> Timeline<'a> {
         self
     }
 
-    /// The layer that is selected in the rest of the app; its row is tinted.
+    /// The layer that is selected in the rest of the app; its row has a
+    /// faint grey band.
     pub fn selected_group(mut self, key: Option<&'a Key>) -> Self {
         self.selected_group = key;
         self
@@ -285,7 +286,7 @@ impl<'a> Timeline<'a> {
                     }
                     let group = &groups[g];
                     if selected_group == Some(&group.key) {
-                        body_painter.rect_filled(row_rect, 0.0, c.accent.gamma_multiply(0.08));
+                        body_painter.rect_filled(row_rect, 0.0, c.selected_band);
                     }
                     if let Some(span) = group.span() {
                         let bar_rect = layout.bar_rect(index, span.0, span.1);
@@ -357,7 +358,7 @@ impl<'a> Timeline<'a> {
                     }
                     let selected = selection.contains(&bar.key);
                     if selected {
-                        body_painter.rect_filled(row_rect, 0.0, c.accent.gamma_multiply(0.08));
+                        body_painter.rect_filled(row_rect, 0.0, c.selected_band);
                     }
                     let sense = if editable {
                         Sense::click_and_drag()
@@ -592,8 +593,8 @@ impl<'a> Timeline<'a> {
                     tracks_painter.rect(
                         band.intersect(layout.tracks),
                         0.0,
-                        c.marquee_fill,
-                        Stroke::new(1.0, c.accent),
+                        c.selected_band,
+                        Stroke::new(1.0, c.text_secondary),
                         StrokeKind::Inside,
                     );
                 }
