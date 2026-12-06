@@ -1811,21 +1811,89 @@ fn tool_bar_menu_picture(name: &str, settings: Settings) {
     }
 }
 
-/// The command palette over the window, with something typed.
+/// Projects opened lately, for the Actions panel's Recent list. The files
+/// are not there: the panel only lists their names.
+fn recent_projects() -> Vec<std::path::PathBuf> {
+    ["Product launch", "Alignment study", "Brand intro"]
+        .map(|name| std::path::PathBuf::from(format!("/Projects/{name}.moshi")))
+        .to_vec()
+}
+
+/// Opens the Actions panel with ⌘P, and lets it settle.
+fn open_actions(harness: &mut egui_kittest::Harness<'_, Shell>) {
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::P);
+    harness.run_steps(6);
+    assert!(harness.state_mut().actions_mut().is_open());
+}
+
+/// Where the Actions panel is, as drawn in the last frame.
+fn actions_rect(harness: &egui_kittest::Harness<'_, Shell>) -> egui::Rect {
+    harness
+        .ctx
+        .memory(|memory| memory.area_rect(egui::Id::unique("moshionly-actions-panel")))
+        .expect("the Actions panel is open")
+}
+
+/// The Actions panel and the tool bar under it, which has the tile that
+/// opens it, with room around them.
+fn actions_area(harness: &egui_kittest::Harness<'_, Shell>) -> egui::Rect {
+    use egui_kittest::kittest::Queryable as _;
+    let bar = harness
+        .get_by_label("Select")
+        .rect()
+        .union(harness.get_by_label("Actions").rect());
+    actions_rect(harness).union(bar).expand(28.0)
+}
+
+/// The Actions panel open over the editor, as ⌘P opens it: on File, with
+/// its commands and the recent projects, above the tool bar and its tile.
 #[test]
-fn command_palette() {
+fn actions_panel() {
     if !can_render() {
         return;
     }
     let size = vec2(1440.0, 900.0);
     for variant in Variant::ALL {
-        let mut shell = demo_shell();
-        shell.palette_mut().open();
-        let (path, image) = snapshot("palette", size, variant, move |ui| {
-            shell.show(ui);
-        });
-        assert_rendered(&image, size, variant);
-        println!("wrote {}", path.display());
+        let settings = Settings {
+            recent: recent_projects(),
+            ..Settings::default()
+        };
+        let mut harness = interactive_with(size, variant, demo_shell_in(settings));
+        open_actions(&mut harness);
+        // The pointer is away, so that no line is lit.
+        harness.hover_at(egui::pos2(4.0, size.y - 4.0));
+        harness.run_steps(4);
+        save_render(&mut harness, "actions-panel", variant);
+    }
+}
+
+/// The panel with something typed: matching commands of every category, the
+/// first one lit, and the project whose name matches after them.
+#[test]
+fn actions_panel_search() {
+    use egui_kittest::kittest::Queryable as _;
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1440.0, 900.0);
+    for variant in Variant::ALL {
+        let settings = Settings {
+            recent: recent_projects(),
+            ..Settings::default()
+        };
+        let mut shell = demo_shell_in(settings);
+        shell.editor_mut().selection.set(
+            ["title", "raised", "dot"]
+                .map(moshionly_core::NodeId::from)
+                .to_vec(),
+        );
+        let mut harness = interactive_with(size, variant, shell);
+        open_actions(&mut harness);
+        harness.get_by_label("Search actions…").type_text("align");
+        harness.hover_at(egui::pos2(4.0, size.y - 4.0));
+        harness.run_steps(6);
+        let area = actions_area(&harness);
+        save_area(&mut harness, "actions-panel-search", variant, area);
     }
 }
 
@@ -2318,19 +2386,18 @@ fn recover_put_off() {
     }
 }
 
-/// The main menu's File commands, with autosave's switch among them.
+/// The Actions panel's File commands, with autosave's switch among them.
 #[test]
-fn file_menu_with_autosave() {
+fn actions_panel_file_with_autosave() {
     use egui_kittest::kittest::Queryable as _;
     if !can_render() {
         return;
     }
     for variant in Variant::ALL {
         let mut harness = interactive(vec2(1100.0, 560.0), variant);
-        harness.get_by_label_contains("Main menu:").click();
-        harness.run();
+        open_actions(&mut harness);
         harness.get_by_label("Turn autosave off");
-        save_render(&mut harness, "file-menu-autosave", variant);
+        save_render(&mut harness, "actions-panel-file-autosave", variant);
     }
 }
 
@@ -2814,12 +2881,12 @@ fn canvas_menu_arrange() {
     });
 }
 
-/// The main menu on its Arrange page, three layers of the card selected,
+/// The Actions panel on its Arrange page, three layers of the card selected,
 /// the pointer on the longest line: the lines of the page are as wide as
 /// each other, so the hover colour and the column of shortcuts end at the
 /// same edge.
 #[test]
-fn main_menu_arrange() {
+fn actions_panel_arrange() {
     use egui_kittest::kittest::Queryable as _;
     if !can_render() {
         return;
@@ -2833,49 +2900,27 @@ fn main_menu_arrange() {
                 .to_vec(),
         );
         let mut harness = interactive_with(size, variant, shell);
-        harness.get_by_label_contains("Main menu:").click();
-        harness.run_steps(6);
-        let arrange = harness.get_by_label("Arrange").rect().center();
-        harness.hover_at(arrange);
-        harness.run_steps(6);
-        // The line in the menu, not the button of the same name in the tab.
-        let nearest = |harness: &egui_kittest::Harness<'_, Shell>, label: &str| {
+        open_actions(&mut harness);
+        // The category in the panel, not the button of the same name in the
+        // tab: the one nearest the panel's top left.
+        let panel = actions_rect(&harness);
+        let inside = |harness: &egui_kittest::Harness<'_, Shell>, label: &str| {
             harness
                 .get_all_by_label(label)
-                .min_by(|a, b| {
-                    let distance =
-                        |node: &egui_kittest::Node<'_>| node.rect().center().distance(arrange);
-                    distance(a).total_cmp(&distance(b))
-                })
+                .map(|node| node.rect())
+                .find(|rect| panel.contains(rect.center()))
                 .unwrap_or_else(|| panic!("no line called {label}"))
-                .rect()
         };
+        let arrange = inside(&harness, "Arrange").center();
+        harness.hover_at(arrange);
+        harness.run_steps(6);
         // The pointer rests on the line for a moment, not long enough for
         // its tooltip, which would cover the lines under it.
-        let line = nearest(&harness, "Distribute horizontal spacing").center();
+        let line = inside(&harness, "Distribute horizontal spacing").center();
         harness.hover_at(line);
         harness.run_steps(6);
-        let mut area = nearest(&harness, "File")
-            .union(nearest(&harness, "Tools"))
-            .union(nearest(&harness, "Align left"))
-            .union(nearest(&harness, "Tidy up"))
-            .expand(28.0);
-        // The menu is as tall as its longest page.
-        area.max.y += 160.0;
-        let image = harness.render().expect("render snapshot");
-        assert_rendered(&image, size, variant);
-        let ppp = variant.pixels_per_point;
-        let crop = image::imageops::crop_imm(
-            &image,
-            (area.left().max(0.0) * ppp) as u32,
-            (area.top().max(0.0) * ppp) as u32,
-            (area.width().min(size.x - area.left().max(0.0)) * ppp) as u32,
-            (area.height().min(size.y - area.top().max(0.0)) * ppp) as u32,
-        )
-        .to_image();
-        let path = common::output_dir().join(format!("main-menu-arrange-{}.png", variant.suffix()));
-        crop.save(&path).expect("write snapshot");
-        println!("wrote {}", path.display());
+        let area = actions_area(&harness);
+        save_area(&mut harness, "actions-panel-arrange", variant, area);
     }
 }
 
@@ -3116,9 +3161,9 @@ fn timeline_bar_menu_with_copy_and_paste() {
     }
 }
 
-/// The main menu's Edit commands, with the ones for actions and easing.
+/// The Actions panel's Edit commands, with the ones for actions and easing.
 #[test]
-fn edit_menu_with_actions_and_easing() {
+fn actions_panel_edit_with_actions_and_easing() {
     use egui_kittest::kittest::Queryable as _;
     if !can_render() {
         return;
@@ -3129,38 +3174,28 @@ fn edit_menu_with_actions_and_easing() {
         bar_of(&mut harness, "cardfade");
         harness.event(egui::Event::Copy);
         harness.run();
-        let menu = harness.get_by_label_contains("Main menu:").rect().center();
-        harness.hover_at(menu);
-        harness.drag_at(menu);
-        harness.drop_at(menu);
-        harness.run();
-        let edit = harness.get_by_label("Edit").rect().center();
+        open_actions(&mut harness);
+        let panel = actions_rect(&harness);
+        let edit = harness
+            .get_all_by_label("Edit")
+            .map(|node| node.rect())
+            .find(|rect| panel.contains(rect.center()))
+            .expect("the Edit category")
+            .center();
         harness.hover_at(edit);
         harness.run();
         // The pointer moves off the entries, so that none is lit.
-        harness.hover_at(egui::pos2(edit.x, edit.y - 80.0));
+        harness.hover_at(egui::pos2(edit.x, panel.top() - 40.0));
         harness.run();
-        // The category column and the commands, from the File row at the
-        // top to the last command; other things on screen may share a name.
-        let area = ["File", "Edit", "Detach instance"]
-            .into_iter()
-            .filter_map(|label| {
-                harness
-                    .get_all_by_label(label)
-                    .map(|node| node.rect())
-                    .find(|rect| rect.center().x < 420.0 && rect.center().y > 20.0)
-            })
-            .reduce(egui::Rect::union)
-            .expect("the menu is open")
-            .expand(24.0);
-        save_area(&mut harness, "edit-menu", variant, area);
+        let area = actions_area(&harness);
+        save_area(&mut harness, "actions-panel-edit", variant, area);
     }
 }
 
-/// The main menu's Edit commands in the shortest window the editor allows:
-/// the list is cut at the bottom of the window and scrolls.
+/// The Actions panel's Edit commands in the shortest window the editor
+/// allows: the list is cut at the top of the room the panel has and scrolls.
 #[test]
-fn edit_menu_in_a_short_window() {
+fn actions_panel_edit_in_a_short_window() {
     use egui_kittest::kittest::Queryable as _;
     if !can_render() {
         return;
@@ -3168,18 +3203,19 @@ fn edit_menu_in_a_short_window() {
     let size = vec2(960.0, 600.0);
     for variant in Variant::ALL {
         let mut harness = interactive(size, variant);
-        let menu = harness.get_by_label_contains("Main menu:").rect().center();
-        harness.hover_at(menu);
-        harness.drag_at(menu);
-        harness.drop_at(menu);
-        harness.run();
-        let edit = harness.get_by_label("Edit").rect().center();
+        open_actions(&mut harness);
+        let panel = actions_rect(&harness);
+        let edit = harness
+            .get_all_by_label("Edit")
+            .map(|node| node.rect())
+            .find(|rect| panel.contains(rect.center()))
+            .expect("the Edit category")
+            .center();
         harness.hover_at(edit);
         harness.run();
-        harness.hover_at(egui::pos2(edit.x, edit.y - 80.0));
+        harness.hover_at(egui::pos2(edit.x, panel.top() - 8.0));
         harness.run();
-        let area = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(460.0, size.y));
-        save_area(&mut harness, "edit-menu-short-window", variant, area);
+        save_render(&mut harness, "actions-panel-edit-short-window", variant);
     }
 }
 

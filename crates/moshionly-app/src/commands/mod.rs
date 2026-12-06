@@ -1,23 +1,22 @@
 //! Commands: everything the user can ask the editor to do.
 //!
 //! A command has a name, a category, an optional icon and an optional keyboard
-//! shortcut ([`CommandId`]). Menus, buttons, shortcuts and the command palette
+//! shortcut ([`CommandId`]). Menus, buttons, shortcuts and the Actions panel
 //! all refer to commands by id, so each one is described in exactly one place.
 //! [`CommandRegistry`] holds what changes while the app runs: which commands
-//! are currently enabled. It also turns key presses into commands, and
-//! [`Palette`] lets the user find any command by typing.
+//! are currently enabled. It also turns key presses into commands, and finds
+//! the commands that match what was typed into the Actions panel
+//! ([`CommandRegistry::search`]).
 //!
 //! The registry only *names* what should happen. Carrying a command out is the
 //! job of whoever owns the state it touches.
 
-mod palette;
 mod shortcut;
 
 use std::collections::{HashMap, HashSet};
 
 use egui::{Context, Event, Key, KeyboardShortcut, Modifiers};
 
-pub use palette::Palette;
 pub use shortcut::shortcut_text;
 
 use crate::theme::icons;
@@ -141,7 +140,7 @@ macro_rules! commands {
             /// Every command, in menu order.
             pub const ALL: &'static [Self] = &[ $( Self::$id, )* ];
 
-            /// The name shown in menus and in the command palette.
+            /// The name shown in menus and in the Actions panel.
             pub fn name(self) -> &'static str {
                 match self { $( Self::$id => $name, )* }
             }
@@ -309,20 +308,20 @@ impl CommandId {
 pub enum Keyboard {
     /// The editor: every shortcut works.
     Editor,
-    /// A text or number field being typed into, or the command palette:
+    /// A text or number field being typed into, or the Actions panel:
     /// keys type there. Of the shortcuts only the app's own commands work,
     /// those with ⌘ (Ctrl elsewhere) outside the Edit and Arrange menus,
-    /// such as Save and the palette. ⌘Z, ⌘C and the like belong to the
-    /// text.
+    /// such as Save and Actions (⌘P, which closes the panel again). ⌘Z, ⌘C
+    /// and the like belong to the text.
     Typing,
 }
 
 impl Keyboard {
     /// Who has the keyboard right now: a field that has the keyboard
-    /// focus, or the command palette while it is open (`palette_open`),
-    /// from the frame it opens on.
-    pub fn of(ctx: &Context, palette_open: bool) -> Self {
-        if palette_open || ctx.text_edit_focused() {
+    /// focus, or the Actions panel while it is open (`actions_open`), from
+    /// the frame it opens on.
+    pub fn of(ctx: &Context, actions_open: bool) -> Self {
+        if actions_open || ctx.text_edit_focused() {
             Self::Typing
         } else {
             Self::Editor
@@ -469,9 +468,9 @@ impl CommandRegistry {
     ///   belong to the text; ⌘S still saves.
     /// - A shortcut with more modifiers wins over one with fewer, so ⇧⌘Z is
     ///   redo and never undo, and ⌥⌘K is never ⌘K.
-    /// - The keys pressed with the shortcut that opens the command palette,
-    ///   in the same frame, are the palette's too: the ⌘ shortcuts are
-    ///   looked at first, and the rest only if the palette did not open.
+    /// - The keys pressed with the shortcut that opens the Actions panel,
+    ///   in the same frame, are the panel's too: the ⌘ shortcuts are
+    ///   looked at first, and the rest only if the panel did not open.
     /// - Space runs its command when it is released, and only if no pointer
     ///   button went down while it was held: holding Space is how the canvas
     ///   is panned.
@@ -491,7 +490,7 @@ impl CommandRegistry {
             .filter(|(shortcut, _)| shortcut.logical_key != Key::Space)
             .collect();
         // The ⌘ shortcuts before the rest, so that the keys after the one
-        // that opens the palette are left to it.
+        // that opens the Actions panel are left to it.
         bindings.sort_by_key(|(shortcut, _)| {
             (
                 !shortcut.modifiers.command,
@@ -506,7 +505,7 @@ impl CommandRegistry {
                 }
                 if input.consume_shortcut(&shortcut) && self.is_enabled(id) {
                     out.push(id);
-                    // What is typed after opening the palette is its own.
+                    // What is typed after opening the panel is its own.
                     if id == CommandId::Actions {
                         keyboard = Keyboard::Typing;
                     }
@@ -555,7 +554,7 @@ impl CommandRegistry {
         out
     }
 
-    /// The commands matching what was typed into the command palette, best
+    /// The commands matching what was typed into the Actions panel, best
     /// match first. An empty query lists every command in menu order.
     ///
     /// A command matches when every word of the query appears in its name or
@@ -1167,7 +1166,7 @@ mod tests {
     }
 
     #[test]
-    fn the_arrange_menu_comes_after_edit_and_the_palette_finds_its_commands() {
+    fn the_arrange_menu_comes_after_edit_and_the_actions_panel_finds_its_commands() {
         let order = Category::ALL;
         let edit = order.iter().position(|c| *c == Category::Edit).unwrap();
         assert_eq!(order[edit + 1], Category::Arrange);

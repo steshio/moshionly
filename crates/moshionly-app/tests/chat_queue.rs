@@ -238,7 +238,7 @@ fn escape_leaves_the_answer_alone_while_something_else_has_the_keyboard() {
     let provider = hanging();
     let mut harness = busy(&provider);
     click_blank(&mut harness);
-    // A menu, the command palette or a dialog is open: Escape is theirs.
+    // A menu, the Actions panel or a dialog is open: Escape is theirs.
     harness.state_mut().keyboard_elsewhere = true;
     harness.run_steps(2);
     harness.key_press(Key::Escape);

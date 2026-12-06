@@ -134,14 +134,14 @@ fn the_replace_fonts_command_is_there_only_while_fonts_are_missing() {
             .is_enabled(CommandId::ReplaceFonts)
     );
     // The notice is hidden, and the command still finds the dialog: from
-    // the command palette, by name.
+    // the Actions panel, by name.
     harness.get_by_label("Hide this").click();
     harness.run();
     assert!(harness.query_by_label("Replace fonts…").is_none());
-    harness.state_mut().palette_mut().open();
+    harness.state_mut().actions_mut().open();
     harness.run();
     harness
-        .get_by_label("Search commands")
+        .get_by_label("Search actions…")
         .type_text("replace fonts");
     harness.run();
     press(&mut harness, Key::Enter);

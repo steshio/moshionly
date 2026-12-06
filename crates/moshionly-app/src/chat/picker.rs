@@ -425,7 +425,7 @@ pub struct SheetView {
     /// Whether an answer is arriving.
     pub busy: bool,
     /// Whether the sheet may take its own keys this frame. They are the
-    /// search field's: not while another field, a window or the palette has
+    /// search field's: not while another field, a window or the Actions panel has
     /// the keyboard, and not while a button in the sheet has it, which takes
     /// Enter itself.
     pub keys: bool,

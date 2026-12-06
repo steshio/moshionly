@@ -1,4 +1,4 @@
-//! Keys go only to what has the keyboard: the command palette while it is
+//! Keys go only to what has the keyboard: the Actions panel while it is
 //! open, a text or number field while it is being typed into, and the
 //! editor's shortcuts otherwise. Driven the way a person would, without a
 //! window.
@@ -179,28 +179,28 @@ fn shown(harness: &Harness<'_, Shell>) -> Shown {
 const STRAY_KEYS: &str = "vroptasim.,l< !";
 
 #[test]
-fn keys_typed_right_after_opening_the_palette_go_into_it() {
+fn keys_typed_right_after_opening_the_actions_panel_go_into_it() {
     let mut harness = harness();
     let before = shown(&harness);
-    shortcut(&mut harness, Modifiers::COMMAND, Key::K);
-    assert!(harness.state_mut().palette_mut().is_open());
+    shortcut(&mut harness, Modifiers::COMMAND, Key::P);
+    assert!(harness.state_mut().actions_mut().is_open());
     // The very next frame, before anything else had a chance to run.
     type_keys(&mut harness, "rot");
     harness.step();
     harness.run();
-    assert_eq!(harness.state_mut().palette_mut().query(), "rot");
+    assert_eq!(harness.state_mut().actions_mut().query(), "rot");
     assert_eq!(shown(&harness), before, "no shortcut ran");
 }
 
 #[test]
-fn keys_typed_into_the_open_palette_run_no_shortcuts() {
+fn keys_typed_into_the_open_actions_panel_run_no_shortcuts() {
     let mut harness = harness();
     // A selected layer, so Delete and the arrow keys would have something
     // to act on.
     let card = screen(&harness, pos2(400.0, 650.0));
     click(&mut harness, card);
     let before = shown(&harness);
-    shortcut(&mut harness, Modifiers::COMMAND, Key::K);
+    shortcut(&mut harness, Modifiers::COMMAND, Key::P);
     harness.run();
     type_keys(&mut harness, STRAY_KEYS);
     harness.key_press(Key::Backspace);
@@ -208,13 +208,13 @@ fn keys_typed_into_the_open_palette_run_no_shortcuts() {
     harness.key_press(Key::ArrowLeft);
     harness.key_press(Key::ArrowRight);
     harness.run();
-    assert!(harness.state_mut().palette_mut().is_open());
+    assert!(harness.state_mut().actions_mut().is_open());
     assert_eq!(shown(&harness), before, "no shortcut ran");
     assert_eq!(position(&harness, "card"), (240.0, 340.0));
 }
 
 #[test]
-fn after_escape_closes_the_palette_undo_works_at_once() {
+fn after_escape_closes_the_actions_panel_undo_works_at_once() {
     let mut harness = harness();
     let card = screen(&harness, pos2(400.0, 650.0));
     click(&mut harness, card);
@@ -223,13 +223,14 @@ fn after_escape_closes_the_palette_undo_works_at_once() {
     harness.run();
     assert_eq!(position(&harness, "card").0, before.0 + 1.0);
 
+    // ⌘K, the second key for the Actions panel, opens it too.
     shortcut(&mut harness, Modifiers::COMMAND, Key::K);
     harness.run();
     type_keys(&mut harness, "zoom");
     harness.run();
     harness.key_press(Key::Escape);
     harness.run();
-    assert!(!harness.state_mut().palette_mut().is_open());
+    assert!(!harness.state_mut().actions_mut().is_open());
     // No click on the canvas first.
     shortcut(&mut harness, Modifiers::COMMAND, Key::Z);
     harness.run();

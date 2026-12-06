@@ -200,7 +200,7 @@ impl Shell {
                     clear,
                     tool,
                     self.shape,
-                    self.palette.is_open(),
+                    self.actions.is_open(),
                     &self.commands,
                 ),
             )

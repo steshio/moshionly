@@ -212,6 +212,30 @@ pub fn command_row(
     command_entry(ui, id, commands, checked, None, false)
 }
 
+/// [`command_row`] for a list that is walked with the arrow keys:
+/// `highlighted` draws the line as if the pointer were on it.
+pub fn command_row_lit(
+    ui: &mut Ui,
+    id: CommandId,
+    commands: &CommandRegistry,
+    checked: Option<bool>,
+    highlighted: bool,
+) -> Response {
+    let label = commands.label(id);
+    let response = command_line(
+        ui,
+        id,
+        label,
+        Look {
+            checked,
+            danger: false,
+            highlighted,
+        },
+        commands.is_enabled(id),
+    );
+    explained(response, id, commands)
+}
+
 /// [`command_row`] under another `label` than the command's own (when
 /// there is one), because the menu says more about what it works on than
 /// the command's name does, such as "Delete scene" for Delete. `danger`
@@ -225,7 +249,18 @@ pub fn command_entry(
     danger: bool,
 ) -> Response {
     let label = label.unwrap_or_else(|| commands.label(id));
-    let response = command_line(ui, id, label, checked, danger, commands.is_enabled(id));
+    let look = Look {
+        checked,
+        danger,
+        highlighted: false,
+    };
+    let response = command_line(ui, id, label, look, commands.is_enabled(id));
+    explained(response, id, commands)
+}
+
+/// `response`, the line of `id`, with the reason it is greyed out as its
+/// tooltip, or the command's hint while it can run.
+fn explained(response: Response, id: CommandId, commands: &CommandRegistry) -> Response {
     match (commands.disabled_reason(id), commands.hint(id)) {
         (Some(reason), _) => response.on_disabled_hover_text(reason),
         (None, Some(hint)) if commands.is_enabled(id) => response.on_hover_text(hint),
@@ -237,24 +272,31 @@ pub fn command_entry(
 /// reason of the menu's own: greyed out under `label`, saying `reason` when
 /// the pointer rests on it. The command itself may be enabled elsewhere.
 pub fn command_entry_blocked(ui: &mut Ui, id: CommandId, label: &str, reason: &str) -> Response {
-    command_line(ui, id, label, None, false, false).on_disabled_hover_text(reason)
+    command_line(ui, id, label, Look::default(), false).on_disabled_hover_text(reason)
+}
+
+/// How a line of a menu looks besides its words.
+#[derive(Clone, Copy, Default)]
+struct Look {
+    /// A check mark for a switch that is on, or none for a switch that is
+    /// off; `None` for a line that is not a switch.
+    checked: Option<bool>,
+    /// Coloured as destructive.
+    danger: bool,
+    /// Drawn as if the pointer were on it.
+    highlighted: bool,
 }
 
 /// The line of `id` in a menu, with its icon and shortcut.
-fn command_line(
-    ui: &mut Ui,
-    id: CommandId,
-    label: &str,
-    checked: Option<bool>,
-    danger: bool,
-    enabled: bool,
-) -> Response {
+fn command_line(ui: &mut Ui, id: CommandId, label: &str, look: Look, enabled: bool) -> Response {
     let shortcut = id.shortcut_label().unwrap_or_default();
-    let mut item = MenuItem::new(label).danger(danger);
+    let mut item = MenuItem::new(label)
+        .danger(look.danger)
+        .highlighted(look.highlighted);
     if let Some(icon) = id.icon() {
         item = item.icon(icon);
     }
-    if let Some(checked) = checked {
+    if let Some(checked) = look.checked {
         item = item.checked(checked);
     }
     if !shortcut.is_empty() {

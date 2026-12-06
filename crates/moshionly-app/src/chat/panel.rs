@@ -104,7 +104,7 @@ pub struct PanelState {
     /// The model picker.
     pub picker: PickerState,
     /// The sheet may take its own keys this frame: the search field, or
-    /// nothing, has the keyboard, and no window or palette does.
+    /// nothing, has the keyboard, and no window or Actions panel does.
     pub sheet_keys: bool,
     /// Another field had the keyboard at the end of the last frame, so an
     /// Escape now ended its typing and is not the chat's.
@@ -162,8 +162,8 @@ pub struct PanelView<'a> {
     pub artboard: Option<&'a str>,
     /// Whether a dialog, such as the AI settings, is open over the window.
     pub dialog_open: bool,
-    /// Whether something else over the window has the keyboard: the command
-    /// palette, a menu, a dialog or a path being drawn.
+    /// Whether something else over the window has the keyboard: the Actions
+    /// panel, a menu, a dialog or a path being drawn.
     pub keyboard_elsewhere: bool,
     /// The note above the box is only news, such as "One message is already
     /// waiting.", and goes away by itself; otherwise it says what went wrong.
@@ -583,7 +583,7 @@ fn banner_text(controller: &Controller, view: &PanelView<'_>) -> Option<String> 
 /// Escape for the answer that is arriving. They are taken before anything is
 /// drawn, so that a key is spent once. True when Escape stops the answer.
 ///
-/// `window_open` is true while a dialog, a menu or the command palette is
+/// `window_open` is true while a dialog, a menu or the Actions panel is
 /// open over the window: they have the keyboard, and none of these keys is
 /// the chat's. `answering` is true while an answer arrives, also one that
 /// is being stopped already.
@@ -604,7 +604,7 @@ fn keys(ui: &mut Ui, state: &mut PanelState, window_open: bool, answering: bool)
             give_back(state, origin);
         }
     }
-    // The keys wait while another field, a dialog or the palette is being
+    // The keys wait while another field, a dialog or the Actions panel is being
     // typed into.
     let in_other_field =
         ctx.text_edit_focused() && focused != Some(box_id) && focused != Some(search_id);

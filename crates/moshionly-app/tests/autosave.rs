@@ -529,7 +529,7 @@ fn the_unsaved_dot_says_a_copy_is_kept_once_there_is_one() {
     let mut harness = started(&desk, Some(&teaser));
     change(&mut harness, "#336699");
     // Just right of the project's name, where the dot is.
-    let name = harness.get_by_label_contains("Main menu:").rect();
+    let name = harness.get_by_label_contains("Project name:").rect();
     let dot = egui::pos2(name.right() + 9.0, name.center().y);
     let rest_on_dot = |harness: &mut Harness<'_, Shell>| {
         harness.hover_at(dot);
@@ -555,7 +555,7 @@ fn the_unsaved_dot_says_a_copy_is_kept_once_there_is_one() {
 // Turning it off
 
 #[test]
-fn autosave_is_off_from_the_file_menu_and_back_on_from_the_palette() {
+fn autosave_is_off_from_the_file_menu_and_back_on_from_the_actions_panel() {
     let desk = Desk::new("switch");
     let teaser = desk.project("Teaser");
     let mut harness = started(&desk, Some(&teaser));
@@ -564,7 +564,7 @@ fn autosave_is_off_from_the_file_menu_and_back_on_from_the_palette() {
     pass(&desk, &mut harness, 3.0);
     assert_eq!(desk.copies().len(), 1);
 
-    harness.get_by_label("Main menu: Teaser").click();
+    key(&mut harness, Modifiers::COMMAND, Key::P);
     harness.run_steps(3);
     harness.get_by_label("Turn autosave off").click();
     harness.run_steps(3);
@@ -580,11 +580,11 @@ fn autosave_is_off_from_the_file_menu_and_back_on_from_the_palette() {
     assert!(!harness.state().is_autosaving());
     assert!(desk.copies().is_empty());
 
-    // The command palette finds it by name, and says what it will do.
-    harness.state_mut().palette_mut().open();
+    // The Actions panel finds it by name, and says what it will do.
+    harness.state_mut().actions_mut().open();
     harness.run_steps(3);
     harness
-        .get_by_label("Search commands")
+        .get_by_label("Search actions…")
         .type_text("autosave");
     harness.run_steps(3);
     assert!(
@@ -882,7 +882,7 @@ fn after_closing_the_question_file_recover_unsaved_changes_asks_again() {
         "the person is told the way back"
     );
 
-    harness.get_by_label("Main menu: Launch").click();
+    key(&mut harness, Modifiers::COMMAND, Key::P);
     harness.run_steps(3);
     harness.get_by_label("Recover unsaved changes…").click();
     harness.run_steps(3);
@@ -899,7 +899,7 @@ fn the_file_menu_has_nothing_to_recover_when_nothing_waits() {
     let desk = Desk::new("nothing-waits");
     let teaser = desk.project("Teaser");
     let mut harness = started(&desk, Some(&teaser));
-    harness.get_by_label("Main menu: Teaser").click();
+    key(&mut harness, Modifiers::COMMAND, Key::P);
     harness.run_steps(3);
     let item = harness.get_by_label("Recover unsaved changes…");
     assert!(item.accesskit_node().is_disabled());

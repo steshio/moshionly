@@ -6,7 +6,7 @@
 //! command to the menu is adding one line to the list it belongs in.
 //!
 //! The lines are made from [`CommandId`]s, as the layers panel's and the
-//! main menu's are, so a line shows the command's name, icon and shortcut,
+//! Actions panel's are, so a line shows the command's name, icon and shortcut,
 //! and is greyed out with the reason in a tooltip when the command cannot
 //! run. Choosing a line runs the command like any other.
 //!

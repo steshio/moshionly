@@ -37,7 +37,7 @@ pub struct State {
     /// How many frames the chat asked to connect an agent.
     pub connect_requests: u32,
     /// Whether something else over the window has the keyboard: the
-    /// command palette, a menu or a dialog.
+    /// Actions panel, a menu or a dialog.
     pub keyboard_elsewhere: bool,
     /// The panel is not drawn: the window only polls the chat, as it does
     /// while another tab shows.

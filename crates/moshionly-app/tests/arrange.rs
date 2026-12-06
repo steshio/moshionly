@@ -1,7 +1,7 @@
 //! Lining layers up: align, distribute and tidy up, asked for with the
-//! keyboard, the buttons at the top of the Design tab, the Arrange menu, the
-//! command palette and the canvas's right-click menu, the way a person
-//! would, on a small project of rectangles.
+//! keyboard, the buttons at the top of the Design tab, the Arrange page of the
+//! Actions panel, its search and the canvas's right-click menu, the way a
+//! person would, on a small project of rectangles.
 
 use egui::{Key, Modifiers, Pos2, pos2, vec2};
 use egui_kittest::{
@@ -150,6 +150,12 @@ fn click(harness: &mut Harness<'_, Shell>, at: Pos2) {
 /// Whether the line or button called `label` is greyed out.
 fn greyed(harness: &Harness<'_, Shell>, label: &str) -> bool {
     harness.get_by_label(label).accesskit_node().is_disabled()
+}
+
+/// Opens the Actions panel with ⌘P.
+fn open_actions(harness: &mut Harness<'_, Shell>) {
+    press(harness, Modifiers::COMMAND, Key::P);
+    assert!(harness.state_mut().actions_mut().is_open());
 }
 
 /// The line of an open menu called `label` that is nearest `near`: the
@@ -400,11 +406,11 @@ fn a_disabled_button_says_what_it_needs() {
 }
 
 #[test]
-fn the_command_palette_finds_the_arrange_commands() {
+fn the_actions_panel_finds_the_arrange_commands() {
     let mut harness = row(&["r1", "r2", "r3"]);
-    harness.key_press_modifiers(Modifiers::COMMAND, Key::K);
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::P);
     harness.run_steps(4);
-    harness.get_by_label("Search commands").type_text("tidy");
+    harness.get_by_label("Search actions…").type_text("tidy");
     harness.run_steps(4);
     harness.key_press(Key::Enter);
     harness.run_steps(6);
@@ -414,13 +420,12 @@ fn the_command_palette_finds_the_arrange_commands() {
 #[test]
 fn the_arrange_menu_lists_the_commands_with_their_shortcuts() {
     let mut harness = row(&["r1", "r2", "r3"]);
-    let menu = harness.get_by_label_contains("Main menu:").rect().center();
-    click(&mut harness, menu);
+    open_actions(&mut harness);
     let arrange = harness.get_by_label("Arrange").rect().center();
     harness.hover_at(arrange);
     harness.run_steps(6);
-    // The menu is at the left of the window, the Design tab's buttons at
-    // the right.
+    // The panel is over the middle of the window, the Design tab's buttons
+    // at the right.
     for id in [
         CommandId::AlignLeft,
         CommandId::AlignHorizontalCenter,
@@ -511,10 +516,10 @@ fn the_arrange_list_of_the_canvas_menu_has_rows_of_one_width_that_hold_their_sho
 }
 
 #[test]
-fn every_page_of_the_main_menu_has_rows_of_one_width() {
+fn every_page_of_the_actions_panel_has_rows_of_one_width() {
     let mut harness = row(&["r1", "r2", "r3"]);
-    let button = harness.get_by_label_contains("Main menu:").rect();
-    click(&mut harness, button.center());
+    open_actions(&mut harness);
+    let search = harness.get_by_label("Search actions…").rect();
     let arrange = harness.get_by_label("Arrange").rect().center();
     harness.hover_at(arrange);
     harness.run_steps(6);
@@ -524,13 +529,13 @@ fn every_page_of_the_main_menu_has_rows_of_one_width() {
         let heading = harness.get_by_label(category.label()).rect().center();
         harness.hover_at(heading);
         harness.run_steps(6);
-        // The lines of the page: buttons in the column, under the bar.
+        // The lines of the page: buttons in the column, under the search.
         let rows: Vec<egui::Rect> = harness
             .get_all_by_role(egui::accesskit::Role::Button)
             .map(|node| node.rect())
             .filter(|rect| {
                 (rect.min.x - column).abs() < 0.5
-                    && rect.min.y > button.max.y
+                    && rect.min.y > search.max.y
                     && rect.width() > 100.0
             })
             .collect();
@@ -625,8 +630,7 @@ fn in_the_animate_tab_aligning_changes_the_layers_at_rest_and_adds_no_action() {
     assert_eq!(harness.state().inspector_tab(), InspectorTab::Animate);
 
     // And the tooltip of the menu line says so.
-    let menu = harness.get_by_label_contains("Main menu:").rect().center();
-    click(&mut harness, menu);
+    open_actions(&mut harness);
     let arrange = harness.get_by_label("Arrange").rect().center();
     harness.hover_at(arrange);
     harness.run_steps(6);
