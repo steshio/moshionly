@@ -8,7 +8,7 @@ It depends on `moshionly-core` only. Rendering, export, the list of fonts and re
 
 | Tool | What it does |
 |---|---|
-| `get_overview` | File name, artboards with size and duration, layer and animation counts, fonts in use, what the host can do |
+| `get_overview` | File name, artboards with size and duration, layer and animation counts, fonts in use (each marked unavailable when the machine lacks it), what the host can do |
 | `query_nodes` | Find nodes by family, type, name, parent, artboard, target, component, time range (animations, sound and video clips) or ids; choose the fields; nest children; capped results that say how to narrow |
 | `get_node` | One node in full, with its box in artboard coordinates, the animations on it, and its links to components: the component an instance shows, a component's instances, the component a layer is part of |
 | `get_schema` | The node types, or the fields, defaults, value types and a ready-made operation for one type |

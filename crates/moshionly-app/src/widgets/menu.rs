@@ -336,6 +336,89 @@ fn menu_body_of_width(ui: &mut Ui, width: f32, add_items: impl FnOnce(&mut Ui)) 
     add_items(ui);
 }
 
+/// How the closed field of a dropdown looks.
+#[derive(Clone, Copy, Default)]
+pub(super) struct FieldLook<'a> {
+    /// A leading icon inside the field.
+    pub icon: Option<&'a str>,
+    /// The field says "Mixed" in a quiet colour.
+    pub mixed: bool,
+    /// No fill until hovered, for use in bars.
+    pub quiet: bool,
+}
+
+/// Draws the closed field of a dropdown that shows `current` and opens the
+/// popup the response is the anchor of (see [`Popup::default_response_id`]),
+/// and returns its response. `name` is what screen readers announce.
+pub(super) fn dropdown_field(
+    ui: &mut Ui,
+    width: f32,
+    name: &str,
+    current: &str,
+    look: FieldLook<'_>,
+) -> Response {
+    let theme = Theme::of(ui);
+    let c = &theme.color;
+    let (rect, response) =
+        ui.allocate_exact_size(Vec2::new(width, theme.size.control), Sense::click());
+    response.widget_info(|| {
+        WidgetInfo::labeled(
+            egui::Role::ComboBox,
+            ui.is_enabled(),
+            format!("{name}: {current}"),
+        )
+    });
+    let open = Popup::is_id_open(ui.ctx(), Popup::default_response_id(&response));
+
+    if ui.is_rect_visible(rect) {
+        let fill = if open || response.is_pointer_button_down_on() {
+            c.well_pressed
+        } else if response.hovered() {
+            c.well_hover
+        } else if look.quiet {
+            Color32::TRANSPARENT
+        } else {
+            c.well
+        };
+        ui.painter().rect_filled(rect, theme.radius.sm, fill);
+        if open || response.has_focus() {
+            paint::focus_ring(ui.painter(), rect, theme.radius.sm, c.focus_ring);
+        }
+        let mut left = rect.left() + theme.space.md;
+        if let Some(icon) = look.icon {
+            icons::paint(
+                ui.painter(),
+                egui::pos2(left + 6.0, rect.center().y),
+                icon,
+                theme.size.icon - 2.0,
+                c.text_secondary,
+            );
+            left += theme.size.icon + theme.space.xxs;
+        }
+        let caret = egui::pos2(rect.right() - theme.space.md - 4.0, rect.center().y);
+        icons::paint(
+            ui.painter(),
+            caret,
+            icons::CARET_DOWN,
+            10.0,
+            c.text_secondary,
+        );
+        let text_rect = Rect::from_min_max(
+            egui::pos2(left, rect.top()),
+            egui::pos2(caret.x - 8.0, rect.bottom()),
+        );
+        paint::text_in(
+            ui,
+            text_rect,
+            Align2::LEFT_CENTER,
+            current,
+            theme.body(),
+            if look.mixed { c.text_secondary } else { c.text },
+        );
+    }
+    response
+}
+
 /// The tallest a dropdown's list grows before it scrolls, in points.
 const MAX_LIST_HEIGHT: f32 = 360.0;
 
@@ -401,7 +484,6 @@ impl<'a, T: PartialEq + Copy> Dropdown<'a, T> {
     /// picked a different option.
     pub fn show(self, ui: &mut Ui) -> Response {
         let theme = Theme::of(ui);
-        let c = &theme.color;
         let current = if self.mixed {
             "Mixed"
         } else {
@@ -412,63 +494,18 @@ impl<'a, T: PartialEq + Copy> Dropdown<'a, T> {
         };
 
         let width = self.width.unwrap_or_else(|| ui.available_width());
-        let (rect, mut response) =
-            ui.allocate_exact_size(Vec2::new(width, theme.size.control), Sense::click());
-        response.widget_info(|| {
-            WidgetInfo::labeled(
-                egui::Role::ComboBox,
-                ui.is_enabled(),
-                format!("{}: {current}", self.name),
-            )
-        });
-        let open = Popup::is_id_open(ui.ctx(), Popup::default_response_id(&response));
-
-        if ui.is_rect_visible(rect) {
-            let fill = if open || response.is_pointer_button_down_on() {
-                c.well_pressed
-            } else if response.hovered() {
-                c.well_hover
-            } else if self.quiet {
-                Color32::TRANSPARENT
-            } else {
-                c.well
-            };
-            ui.painter().rect_filled(rect, theme.radius.sm, fill);
-            if open || response.has_focus() {
-                paint::focus_ring(ui.painter(), rect, theme.radius.sm, c.focus_ring);
-            }
-            let mut left = rect.left() + theme.space.md;
-            if let Some(icon) = self.icon {
-                icons::paint(
-                    ui.painter(),
-                    egui::pos2(left + 6.0, rect.center().y),
-                    icon,
-                    theme.size.icon - 2.0,
-                    c.text_secondary,
-                );
-                left += theme.size.icon + theme.space.xxs;
-            }
-            let caret = egui::pos2(rect.right() - theme.space.md - 4.0, rect.center().y);
-            icons::paint(
-                ui.painter(),
-                caret,
-                icons::CARET_DOWN,
-                10.0,
-                c.text_secondary,
-            );
-            let text_rect = Rect::from_min_max(
-                egui::pos2(left, rect.top()),
-                egui::pos2(caret.x - 8.0, rect.bottom()),
-            );
-            paint::text_in(
-                ui,
-                text_rect,
-                Align2::LEFT_CENTER,
-                current,
-                theme.body(),
-                if self.mixed { c.text_secondary } else { c.text },
-            );
-        }
+        let mut response = dropdown_field(
+            ui,
+            width,
+            self.name,
+            current,
+            FieldLook {
+                icon: self.icon,
+                mixed: self.mixed,
+                quiet: self.quiet,
+            },
+        );
+        let rect = response.rect;
 
         let mut picked = None;
         Popup::menu(&response)

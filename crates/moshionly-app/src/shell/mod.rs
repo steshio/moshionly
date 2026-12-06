@@ -18,6 +18,7 @@ mod files;
 mod inspector;
 mod layers_panel;
 pub mod layout;
+mod missing_fonts;
 mod parts;
 mod projects;
 mod tool_bar;
@@ -197,6 +198,11 @@ pub struct Shell {
     recent_imports: VecDeque<(Instant, usize)>,
     /// The Export dialog, while it is open.
     export: Option<export_dialog::ExportDialog>,
+    /// The Replace fonts dialog, while it is open.
+    replace_fonts: Option<missing_fonts::ReplaceFonts>,
+    /// The missing fonts the notice over the canvas was hidden for: it
+    /// shows again when the fonts that are missing are others.
+    fonts_notice_hidden: Vec<String>,
     /// Home, the page with the person's projects.
     home: projects::HomeState,
     /// The project's name being changed in the top bar.
@@ -307,11 +313,17 @@ impl Shell {
         edit_commands::explain_edit_commands(&mut commands);
         component_commands::explain_component_commands(&mut commands);
         arrange_commands::explain_arrange_commands(&mut commands);
+        commands.set_disabled_reason(
+            CommandId::ReplaceFonts,
+            Some("No fonts are missing from this project.".to_owned()),
+        );
         let home = projects::HomeState::new(renderer.fonts().clone());
+        let mut inspector = InspectorState::default();
+        inspector.set_recent_fonts(settings.recent_fonts.clone());
         Self {
             settings,
             commands,
-            inspector: InspectorState::default(),
+            inspector,
             toasts: Toasts::default(),
             palette: Palette::default(),
             playback: Playback::new(),
@@ -365,6 +377,8 @@ impl Shell {
             connect_open: false,
             recent_imports: VecDeque::new(),
             export: None,
+            replace_fonts: None,
+            fonts_notice_hidden: Vec::new(),
             home,
             project_rename: None,
             scene_rename: None,
@@ -586,6 +600,9 @@ impl Shell {
         {
             self.scene_rename = None;
         }
+        // A font the font picker is only showing is put back before anything
+        // else this frame can begin an undo step of its own.
+        inspector::watch_font_preview(&mut self.inspector, &mut self.editor, &ctx);
         // Escape closes an open menu or the palette, and ends a path or text
         // being edited, before it means anything else.
         let overlay_open = self.overlay_open(&ctx);
@@ -722,6 +739,13 @@ impl Shell {
         if let Some(message) = inspected.info {
             self.toasts.push(Toast::info(message));
         }
+        if let Some(family) = &inspected.chose_font
+            && self.settings.remember_font(family)
+        {
+            self.inspector
+                .set_recent_fonts(self.settings.recent_fonts.clone());
+            self.settings_changed = true;
+        }
         if inspected.replace_image {
             self.replace_image_dialog();
         }
@@ -751,10 +775,15 @@ impl Shell {
 
         self.splitters(ui, window, &layout);
 
-        // Toasts stack upwards from just above the tool bar. Messages from
-        // the engine name layers by id, for agents; people read names.
-        let toast_anchor = tool_bar::tool_bar_rect(layout.clear, theme).center_top()
-            - egui::vec2(0.0, theme.space.lg);
+        // Toasts stack upwards from just above the tool bar, or above the
+        // missing fonts notice when that sits there. Messages from the
+        // engine name layers by id, for agents; people read names.
+        let notice = self.fonts_notice(&ctx, layout.clear);
+        let bar = tool_bar::tool_bar_rect(layout.clear, theme);
+        let toast_anchor = egui::pos2(
+            bar.center().x,
+            notice.map_or(bar.top(), |notice| notice.top()) - theme.space.lg,
+        );
         let document = self.editor.document();
         self.toasts
             .reword_new(|text| crate::editor::describe::readable(document, text));
@@ -763,6 +792,7 @@ impl Shell {
         requested.extend(self.palette.show(&ctx, &self.commands));
         self.connect_dialog(&ctx);
         self.export_dialog(&ctx);
+        self.replace_fonts_dialog(&ctx);
         self.unsaved_prompt(&ctx);
         self.path_prompt(&ctx);
         self.nudge(&ctx);
@@ -815,6 +845,7 @@ impl Shell {
             || self.component_drag.is_some()
             || self.connect_open
             || self.export.is_some()
+            || self.replace_fonts.is_some()
             || self.path_prompt.is_some()
             || self.project_rename.is_some()
             || self.scene_rename.is_some()
@@ -1465,6 +1496,9 @@ impl Shell {
         // Media is read with ffmpeg; without it the command says so.
         self.commands
             .set_enabled(CommandId::ImportMedia, self.media.is_some());
+        let fonts_missing = self.missing_font_count() > 0;
+        self.commands
+            .set_enabled(CommandId::ReplaceFonts, fonts_missing);
         let has_artboards = !self.editor.document().artboards().is_empty();
         self.commands
             .set_enabled(CommandId::SelectAll, has_artboards);
@@ -1591,6 +1625,10 @@ impl Shell {
         if let Some(chosen) = inspector::tab_strip(ui, shown) {
             match chosen {
                 PanelTab::Design | PanelTab::Animate => {
+                    // What the tab being left was doing ends with it: a font
+                    // its picker was showing is put back, a field's edit
+                    // is one undo step.
+                    inspector::finish_edit(&mut self.inspector, &mut self.editor);
                     if let Some(tab) = chosen.editing() {
                         self.inspector.tab = tab;
                     }
@@ -1702,6 +1740,7 @@ impl Shell {
             }
             CommandId::AskAi => self.show_vibe(),
             CommandId::ConnectAgent => self.connect_open = true,
+            CommandId::ReplaceFonts => self.open_replace_fonts(),
             CommandId::Export => self.open_export_dialog(),
             CommandId::ImportImage => self.import_image_dialog(),
             CommandId::ImportMedia => self.import_media_dialog(),
@@ -2009,6 +2048,7 @@ fn ends_a_canvas_drag(id: CommandId) -> bool {
             | CommandId::ImportImage
             | CommandId::ImportMedia
             | CommandId::Export
+            | CommandId::ReplaceFonts
     ) || Tool::from_command(id).is_some()
 }
 

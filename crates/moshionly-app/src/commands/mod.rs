@@ -193,6 +193,8 @@ commands! {
     InsertInstance: Edit, "Insert instance", Some(icons::DIAMOND), None;
     GoToMainComponent: Edit, "Go to main component", Some(icons::ARROW_SQUARE_OUT), None;
     DetachInstance: Edit, "Detach instance", Some(icons::LINK_SIMPLE_BREAK), cmd_alt(Key::B);
+    // Enabled only while the project uses fonts this computer lacks.
+    ReplaceFonts: Edit, "Replace fonts…", Some(icons::TEXT_AA), None;
 
     AlignLeft: Arrange, "Align left", Some(icons::ALIGN_LEFT), alt(Key::A);
     AlignHorizontalCenter: Arrange, "Align horizontal center", Some(icons::ALIGN_CENTER_HORIZONTAL), alt(Key::H);
