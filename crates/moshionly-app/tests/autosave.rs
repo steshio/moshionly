@@ -390,6 +390,50 @@ fn a_copy_that_cannot_be_written_is_reported_once_and_tried_again() {
     assert_eq!(desk.copies().len(), 1, "and then it works");
 }
 
+/// How many messages about a copy that could not be kept are showing.
+fn copy_trouble_messages(harness: &Harness<'_, Shell>) -> usize {
+    harness
+        .query_all_by_label_contains("Autosave couldn’t keep a copy")
+        .count()
+}
+
+#[test]
+fn a_copy_that_keeps_failing_is_reported_once_not_every_time() {
+    let desk = Desk::new("failing-twice");
+    let teaser = desk.project("Teaser");
+    let mut harness = started(&desk, Some(&teaser));
+    std::fs::remove_dir_all(desk.recovery()).unwrap();
+    change(&mut harness, "#336699");
+    pass(&desk, &mut harness, 3.0);
+    assert_eq!(copy_trouble_messages(&harness), 1, "told the first time");
+
+    // Tried again after the wait, and it fails again: no second message.
+    pass(&desk, &mut harness, 12.0);
+    pass(&desk, &mut harness, 12.0);
+    assert!(desk.copies().is_empty());
+    assert!(harness.state().editor().has_unsaved_changes());
+    assert_eq!(copy_trouble_messages(&harness), 1, "and not again");
+}
+
+#[test]
+fn a_copy_that_fails_again_after_the_work_was_saved_is_reported_again() {
+    let desk = Desk::new("failing-after-save");
+    let teaser = desk.project("Teaser");
+    let mut harness = started(&desk, Some(&teaser));
+    std::fs::remove_dir_all(desk.recovery()).unwrap();
+    change(&mut harness, "#336699");
+    pass(&desk, &mut harness, 3.0);
+    assert_eq!(copy_trouble_messages(&harness), 1);
+
+    // Saved: nothing is unsaved, the trouble does not matter any more.
+    key(&mut harness, Modifiers::COMMAND, Key::S);
+    assert!(!harness.state().editor().has_unsaved_changes());
+    // New work, and the folder is still not there: that is news again.
+    change(&mut harness, "#990033");
+    pass(&desk, &mut harness, 3.0);
+    assert_eq!(copy_trouble_messages(&harness), 2, "told again");
+}
+
 #[test]
 fn the_unsaved_dot_says_a_copy_is_kept_once_there_is_one() {
     let desk = Desk::new("dot");

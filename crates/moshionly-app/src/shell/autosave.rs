@@ -124,7 +124,9 @@ pub(super) struct Autosave {
     /// The copy being written is not wanted any more (the work was saved):
     /// remove it when the thread is done.
     stale: bool,
-    /// The last write failed and the person was told.
+    /// The last write failed and the person was told. Until the copy is
+    /// written, or there is nothing to copy any more (saved, or off): one
+    /// message for one run of failures.
     failing: bool,
     /// Work from runs that did not end normally, the next one to be asked
     /// about first.
@@ -249,6 +251,8 @@ impl Shell {
         // person having switched it off, there is nothing to keep.
         if !(unsaved && self.settings.autosave) {
             self.autosave.timer.reset();
+            // A copy that fails after this is a new trouble to tell about.
+            self.autosave.failing = false;
             self.drop_copy();
             return;
         }
