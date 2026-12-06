@@ -251,8 +251,10 @@ fn caret_button(ui: &mut Ui, text: &str, font: FontId, name: &str) -> Response {
     let caret = 14.0;
     let pad = theme.space.md;
     let width = pad + label.size().x + theme.space.xxs + caret + pad - 4.0;
+    // `Sense::click()` would also make it a stop for Tab, with no focus ring
+    // and nothing to do on Enter: only the double-click acts on it.
     let (rect, response) =
-        ui.allocate_exact_size(Vec2::new(width, theme.size.control + 4.0), Sense::click());
+        ui.allocate_exact_size(Vec2::new(width, theme.size.control + 4.0), Sense::CLICK);
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{name}: {text}"))
     });
@@ -290,8 +292,10 @@ fn project_name(ui: &mut Ui, text: &str) -> Response {
     // The text sits where the old button had it; the room right of it is
     // only for the double-click to land on.
     let width = theme.space.md + label.size().x + theme.space.xs;
+    // `Sense::click()` would also make it a stop for Tab, with no focus ring
+    // and nothing to do on Enter: only the double-click acts on it.
     let (rect, response) =
-        ui.allocate_exact_size(Vec2::new(width, theme.size.control + 4.0), Sense::click());
+        ui.allocate_exact_size(Vec2::new(width, theme.size.control + 4.0), Sense::CLICK);
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::Role::Label, true, format!("Project name: {text}"))
     });

@@ -1069,6 +1069,29 @@ fn the_project_name_has_no_menu_and_rename_is_in_the_actions_panel() {
 }
 
 #[test]
+fn tab_walks_past_the_project_name_which_has_no_keyboard_action() {
+    let desk = Desk::new("tab-name");
+    let teaser = desk.project(&desk.projects().join("Teaser.moshi"), 60);
+    let mut harness = started(&desk, Vec::new(), Some(&teaser));
+    // Tab through the whole window and back to the start: the name is plain
+    // text that only a double-click acts on, so it is never a stop that
+    // shows nothing and does nothing.
+    let mut stops = 0;
+    for _ in 0..80 {
+        harness.key_press(Key::Tab);
+        harness.run();
+        let name = harness.get_by_label("Project name: Teaser");
+        assert!(!name.is_focused(), "Tab stopped on the project name");
+        stops += harness
+            .query_all_by_role(egui::accesskit::Role::Button)
+            .filter(|button| button.is_focused())
+            .count();
+    }
+    // Tab does reach the buttons around it.
+    assert!(stops > 10, "Tab reached only {stops} buttons");
+}
+
+#[test]
 fn a_project_without_a_file_keeps_its_name_for_its_first_save() {
     let desk = Desk::new("unsaved-rename");
     let renderer = Renderer::new(FontLibrary::bundled(), AssetLoader::default());
