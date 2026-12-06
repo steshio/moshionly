@@ -29,6 +29,80 @@ pub struct Bar {
     /// cannot be selected, moved or resized; a click on it reports its
     /// group, as a click on the group's label does.
     pub fixed: bool,
+    /// How the action plays again after its first time, which the timeline
+    /// shows as faint copies of the bar; `None` plays once. The bar itself
+    /// is always the first play, so dragging its end changes how long every
+    /// play lasts.
+    pub repeats: Option<Repeats>,
+}
+
+/// How an action plays again after its first time.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Repeats {
+    /// How many times it plays in all; `None` for until the end of the scene.
+    pub plays: Option<u32>,
+    /// The pause between one play and the next, in milliseconds.
+    pub gap: f64,
+    /// Whether every other play runs backwards.
+    pub alternate: bool,
+}
+
+/// One play of a repeating bar after the first.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Replay {
+    /// When it starts, in milliseconds.
+    pub start: f64,
+    /// When it ends, in milliseconds.
+    pub end: f64,
+    /// Whether it runs backwards.
+    pub backwards: bool,
+}
+
+/// The most replays [`Bar::replays`] lists, so that a very short action that
+/// never stops does not make a list of thousands.
+pub const MOST_REPLAYS: usize = 400;
+
+impl Bar {
+    /// The plays after the first that start before `until`, in order.
+    pub fn replays(&self, until: f64) -> Vec<Replay> {
+        let Some(repeats) = self.repeats else {
+            return Vec::new();
+        };
+        let length = self.end - self.start;
+        let period = length + repeats.gap.max(0.0);
+        if length <= 0.0 || period <= 0.0 {
+            return Vec::new();
+        }
+        let plays = repeats
+            .plays
+            .map_or(u64::MAX, |plays| u64::from(plays.max(1)));
+        (1..plays)
+            .map(|index| {
+                let start = self.start + period * index as f64;
+                Replay {
+                    start,
+                    end: start + length,
+                    backwards: repeats.alternate && index % 2 == 1,
+                }
+            })
+            .take_while(|replay| replay.start < until)
+            .take(MOST_REPLAYS)
+            .collect()
+    }
+
+    /// When the last play ends; `None` when the action never stops.
+    pub fn last_end(&self) -> Option<f64> {
+        let Some(repeats) = self.repeats else {
+            return Some(self.end);
+        };
+        let plays = repeats.plays?;
+        let length = self.end - self.start;
+        let gaps = f64::from(plays.max(1) - 1);
+        Some(
+            self.end
+                .max(self.start + length * f64::from(plays.max(1)) + repeats.gap.max(0.0) * gaps),
+        )
+    }
 }
 
 /// A layer and the actions that target it: a header row with a summary bar,
@@ -56,10 +130,15 @@ pub struct Group {
 
 impl Group {
     /// The span from the earliest start to the latest end of the group's
-    /// bars, or `None` when it has none.
+    /// bars, their last plays included, or `None` when it has none. A bar
+    /// that never stops ends with its first play here.
     pub fn span(&self) -> Option<(f64, f64)> {
         let start = self.bars.iter().map(|bar| bar.start).reduce(f64::min)?;
-        let end = self.bars.iter().map(|bar| bar.end).reduce(f64::max)?;
+        let end = self
+            .bars
+            .iter()
+            .map(|bar| bar.last_end().unwrap_or(bar.end))
+            .reduce(f64::max)?;
         Some((start, end))
     }
 }
@@ -266,12 +345,13 @@ pub fn rows_of(groups: &[Group], rows: &[Row], key: &Key) -> Option<(usize, usiz
     range
 }
 
-/// The latest end of any bar, or zero when there are none.
+/// The latest end of any bar, its last play included, or zero when there
+/// are none. A bar that never stops ends with its first play here.
 pub fn last_end(groups: &[Group]) -> f64 {
     groups
         .iter()
         .flat_map(|group| &group.bars)
-        .map(|bar| bar.end)
+        .map(|bar| bar.last_end().unwrap_or(bar.end))
         .fold(0.0, f64::max)
 }
 
@@ -289,6 +369,7 @@ pub(super) mod tests {
             end,
             instant: false,
             fixed: false,
+            repeats: None,
         }
     }
 
@@ -350,10 +431,69 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn a_repeating_bar_lists_the_plays_after_its_first() {
+        let mut repeating = bar("spin", 100.0, 300.0);
+        assert!(repeating.replays(10_000.0).is_empty());
+        assert_eq!(repeating.last_end(), Some(300.0));
+
+        repeating.repeats = Some(Repeats {
+            plays: Some(3),
+            gap: 50.0,
+            alternate: true,
+        });
+        let replays = repeating.replays(10_000.0);
+        assert_eq!(
+            replays,
+            [
+                Replay {
+                    start: 350.0,
+                    end: 550.0,
+                    backwards: true
+                },
+                Replay {
+                    start: 600.0,
+                    end: 800.0,
+                    backwards: false
+                },
+            ]
+        );
+        assert_eq!(repeating.last_end(), Some(800.0));
+        // Only those that start before the limit.
+        assert_eq!(repeating.replays(500.0).len(), 1);
+
+        repeating.repeats = Some(Repeats {
+            plays: None,
+            gap: 0.0,
+            alternate: false,
+        });
+        assert_eq!(repeating.replays(1100.0).len(), 4, "until the limit");
+        assert_eq!(repeating.last_end(), None);
+        assert_eq!(repeating.replays(1e9).len(), MOST_REPLAYS);
+        // The scrollable end counts the last play, and the first of a loop.
+        let finite = Bar {
+            repeats: Some(Repeats {
+                plays: Some(4),
+                gap: 0.0,
+                alternate: false,
+            }),
+            ..bar("four", 0.0, 500.0)
+        };
+        assert_eq!(last_end(&[group("g", vec![finite, repeating])]), 2000.0);
+    }
+
+    #[test]
     fn a_group_spans_its_bars() {
         let g = group("a", vec![bar("a1", 300.0, 500.0), bar("a2", 50.0, 400.0)]);
         assert_eq!(g.span(), Some((50.0, 500.0)));
         assert_eq!(group("empty", vec![]).span(), None);
+        // The summary reaches to the last play of a bar that repeats.
+        let mut repeating = bar("loop", 100.0, 200.0);
+        repeating.repeats = Some(Repeats {
+            plays: Some(5),
+            gap: 0.0,
+            alternate: false,
+        });
+        assert_eq!(group("r", vec![repeating]).span(), Some((100.0, 600.0)));
         assert_eq!(last_end(&[g, group("empty", vec![])]), 500.0);
         assert_eq!(last_end(&[]), 0.0);
     }

@@ -9,7 +9,7 @@ use crate::defaults;
 use crate::easing::{Easing, ease};
 use crate::geometry::Point;
 use crate::model::{
-    DirectionalBlur, DirectionalBlurChange, Glow, GlowChange, Gradient, GradientStop,
+    Cycles, DirectionalBlur, DirectionalBlurChange, Glow, GlowChange, Gradient, GradientStop,
     LinearGradient, Noise, NoiseChange, Paint, RadialGradient, Shadow, ShadowChange, Timing,
 };
 
@@ -19,28 +19,72 @@ pub(crate) struct Span {
     pub start: f64,
     pub end: f64,
     pub easing: Easing,
+    /// The plays of a step that repeats; `None` plays once. A step that
+    /// takes a share of a repeating action's time (a piece of text) carries
+    /// the action's plays, with `start` and `end` in the frame of the first.
+    pub cycles: Option<Cycles>,
 }
 
 impl Span {
     pub(crate) fn new(start: f64, end: f64, easing: Easing) -> Self {
-        Self { start, end, easing }
+        Self {
+            start,
+            end,
+            easing,
+            cycles: None,
+        }
+    }
+
+    /// The same span with the plays of a repeating action.
+    pub(crate) fn repeating(mut self, cycles: Option<Cycles>) -> Self {
+        self.cycles = cycles;
+        self
     }
 
     /// Eased progress at `time`, for a time at or after the start: 0 at the
     /// start, 1 from the end on. A span without length is at 1 at once. The
     /// result is not limited to 0..1 in between: an overshooting easing
     /// carries the value past its target.
+    ///
+    /// A repeating span starts over in each play. A play that runs back
+    /// goes from 1 to 0, along the same curve in reverse. Between plays
+    /// the value holds where the play before it ended.
     pub(crate) fn progress(&self, time: f64) -> f64 {
-        if self.end <= self.start {
-            return 1.0;
+        self.eased(self.local(time))
+    }
+
+    /// Progress for values that add up (`move`, `rotate`). Every play that
+    /// is over has already carried the value from its start to its end, and
+    /// the next one carries on from there, so a turn from 0 to 360 degrees
+    /// that plays three times is at 1080 degrees in the end. A play that
+    /// runs back undoes the one before it instead, so back and forth stays
+    /// between the two ends.
+    pub(crate) fn travelled(&self, time: f64) -> f64 {
+        match self.cycles {
+            Some(cycles) if !cycles.alternate => {
+                let moment = cycles.moment(time);
+                moment.before as f64 + self.eased(moment.local)
+            }
+            _ => self.progress(time),
         }
-        ease(&self.easing, (time - self.start) / (self.end - self.start))
+    }
+
+    /// The moment of the first play that `time` matches.
+    fn local(&self, time: f64) -> f64 {
+        self.cycles.map_or(time, |cycles| cycles.moment(time).local)
+    }
+
+    fn eased(&self, local: f64) -> f64 {
+        if self.end <= self.start {
+            return if local >= self.start { 1.0 } else { 0.0 };
+        }
+        ease(&self.easing, (local - self.start) / (self.end - self.start))
     }
 }
 
 impl From<&Timing> for Span {
     fn from(timing: &Timing) -> Self {
-        Self::new(timing.start, timing.end, timing.easing)
+        Self::new(timing.start, timing.end, timing.easing).repeating(timing.cycles())
     }
 }
 
@@ -131,7 +175,8 @@ pub(crate) fn replacing<V: Blend, S: Step<V>>(rest: &V, steps: &[S], time: f64) 
 /// deltas add up. A missing start or end value is no delta. Before it
 /// starts a step contributes nothing, except the first one, whose start
 /// value holds from time 0: a layer that will move in from the side waits
-/// there.
+/// there. A step that plays several times without going back adds its delta
+/// once more for every play (see [`Span::travelled`]).
 pub(crate) fn additive<V: Blend, S: Step<V>>(
     zero: &V,
     steps: &[S],
@@ -143,7 +188,7 @@ pub(crate) fn additive<V: Blend, S: Step<V>>(
         let span = step.span();
         let from = step.from(zero);
         let delta = if time >= span.start {
-            from.blend(&step.to(zero, &from), span.progress(time))
+            from.blend(&step.to(zero, &from), span.travelled(time))
         } else if position == 0 {
             from
         } else {

@@ -411,18 +411,16 @@ fn an_error_keeps_the_advice_of_the_ai_that_failed() {
 }
 
 #[test]
-fn with_no_ai_ready_the_panel_says_so_and_opens_the_settings() {
+fn with_no_ai_ready_the_panel_says_so_and_the_settings_open_only_when_asked_for() {
     let mut harness = harness(ready(&[]), Arc::default());
-    harness.run_steps(2);
+    harness.run_steps(4);
+    assert!(harness.query_by_label("Connect an AI to start").is_some());
     assert!(
-        harness.state().chat.is_settings_open(),
-        "opened by themselves"
+        !harness.state().chat.is_settings_open(),
+        "nothing opens the settings by itself"
     );
-    harness.get_by_label("Done").click();
-    harness.run_steps(2);
-    assert!(!harness.state().chat.is_settings_open());
-    // They do not open by themselves again, but the panel offers them.
-    harness.run_steps(2);
+    assert!(harness.query_by_label("Done").is_none());
+    harness.run_steps(20);
     assert!(!harness.state().chat.is_settings_open());
     // Both the panel and the box offer it: send becomes "Set up AI".
     assert_eq!(harness.query_all_by_label("Set up AI").count(), 2);
@@ -431,7 +429,33 @@ fn with_no_ai_ready_the_panel_says_so_and_opens_the_settings() {
         .next()
         .unwrap()
         .click();
+    harness.run_steps(DIALOG_FRAMES);
+    assert!(harness.state().chat.is_settings_open());
+    harness.get_by_label("Done").click();
     harness.run_steps(2);
+    assert!(!harness.state().chat.is_settings_open());
+}
+
+#[test]
+fn a_key_press_opens_the_settings_only_from_the_button_that_has_the_keyboard() {
+    let mut harness = harness(ready(&[]), Arc::default());
+    harness.run_steps(4);
+    // Keys with nothing focused reach no button.
+    for key in [Key::Enter, Key::Space] {
+        harness.key_press(key);
+        harness.run_steps(3);
+        assert!(!harness.state().chat.is_settings_open(), "{key:?}");
+    }
+    // Enter on the focused button does open them.
+    harness
+        .query_all_by_label("Set up AI")
+        .next()
+        .unwrap()
+        .focus();
+    harness.run_steps(2);
+    assert!(!harness.state().chat.is_settings_open(), "focus alone");
+    harness.key_press(Key::Enter);
+    harness.run_steps(3);
     assert!(harness.state().chat.is_settings_open());
 }
 

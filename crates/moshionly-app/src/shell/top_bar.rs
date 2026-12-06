@@ -41,6 +41,12 @@ pub struct TopBar<'a> {
     pub system_theme_hint: Option<&'a str>,
     /// Floating or docked panels, for the check marks in the menu.
     pub layout: LayoutStyle,
+    /// Whether the rulers are showing, for the check mark in the menu.
+    pub rulers: bool,
+    /// Whether the guides are showing.
+    pub guides_shown: bool,
+    /// Whether the guides are locked.
+    pub guides_locked: bool,
     /// Which commands are enabled.
     pub commands: &'a CommandRegistry,
     /// Room to leave at the left edge for the window's own buttons.
@@ -319,8 +325,11 @@ const RECENT_SHOWN: usize = 5;
 
 /// Width of the category column of the main menu.
 const CATEGORY_WIDTH: f32 = 128.0;
-/// Width of the command column of the main menu.
-const COMMAND_WIDTH: f32 = 248.0;
+/// Width of the command column of the main menu: room for its longest
+/// line, a name, a gap and a shortcut ("Switch between Design and Animate",
+/// about 284 points). A line wider than the column sticks out of it, and
+/// the hover colour and hairlines of the others stop short of it.
+const COMMAND_WIDTH: f32 = 288.0;
 
 /// What was chosen in the main menu.
 enum Chosen {
@@ -403,11 +412,17 @@ fn main_menu(ui: &mut Ui, bar: &TopBar<'_>) -> Option<Chosen> {
                             CommandId::ThemeDark => Some(bar.theme_mode == ThemeMode::Dark),
                             CommandId::LayoutFloating => Some(bar.layout == LayoutStyle::Floating),
                             CommandId::LayoutDocked => Some(bar.layout == LayoutStyle::Docked),
+                            CommandId::ShowRulers => Some(bar.rulers),
+                            CommandId::ShowGuides => Some(bar.guides_shown),
+                            CommandId::LockGuides => Some(bar.guides_locked),
                             _ => None,
                         };
                         let row = command_row(ui, id, bar.commands, checked);
                         let row = match bar.system_theme_hint {
                             Some(hint) if id == CommandId::ThemeSystem => row.on_hover_text(hint),
+                            _ if id == CommandId::ShowRulers => row.on_hover_text(
+                                "Hides only the rulers. Guides stay until you hide them with Show guides.",
+                            ),
                             _ => row,
                         };
                         if row.clicked() {
@@ -448,6 +463,7 @@ fn category_icon(category: Category) -> &'static str {
     match category {
         Category::File => icons::FILE,
         Category::Edit => icons::PEN_NIB,
+        Category::Arrange => icons::ALIGN_LEFT,
         Category::View => icons::EYE,
         Category::Playback => icons::PLAY,
         Category::Tools => icons::CURSOR,

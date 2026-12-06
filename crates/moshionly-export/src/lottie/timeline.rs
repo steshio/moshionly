@@ -2,8 +2,8 @@
 //! evaluation gives them, and the hints that say where they change.
 
 use moshionly_core::eval::{Property, PropertyValue, value_at};
-use moshionly_core::model::{CornerRadius, Paint, Stroke};
-use moshionly_core::{Document, Node, NodeData, NodeId};
+use moshionly_core::model::{CornerRadius, Paint, Play, Stroke, Timing};
+use moshionly_core::{Document, Node, NodeId};
 
 use crate::progress::CancelToken;
 
@@ -113,13 +113,36 @@ impl<'a> Timeline<'a> {
     }
 
     fn add_hints(&self, animation: &Node, hints: &mut Hints) {
-        let Some((start, end)) = animation.data.span() else {
+        let Some((start, _)) = animation.data.span() else {
             return;
         };
-        let (start, end) = (self.clock.frame(start), self.clock.frame(end));
-        match (&animation.data, animation.data.easing()) {
-            (NodeData::Show(_) | NodeData::Hide(_), _) | (_, None) => hints.cut(start),
-            (_, Some(easing)) => hints.add(start, end, *easing),
+        let (Some(timing), Some(easing)) = (animation.data.timing(), animation.data.easing())
+        else {
+            // A `show` or a `hide`, or sound: it may change things at its
+            // moment.
+            hints.cut(self.clock.frame(start));
+            return;
+        };
+        for play in self.plays(timing) {
+            hints.add_play(
+                self.clock.frame(play.start),
+                self.clock.frame(play.end),
+                *easing,
+                play.backwards,
+            );
+        }
+    }
+
+    /// The plays of an animation that start within the export: one for an
+    /// animation that does not repeat, even when it ends after the export.
+    pub fn plays(&self, timing: &Timing) -> Vec<Play> {
+        match timing.cycles() {
+            Some(cycles) => cycles.plays_until(self.clock.end_ms).collect(),
+            None => vec![Play {
+                start: timing.start,
+                end: timing.end,
+                backwards: false,
+            }],
         }
     }
 

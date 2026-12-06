@@ -178,6 +178,7 @@ mod tests {
             layer: LayerProps::new(id, 0.0, 0.0, 100.0, 100.0),
             duration: 1000.0,
             fill: None,
+            guides: Vec::new(),
         })
         .with_id(id)
         .with_index(index)

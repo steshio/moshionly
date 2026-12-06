@@ -175,10 +175,14 @@ impl<'a> Timeline<'a> {
         let duration = duration.max(0.0);
         let end = duration.max(model::last_end(groups));
 
-        // Zoom so the scene fits: on first show and when asked.
+        // Zoom so the scene fits: on first show and when asked. Later plays
+        // of a repeating action are left out, so that a high count of plays
+        // does not make the scene a sliver; they can be scrolled to.
         if state.fit_requested && rect.width() > 0.0 {
+            let first_plays = groups.iter().flat_map(|group| &group.bars);
+            let fit = first_plays.fold(duration, |end, bar| end.max(bar.end));
             let room = TimelineLayout::compute(rect, state, theme).fit_width();
-            state.points_per_second = scale::zoom_to_fit(end.max(1.0), room);
+            state.points_per_second = scale::zoom_to_fit(fit.max(1.0), room);
             state.scroll_x = 0.0;
             state.fit_requested = false;
         }
@@ -376,6 +380,42 @@ impl<'a> Timeline<'a> {
                         fixed: bar.fixed,
                     };
                     bars::paint_bar(ui, &tracks_painter, bar_rect, &bar.label, bar.icon, look);
+
+                    // The later plays of a repeating action, as faint
+                    // copies. A click on one selects the action.
+                    if let Some(repeats) = bar.repeats {
+                        let right = s.time(layout.tracks.right());
+                        let until = match repeats.plays {
+                            Some(_) => right,
+                            None => right.min(duration),
+                        };
+                        let mut area: Option<Rect> = None;
+                        for replay in bar.replays(until) {
+                            let copy = layout.bar_rect(index, replay.start, replay.end);
+                            if copy.right() < layout.tracks.left() {
+                                continue;
+                            }
+                            bars::paint_replay(ui, &tracks_painter, copy, look, replay.backwards);
+                            area = Some(area.map_or(copy, |area| area.union(copy)));
+                        }
+                        let clicked = area
+                            .filter(|_| !bar.fixed && !group.locked)
+                            .and_then(|area| {
+                                interact_in(
+                                    ui,
+                                    area,
+                                    layout.tracks,
+                                    id.with(("replays", bar.key.as_str())),
+                                    Sense::click(),
+                                )
+                            })
+                            .is_some_and(|response| response.clicked());
+                        if clicked {
+                            events.push(TimelineEvent::SelectionChanged {
+                                bars: selection_after_click(selection, &bar.key, toggle),
+                            });
+                        }
+                    }
 
                     // The ends: grabbing one resizes the bar. A marker of
                     // an instant has no length to change: all of it moves.

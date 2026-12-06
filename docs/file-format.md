@@ -9,7 +9,7 @@ The reference tables in the middle of this document are generated from the code 
 ```json
 {
   "format": "moshionly",
-  "version": 4,
+  "version": 5,
   "name": "Launch teaser",
   "nodes": [
     { "id": "ab12", "parent": null, "index": "a0", "type": "artboard", "name": "Scene 1",
@@ -25,7 +25,7 @@ The reference tables in the middle of this document are generated from the code 
 | Field | Value | Meaning |
 |---|---|---|
 | `format` | `"moshionly"` | Says what the file is. Anything else is refused as "not a Moshionly project". |
-| `version` | whole number | The version of the format. This document describes version 4, which added the `glow`, `noise` and `directional_blur` effects and their animations; version 3 added video and sound (`video` and `audio`), and version 2 components (`component` and `instance`). Older files are read as they are. |
+| `version` | whole number | The version of the format. This document describes version 5, which added repeating actions (`repeat`, `alternate` and `repeat_gap` on animations) and scene guides (`guides` on artboards); version 4 added the `glow`, `noise` and `directional_blur` effects and their animations, version 3 video and sound (`video` and `audio`), and version 2 components (`component` and `instance`). Older files are read as they are. |
 | `name` | string | The name of the project. May be left out. |
 | `nodes` | list of nodes | Everything in the project, as a flat list. |
 
@@ -121,6 +121,7 @@ A root frame with a size, a background and its own timeline. Everything else liv
 |---|---|---|---|
 | `duration` | number | `4000` | Length of the artboard's timeline in milliseconds, at least 1. |
 | `fill` | [paint](#paint) | none | Background. Default: none, a transparent artboard. |
+| `guides` | list of [guide](#guide) | `[]` | Guide lines to line things up with in the editor: layers snap to them while they are moved, resized or drawn. They are measured from the artboard's top-left corner, so they move with it, and they are never drawn into pictures, videos or exports. At most 200. |
 
 #### `group`
 
@@ -257,6 +258,9 @@ Every animation that runs over time has these. `show`, `hide`, `audio` and `anim
 | `start` | number | required | When the animation starts, in milliseconds from the start of the artboard, 0 or more. |
 | `end` | number | required | When the animation ends, in milliseconds from the start of the artboard. Not before `start`; equal to `start` makes it instant. |
 | `easing` | [easing](#easing) | `{"type":"smooth","intensity":50}` | How progress is paced between `start` and `end`. |
+| `repeat` | [repeat](#repeat) | `1` | How many times the action plays, from `start` to `end` each time: a whole number, or `"forever"` for until the end of the scene. 1 plays it once. Has no effect on an action without length. |
+| `alternate` | boolean | `false` | Whether every other play runs backwards, with its easing played backwards too. Without it each play starts over. |
+| `repeat_gap` | number | `0` | The pause between one play and the next, in milliseconds, 0 or more. |
 
 ### Property animations
 
@@ -737,6 +741,24 @@ One colour at one position of a gradient.
 | `offset` | number | required | Position along the gradient, 0 to 1. |
 | `color` | colour | required | Colour at that position. |
 
+#### `guide`
+
+A guide line on an artboard: it helps line things up in the editor and is not part of the design.
+
+| Field | Value | Default | Meaning |
+|---|---|---|---|
+| `axis` | `"vertical"` or `"horizontal"` | required | Which way the guide runs. |
+| `position` | number | required | Where the guide is, in pixels from the artboard's left edge (for a vertical guide) or top edge (for a horizontal one). May be negative or beyond the artboard's size, to mark a margin outside it. |
+
+#### `guide_axis`
+
+Which way a guide runs.
+
+| Value | Meaning |
+|---|---|
+| `"vertical"` | A line running up and down, at `position` pixels from the left edge of the artboard. Things snap to it sideways. |
+| `"horizontal"` | A line running across, at `position` pixels from the top edge of the artboard. Things snap to it up and down. |
+
 #### `stroke`
 
 The outline of a layer.
@@ -940,6 +962,13 @@ With `"type": "bezier"`: A cubic Bezier curve from (0, 0) to (1, 1), as in CSS `
 | `y1` | number | required | Vertical position of the first control point. May leave 0 to 1. |
 | `x2` | number | required | Horizontal position of the second control point, 0 to 1. |
 | `y2` | number | required | Vertical position of the second control point. May leave 0 to 1. |
+
+#### `repeat`
+
+How many times an action plays: a whole number, or "forever".
+
+- whole number: Plays this many times in all; 1 plays once.
+- `"forever"`: Plays again and again until the end of the scene.
 
 #### `offset`
 
@@ -1209,6 +1238,36 @@ Recognised are thousands separators (`,`, a space, `'`, or `.` with a decimal co
 
 `bezier` takes the four numbers of a CSS `cubic-bezier`.
 
+### Repeating an action
+
+An action with a length plays once, from `start` to `end`. Three fields make it play more than once:
+
+| Field | Meaning |
+|---|---|
+| `repeat` | How many times it plays in all: `3` plays it three times, `"forever"` plays it again and again until the end of the scene. Left out, or `1`, it plays once. |
+| `alternate` | `true` makes every other play run backwards. Left out, every play starts over. |
+| `repeat_gap` | A pause in milliseconds between one play and the next. Left out, the plays follow each other at once. |
+
+`start` and `end` always describe the first play, so a play lasts `end - start`, and the next one starts `end - start + repeat_gap` after the one before. Changing `end` changes the length of every play. An action without a length (`end` equal to `start`) cannot repeat. `show`, `hide`, `audio` and `video` do not repeat. Every other action does: property animations, presets, text animations and counters.
+
+How a play looks:
+
+- **Replacing animations** (everything but `move` and `rotate`) start over in every play, from their `from` (or, when there is none, the value the property had when the action started) to their `to`. After the last play the value stays at where that play ended.
+- **Additive animations** (`move` and `rotate`) go on from where the play before ended, so every play adds its change once more: a `rotate` `to` 360 that plays 3 times turns 1080 degrees, and a `move` `to` `{ "x": 100 }` that plays 3 times ends 300 pixels further on. Between plays they hold.
+- **Back and forth** (`alternate`) plays the second play, the fourth and so on in reverse: the same motion backwards, with the easing played backwards too. An `accelerate` easing that starts slowly there ends slowly on the way back. Nothing piles up: a `move` or `rotate` that goes back and forth stays between its two ends. After an even number of plays it has come back to where it began; after an odd number it stays at the far end.
+- **Pauses** (`repeat_gap`) hold the value where the play before ended: its `to`, or, after a play that ran backwards, its `from`.
+- **Text animations** play as a whole: every letter, word or line comes in (or goes out) again in each play, and with `alternate` the second play runs the first one backwards. **Counters** count again in each play.
+
+A repeating action is as old as its first play: it stays the most recently started one on its property through all its plays, so another action that starts in the middle of it takes over (from the value at that moment) and the repeating one does not come back. A second action that starts later on the same property therefore ends a loop; put the loop on a layer of its own, or in a group, to keep it going.
+
+A table of a layer at `opacity: 100` with an `opacity` animation from 0 to 100 between 0 and 1000, linear, `repeat` 3 and `alternate`:
+
+| Time | 250 | 1000 | 1250 | 2000 | 2250 | 3000 | later |
+|---|---|---|---|---|---|---|---|
+| opacity | 25 | 100 | 75 | 0 | 25 | 100 | 100 |
+
+Without `alternate` the same action reads 25, 0, 25, 0, 25, 100, 100: it starts over at 1000 and at 2000.
+
 ### The length of the timeline
 
 An artboard's `duration` is the length of its timeline. Animations, videos and sound may end after it; export stops at the duration. A frame can be asked for at any time, also past the end.
@@ -1236,7 +1295,7 @@ What an instance shows at a moment is what the component's own type draws (its f
 
 The rules: an instance's `component` must name a `component` layer; a component cannot be inside another component; and no component may show itself, by holding an instance of itself or of a component that shows it. Instances of other components inside a component are fine. Removing a component that instances still show is refused; the editor and the agents' `remove` first *detach* those instances, replacing each with a `group` that looks the same, with copies of the component's layers and of their animations (except that a group from an instance resized out of proportion keeps stroke widths and font sizes, and one from an instance with a negative `time_offset` squeezes the animations under way at 0 ms into what is left of them; the agents' tools warn when that happens). A `group` and a `component` have the same fields, so an update can turn one into the other by setting `type`.
 
-Version 2 of the format added `component` and `instance`, version 3 added `video` and `audio`, and version 4 the effects `glow`, `noise` and `directional_blur`. An older file is read as it is and saved as the current version.
+Version 2 of the format added `component` and `instance`, version 3 added `video` and `audio`, version 4 the effects `glow`, `noise` and `directional_blur`, and version 5 added repeating actions and scene guides. An older file is read as it is and saved as the current version.
 
 ## Effects
 
@@ -1251,6 +1310,28 @@ Every layer but an artboard can have these, each at most once:
 They are drawn in this order, from the inside out: the layer's content; its grain; its shadow and then its glow behind it; the blur; the directional blur; then its clip or mask, blend mode and opacity. On a group they apply to everything in it, drawn together; on a text layer, to the whole text. Lengths are in the layer's own pixels, so effects turn and scale with it.
 
 Lottie exports keep the shadow, the glow (without its spread), the blur and the directional blur (across or down only); grain is left out. Each is named in the export's warnings. Grain changes every pixel, which GIF compression can't pack small, so a GIF with grain is much larger than an MP4 or WebM of the same scene.
+
+## Guides
+
+An `artboard` can list `guides`: lines that help to line things up in the editor, like the lines you pull out of the rulers. They are marks for the person editing, not part of the design.
+
+```json
+{ "id": "ab12", "parent": null, "index": "a0", "type": "artboard", "name": "Scene 1",
+  "width": 1920, "height": 1080,
+  "guides": [
+    { "axis": "vertical", "position": 96 },
+    { "axis": "vertical", "position": 1824 },
+    { "axis": "horizontal", "position": 54 },
+    { "axis": "horizontal", "position": 1026 }
+  ] }
+```
+
+- A `vertical` guide runs up and down and is `position` pixels from the artboard's left edge; a `horizontal` guide runs across and is `position` pixels from its top edge. The four above mark a margin of 96 by 54 pixels, the 5% title-safe area of a 1920 by 1080 video.
+- Guides are measured from the artboard's top-left corner, so they move with the artboard when its `x` and `y` change. A position may be negative or larger than the artboard, to mark something outside it.
+- An artboard has at most 200 guides. Their order does not matter, and two guides may share a position.
+- The editor snaps the layers of the artboard to its guides while they are moved, resized or drawn, and a guide can be dragged, deleted, hidden and locked there. None of that is saved: hiding and locking are settings of the editor, not of the project.
+- Guides are never drawn: not in pictures from the editor or from an agent's `screenshot`, not in PNG, GIF, MP4, WebM or ProRes exports, and not in Lottie files, which leave them out without a warning.
+- An agent reads and sets them like any other field: `{"op": "update", "id": "ab12", "patch": {"guides": [{"axis": "vertical", "position": 96}]}}` replaces the list (a list is replaced as a whole), and `"guides": null` removes them all.
 
 ## Images
 
@@ -1303,7 +1384,7 @@ A plugin that sends a design to Moshionly sends a list of layer nodes in the for
 - Only layers are accepted, no animations, and no `video`: video and sound always refer to files on the computer, which a design sent from elsewhere may not do.
 - A top-level `artboard` becomes an artboard, or, when the design is placed inside an existing artboard, a group that clips and keeps the artboard's size and fill.
 
-Set `source_id` on every layer to something that identifies it in the tool it comes from, for example `figma:<file key>:<node id>`. When the same design is sent again, Moshionly pairs the old layers with the new ones by `source_id` and moves each layer's animations over to its new version. Layers that share a `source_id` (copies of one component, say) are paired in order: the first old one with the first new one, and so on. Animations of layers that no longer exist are removed, and so are animations of a type that does not work on what a layer has become.
+Set `source_id` on every layer to something that identifies it in the tool it comes from, for example `figma:<file key>:<node id>`. When the same design is sent again, Moshionly pairs the old layers with the new ones by `source_id` and moves each layer's animations over to its new version. Layers that share a `source_id` (copies of one component, say) are paired in order: the first old one with the first new one, and so on. Animations of layers that no longer exist are removed, and so are animations of a type that does not work on what a layer has become. A scene that is replaced keeps its place on the canvas, the length of its timeline and its [guides](#guides).
 
 A design may hold `component` and `instance` nodes; an instance's `component` then names a component of the design, which gets its new id. A component that was made in Moshionly from an imported group stays a component when the design is sent again and that group is still there, and its instances elsewhere follow it; if the group is gone, those instances are detached first.
 
@@ -1316,7 +1397,7 @@ This is `crates/moshionly-core/examples/demo.moshi`: a card that fades and slide
 ```json
 {
   "format": "moshionly",
-  "version": 4,
+  "version": 5,
   "name": "Launch day",
   "nodes": [
     {"id":"scene","parent":null,"index":"a0","type":"artboard","name":"Launch day","width":1080,"height":1080,"fill":"#F2F3F5"},

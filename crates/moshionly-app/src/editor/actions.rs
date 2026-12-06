@@ -1145,6 +1145,55 @@ mod tests {
     }
 
     #[test]
+    fn a_duplicate_keeps_the_repeat_settings_and_undo_takes_them_back() {
+        use moshionly_core::model::Repeat;
+        let mut editor = editor();
+        editor.selection.select(id("loose"));
+        let fade = editor.add_actions(NodeType::FadeIn, 0.0).unwrap()[0].clone();
+        editor
+            .apply(
+                "Repeat",
+                &[
+                    Edit::set(fade.clone(), "repeat", json!("forever")),
+                    Edit::set(fade.clone(), "alternate", json!(true)),
+                    Edit::set(fade.clone(), "repeat_gap", json!(120)),
+                ],
+            )
+            .unwrap();
+        let copy = editor.duplicate_actions().unwrap()[0].clone();
+        let timing = |editor: &Editor, id: &NodeId| {
+            editor
+                .document()
+                .get(id)
+                .unwrap()
+                .data
+                .timing()
+                .unwrap()
+                .clone()
+        };
+        let (a, b) = (timing(&editor, &fade), timing(&editor, &copy));
+        assert_eq!(b.repeat, Repeat::Forever);
+        assert!(b.alternate && b.repeat_gap == 120.0);
+        assert_eq!(
+            (a.repeat, a.alternate, a.repeat_gap),
+            (b.repeat, b.alternate, b.repeat_gap)
+        );
+        // Undoing the copy and then the repeat leaves a plain fade.
+        editor.undo().unwrap();
+        editor.undo().unwrap();
+        let plain = timing(&editor, &fade);
+        assert_eq!(plain.repeat, Repeat::Times(1));
+        assert!(!plain.alternate && plain.repeat_gap == 0.0);
+        // Moving the action on the timeline keeps them as well.
+        editor
+            .apply("Repeat", &[Edit::set(fade.clone(), "repeat", json!(3))])
+            .unwrap();
+        let moved = retime(editor.document(), &fade, 400.0, 900.0).unwrap();
+        editor.apply("Move", &[moved]).unwrap();
+        assert_eq!(timing(&editor, &fade).repeat, Repeat::Times(3));
+    }
+
+    #[test]
     fn duplicating_a_folder_names_the_copy() {
         let (mut editor, folder, _) = grouped();
         editor.select_folder(&folder);

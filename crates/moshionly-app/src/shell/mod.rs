@@ -6,6 +6,8 @@
 //! [`Shell::show`] draws the whole window once per frame and returns the
 //! commands it could not carry out itself.
 
+mod arrange_commands;
+mod canvas_menu;
 mod canvas_panel;
 mod chat_panel;
 mod component_commands;
@@ -16,6 +18,7 @@ mod files;
 mod inspector;
 mod layers_panel;
 pub mod layout;
+mod missing_fonts;
 mod parts;
 mod projects;
 mod tool_bar;
@@ -32,6 +35,7 @@ use moshionly_render::{FontLibrary, Renderer};
 
 use self::files::PathPrompt;
 use self::{
+    canvas_menu::CanvasMenu,
     canvas_panel::CanvasDrag,
     inspector::PanelTab,
     parts::{Edge, edge_line},
@@ -59,6 +63,7 @@ use crate::{
         Editor,
         actions::{ActionError, targets_of, with_emptied_folders},
         clips::{ClipDrag, clip_key, clip_of},
+        guides::GuideRef,
         pen::Pen,
         playback::{Playback, step_frames},
         text::TextEditing,
@@ -69,7 +74,7 @@ use crate::{
     settings::Settings,
     theme::{self, Theme, ThemeMode},
     timeline::{BarCommand, Timeline, TimelineEvent, TimelineLayout, TimelineState},
-    viewport::Camera,
+    viewport::{Camera, Measurement},
     widgets::{Grow, Toast, Toasts, splitter},
 };
 
@@ -185,6 +190,18 @@ pub struct Shell {
     drag: Option<CanvasDrag>,
     /// Snapping guides to draw while dragging.
     guides: Vec<[Pos2; 2]>,
+    /// Whether the guide lines are drawn, and snapped to. Not remembered:
+    /// guides that were hidden last time would look lost.
+    show_guides: bool,
+    /// Guides cannot be moved, removed or added while this is on.
+    lock_guides: bool,
+    /// The guide that was clicked, which Delete removes.
+    selected_guide: Option<GuideRef>,
+    /// The guides the canvas was given in the last frame, in the order its
+    /// events number them.
+    guide_refs: Vec<GuideRef>,
+    /// The distances shown while a guide is dragged.
+    guide_measurements: Vec<Measurement>,
     /// The world position under the pointer, while it is over the canvas.
     pointer: Option<Pos2>,
     /// A path being drawn with the pen.
@@ -221,12 +238,25 @@ pub struct Shell {
     recent_imports: VecDeque<(Instant, usize)>,
     /// The Export dialog, while it is open.
     export: Option<export_dialog::ExportDialog>,
+    /// The Replace fonts dialog, while it is open.
+    replace_fonts: Option<missing_fonts::ReplaceFonts>,
+    /// The missing fonts the notice over the canvas was hidden for: it
+    /// shows again when the fonts that are missing are others.
+    fonts_notice_hidden: Vec<String>,
     /// Home, the page with the person's projects.
     home: projects::HomeState,
     /// The project's name being changed in the top bar.
     project_rename: Option<crate::widgets::NameEdit>,
     /// The scene whose name is being changed on the canvas.
     scene_rename: Option<(NodeId, crate::widgets::NameEdit)>,
+    /// The right-click menu of the canvas, while it is open.
+    canvas_menu: Option<CanvasMenu>,
+    /// A press closed the canvas menu: the canvas ignores that press until
+    /// the button is let go.
+    menu_swallow: bool,
+    /// Where "Paste here" chosen from the canvas menu pastes: a point on
+    /// the canvas.
+    paste_at: Option<Pos2>,
 }
 
 /// What [`Shell::show`] hands back to the app.
@@ -320,11 +350,20 @@ impl Shell {
             CommandId::ImportMedia,
             Some(crate::media::FFMPEG_NEEDED.to_owned()),
         );
+        edit_commands::explain_edit_commands(&mut commands);
+        component_commands::explain_component_commands(&mut commands);
+        arrange_commands::explain_arrange_commands(&mut commands);
+        commands.set_disabled_reason(
+            CommandId::ReplaceFonts,
+            Some("No fonts are missing from this project.".to_owned()),
+        );
         let home = projects::HomeState::new(renderer.fonts().clone());
+        let mut inspector = InspectorState::default();
+        inspector.set_recent_fonts(settings.recent_fonts.clone());
         Self {
             settings,
             commands,
-            inspector: InspectorState::default(),
+            inspector,
             toasts: Toasts::default(),
             palette: Palette::default(),
             playback: Playback::new(),
@@ -365,6 +404,11 @@ impl Shell {
             timeline_layout: None,
             drag: None,
             guides: Vec::new(),
+            show_guides: true,
+            lock_guides: false,
+            selected_guide: None,
+            guide_refs: Vec::new(),
+            guide_measurements: Vec::new(),
             pointer: None,
             pen: None,
             text_edit: None,
@@ -381,9 +425,14 @@ impl Shell {
             connect_open: false,
             recent_imports: VecDeque::new(),
             export: None,
+            replace_fonts: None,
+            fonts_notice_hidden: Vec::new(),
             home,
             project_rename: None,
             scene_rename: None,
+            canvas_menu: None,
+            menu_swallow: false,
+            paste_at: None,
         }
     }
 
@@ -547,6 +596,21 @@ impl Shell {
         &mut self.commands
     }
 
+    /// Whether the guide lines are showing.
+    pub fn guides_shown(&self) -> bool {
+        self.show_guides
+    }
+
+    /// Whether the guides are locked.
+    pub fn guides_locked(&self) -> bool {
+        self.lock_guides
+    }
+
+    /// The guide that was clicked, if one is selected.
+    pub fn selected_guide(&self) -> Option<&GuideRef> {
+        self.selected_guide.as_ref()
+    }
+
     /// The command palette, for opening it from outside.
     pub fn palette_mut(&mut self) -> &mut Palette {
         &mut self.palette
@@ -599,10 +663,16 @@ impl Shell {
         {
             self.scene_rename = None;
         }
+        // A font the font picker is only showing is put back before anything
+        // else this frame can begin an undo step of its own.
+        inspector::watch_font_preview(&mut self.inspector, &mut self.editor, &ctx);
         // Escape closes an open menu or the palette, and ends a path or text
         // being edited, before it means anything else.
         let overlay_open = self.overlay_open(&ctx);
         self.overlay_at_frame_start = overlay_open;
+        // A press outside the canvas menu closes it, before the canvas
+        // sees that press.
+        self.close_canvas_menu_on_press(&ctx);
 
         self.now = ctx.input(|i| i.time);
         self.editor.attach(&ctx);
@@ -648,6 +718,9 @@ impl Shell {
             system_theme_hint: (!theme::system_theme_known(&ctx))
                 .then_some(theme::SYSTEM_THEME_UNKNOWN),
             layout: self.settings.layout,
+            rulers: self.settings.view.rulers,
+            guides_shown: self.show_guides,
+            guides_locked: self.lock_guides,
             commands: &self.commands,
             leading_inset: self.title_inset.filter(|_| !fullscreen).unwrap_or(0.0),
             drags_window: self.title_inset.is_some(),
@@ -732,6 +805,13 @@ impl Shell {
         if let Some(message) = inspected.info {
             self.toasts.push(Toast::info(message));
         }
+        if let Some(family) = &inspected.chose_font
+            && self.settings.remember_font(family)
+        {
+            self.inspector
+                .set_recent_fonts(self.settings.recent_fonts.clone());
+            self.settings_changed = true;
+        }
         if inspected.replace_image {
             self.replace_image_dialog();
         }
@@ -761,10 +841,15 @@ impl Shell {
 
         self.splitters(ui, window, &layout);
 
-        // Toasts stack upwards from just above the tool bar. Messages from
-        // the engine name layers by id, for agents; people read names.
-        let toast_anchor = tool_bar::tool_bar_rect(layout.clear, theme).center_top()
-            - egui::vec2(0.0, theme.space.lg);
+        // Toasts stack upwards from just above the tool bar, or above the
+        // missing fonts notice when that sits there. Messages from the
+        // engine name layers by id, for agents; people read names.
+        let notice = self.fonts_notice(&ctx, layout.clear);
+        let bar = tool_bar::tool_bar_rect(layout.clear, theme);
+        let toast_anchor = egui::pos2(
+            bar.center().x,
+            notice.map_or(bar.top(), |notice| notice.top()) - theme.space.lg,
+        );
         let document = self.editor.document();
         self.toasts
             .reword_new(|text| crate::editor::describe::readable(document, text));
@@ -773,24 +858,36 @@ impl Shell {
         requested.extend(self.palette.show(&ctx, &self.commands));
         self.connect_dialog(&ctx);
         self.export_dialog(&ctx);
+        self.replace_fonts_dialog(&ctx);
         self.unsaved_prompt(&ctx);
         self.path_prompt(&ctx);
         self.nudge(&ctx);
+        requested.extend(self.show_canvas_menu(ui));
         let keyboard = self.keyboard(&ctx);
         // An Escape that ended typing in a field is spent on the field.
         let escape_spent = overlay_open || self.typed_last_frame;
-        requested.extend(
-            self.commands
-                .triggered(&ctx, keyboard)
-                .into_iter()
-                .filter(|id| !(escape_spent && *id == CommandId::Deselect)),
-        );
+        let pressed: Vec<CommandId> = self
+            .commands
+            .triggered(&ctx, keyboard)
+            .into_iter()
+            .filter(|id| !(escape_spent && *id == CommandId::Deselect))
+            .collect();
+        // A shortcut works on what the menu works on, which it then no
+        // longer needs to offer.
+        if !pressed.is_empty() {
+            self.canvas_menu = None;
+        }
+        requested.extend(pressed);
         self.typed_last_frame = !self.keyboard(&ctx).is_editor();
         let mut output = ShellOutput::default();
         for id in requested {
             if !self.run(&ctx, id) {
                 output.commands.push(id);
             }
+        }
+        self.paste_at = None;
+        if self.menu_swallow && !ctx.input(|i| i.pointer.any_down()) {
+            self.menu_swallow = false;
         }
         self.update_commands();
         // Messages added after the toasts were drawn show on the next frame.
@@ -814,9 +911,11 @@ impl Shell {
             || self.component_drag.is_some()
             || self.connect_open
             || self.export.is_some()
+            || self.replace_fonts.is_some()
             || self.path_prompt.is_some()
             || self.project_rename.is_some()
             || self.scene_rename.is_some()
+            || self.canvas_menu.is_some()
     }
 
     /// Who has the keyboard right now: the editor, or a field or the
@@ -827,11 +926,17 @@ impl Shell {
     }
 
     /// Whether the canvas holds an undo step open: a drag of the selection,
-    /// a layer being drawn, or text being added.
+    /// of a gradient's handle, a layer being drawn, or text being added.
     fn canvas_gesture(&self) -> bool {
         matches!(
             self.drag,
-            Some(CanvasDrag::Selection(_) | CanvasDrag::Create(_) | CanvasDrag::Animate(_))
+            Some(
+                CanvasDrag::Selection(_)
+                    | CanvasDrag::Gradient(_)
+                    | CanvasDrag::Create(_)
+                    | CanvasDrag::Animate(_)
+                    | CanvasDrag::Guide(_)
+            )
         ) || self
             .text_edit
             .as_ref()
@@ -1041,11 +1146,14 @@ impl Shell {
     }
 
     /// The arrow keys move the selection by a pixel, or ten with Shift,
-    /// unless a field or the palette has the keyboard.
+    /// unless a field, the palette or an open menu has the keyboard: a menu
+    /// uses them to move between its lines.
     fn nudge(&mut self, ctx: &Context) {
         if !self.keyboard(ctx).is_editor()
             || self.editor.selection.is_empty()
             || self.drag.is_some()
+            || self.canvas_menu.is_some()
+            || egui::Popup::is_any_open(ctx)
         {
             return;
         }
@@ -1463,10 +1571,19 @@ impl Shell {
         self.commands.set_enabled(CommandId::Redo, redo.is_some());
         self.commands.set_label(CommandId::Undo, undo);
         self.commands.set_label(CommandId::Redo, redo);
-        let selected = !self.editor.selection.is_empty();
+        let selected = !self.editor.selection.is_empty() || self.selected_guide.is_some();
         for id in [CommandId::Delete, CommandId::Deselect] {
             self.commands.set_enabled(id, selected);
         }
+        // Guides are cleared from the scene being worked on, unless locked.
+        let has_guides = self.editor.current_scene_has_guides();
+        self.commands
+            .set_enabled(CommandId::ClearGuides, has_guides && !self.lock_guides);
+        self.commands.set_disabled_reason(
+            CommandId::ClearGuides,
+            self.lock_guides
+                .then(|| "The guides are locked. Unlock them to clear them.".to_owned()),
+        );
         edit_commands::enable_edit_commands(&mut self.commands, &self.editor);
         edit_commands::enable_action_commands(
             &mut self.commands,
@@ -1474,8 +1591,15 @@ impl Shell {
             self.clipboard_kind,
         );
         component_commands::enable_component_commands(&mut self.commands, &self.editor);
+        arrange_commands::enable_arrange_commands(
+            &mut self.commands,
+            &self.editor,
+            self.inspector.tab == InspectorTab::Animate,
+        );
         // Selected actions can be deleted, copied and grouped on their own.
-        if self.on_actions() {
+        // Not while the canvas menu is open: its lines are about the layers,
+        // and choosing one lets go of the actions first.
+        if self.on_actions() && self.canvas_menu.is_none() {
             for id in [
                 CommandId::Delete,
                 CommandId::Copy,
@@ -1493,6 +1617,9 @@ impl Shell {
         // Media is read with ffmpeg; without it the command says so.
         self.commands
             .set_enabled(CommandId::ImportMedia, self.media.is_some());
+        let fonts_missing = self.missing_font_count() > 0;
+        self.commands
+            .set_enabled(CommandId::ReplaceFonts, fonts_missing);
         let has_artboards = !self.editor.document().artboards().is_empty();
         self.commands
             .set_enabled(CommandId::SelectAll, has_artboards);
@@ -1608,6 +1735,10 @@ impl Shell {
     /// Playing and moving the playhead only make Animate the editing mode:
     /// someone watching what the chat made keeps the chat.
     fn show_actions(&mut self) {
+        // Actions are now what is selected, and Delete must reach them, not
+        // a guide that was selected before. (Layers selected with them clear
+        // the guide when the canvas is drawn, but sound has no layer.)
+        self.selected_guide = None;
         self.inspector.tab = InspectorTab::Animate;
         self.show_inspector();
     }
@@ -1619,6 +1750,10 @@ impl Shell {
         if let Some(chosen) = inspector::tab_strip(ui, shown) {
             match chosen {
                 PanelTab::Design | PanelTab::Animate => {
+                    // What the tab being left was doing ends with it: a font
+                    // its picker was showing is put back, a field's edit
+                    // is one undo step.
+                    inspector::finish_edit(&mut self.inspector, &mut self.editor);
                     if let Some(tab) = chosen.editing() {
                         self.inspector.tab = tab;
                     }
@@ -1642,6 +1777,7 @@ impl Shell {
                     ui,
                     &mut self.inspector,
                     &mut self.editor,
+                    &self.commands,
                     canvas_gesture,
                 ),
                 chat: None,
@@ -1693,6 +1829,17 @@ impl Shell {
             CommandId::ThemeDark => self.set_theme(ctx, ThemeMode::Dark),
             CommandId::LayoutFloating => self.set_layout(LayoutStyle::Floating),
             CommandId::LayoutDocked => self.set_layout(LayoutStyle::Docked),
+            CommandId::ShowRulers => self.set_rulers(!self.settings.view.rulers),
+            CommandId::ShowGuides => {
+                self.show_guides = !self.show_guides;
+                self.selected_guide = None;
+            }
+            CommandId::LockGuides => {
+                self.lock_guides = !self.lock_guides;
+                self.selected_guide = None;
+            }
+            CommandId::ClearGuides => self.clear_guides(),
+            CommandId::Delete if self.selected_guide.is_some() => self.delete_selected_guide(),
             CommandId::CommandPalette => self.palette.toggle(),
             CommandId::Undo => self.undo_or_redo(true),
             CommandId::Redo => self.undo_or_redo(false),
@@ -1721,6 +1868,7 @@ impl Shell {
             CommandId::Deselect => {
                 self.editor.selection.clear();
                 self.editor.set_actions([]);
+                self.selected_guide = None;
             }
             CommandId::PlayPause => self.set_playing(!self.playback.is_playing()),
             CommandId::JumpToStart => self.editor.set_playhead(0.0),
@@ -1747,11 +1895,13 @@ impl Shell {
             }
             CommandId::AskAi => self.show_vibe(),
             CommandId::ConnectAgent => self.connect_open = true,
+            CommandId::ReplaceFonts => self.open_replace_fonts(),
             CommandId::Export => self.open_export_dialog(),
             CommandId::ImportImage => self.import_image_dialog(),
             CommandId::ImportMedia => self.import_media_dialog(),
             other if self.component_command(other) => {}
             other if self.edit_command(ctx, other) => {}
+            other if self.arrange_command(other) => {}
             CommandId::NewProject => self.request(FileAction::New),
             CommandId::GoHome => self.go_home(),
             CommandId::RenameProject => self.start_project_rename(),
@@ -1796,6 +1946,9 @@ impl Shell {
         } else {
             self.editor.redo()
         };
+        // A step may add or take away guides, which moves the others to
+        // other places in the list.
+        self.selected_guide = None;
         if let Err(error) = result {
             self.toasts.push(Toast::error(format!(
                 "That step could not be {}: {}",
@@ -1952,11 +2105,17 @@ impl Shell {
             .filter(|rect| rect.width() > 8.0 && rect.height() > 8.0)
             .unwrap_or(canvas);
         let margin = theme.space.lg;
+        // The rulers cover the edges of the canvas.
+        let ruler = if self.settings.view.rulers {
+            theme.size.canvas_ruler
+        } else {
+            0.0
+        };
         // The scene's name is drawn in the 20 points above it.
-        let top = theme.space.xxxl;
+        let top = theme.space.xxxl + ruler;
         let bottom = theme.size.tool_bar + theme.size.tool_bar_inset + theme.space.md;
         let area = Rect::from_min_max(
-            pos2(clear.left() + margin, clear.top() + top),
+            pos2(clear.left() + margin + ruler, clear.top() + top),
             pos2(
                 clear.right() - margin,
                 (clear.bottom() - bottom).max(clear.top() + margin),
@@ -1973,6 +2132,14 @@ impl Shell {
     /// True once, after panel sizes or the layout changed, so they can be saved.
     pub fn take_settings_changed(&mut self) -> bool {
         std::mem::take(&mut self.settings_changed)
+    }
+
+    /// Shows or hides the rulers, and remembers it.
+    fn set_rulers(&mut self, shown: bool) {
+        if self.settings.view.rulers != shown {
+            self.settings.view.rulers = shown;
+            self.settings_changed = true;
+        }
     }
 
     fn set_layout(&mut self, style: LayoutStyle) {
@@ -2022,10 +2189,16 @@ fn ends_a_canvas_drag(id: CommandId) -> bool {
             | CommandId::Paste
             | CommandId::PasteActions
             | CommandId::PasteEasing
+            | CommandId::PasteHere
+            | CommandId::ToggleHidden
+            | CommandId::ToggleLocked
             | CommandId::Duplicate
             | CommandId::Delete
+            | CommandId::ClearGuides
             | CommandId::Group
             | CommandId::Ungroup
+            | CommandId::UseAsMask
+            | CommandId::RemoveMask
             | CommandId::BringToFront
             | CommandId::BringForward
             | CommandId::SendBackward
@@ -2034,6 +2207,15 @@ fn ends_a_canvas_drag(id: CommandId) -> bool {
             | CommandId::InsertInstance
             | CommandId::GoToMainComponent
             | CommandId::DetachInstance
+            | CommandId::AlignLeft
+            | CommandId::AlignHorizontalCenter
+            | CommandId::AlignRight
+            | CommandId::AlignTop
+            | CommandId::AlignVerticalCenter
+            | CommandId::AlignBottom
+            | CommandId::DistributeHorizontal
+            | CommandId::DistributeVertical
+            | CommandId::TidyUp
             | CommandId::NewProject
             | CommandId::OpenProject
             | CommandId::Save
@@ -2041,6 +2223,7 @@ fn ends_a_canvas_drag(id: CommandId) -> bool {
             | CommandId::ImportImage
             | CommandId::ImportMedia
             | CommandId::Export
+            | CommandId::ReplaceFonts
     ) || Tool::from_command(id).is_some()
 }
 
@@ -2057,6 +2240,7 @@ fn tool_cursor(tool: Tool) -> CursorIcon {
 
 #[cfg(test)]
 mod tests {
+    use egui::vec2;
     use moshionly_render::AssetLoader;
 
     use super::*;
@@ -2071,6 +2255,57 @@ mod tests {
         Shell::headless(Settings::default(), session, renderer)
     }
 
+    #[test]
+    fn the_arrange_commands_end_a_drag_in_progress() {
+        let arrange: Vec<CommandId> = CommandId::ALL
+            .iter()
+            .copied()
+            .filter(|id| id.category() == crate::commands::Category::Arrange)
+            .collect();
+        assert_eq!(arrange.len(), 9);
+        for id in arrange {
+            assert!(ends_a_canvas_drag(id), "{id:?} changes the document");
+        }
+    }
+
+    #[test]
+    fn use_as_mask_and_remove_mask_end_a_drag_in_progress() {
+        for id in [CommandId::UseAsMask, CommandId::RemoveMask] {
+            assert!(ends_a_canvas_drag(id), "{id:?} changes the document");
+        }
+    }
+
+    #[test]
+    fn a_rename_started_from_a_menu_shows_its_row() {
+        let layer_rows_of = |shell: &Shell| {
+            crate::editor::tree::layer_rows(
+                shell.editor().document(),
+                &shell.tree,
+                &shell.layer_query,
+            )
+        };
+        let title = NodeId::from("title");
+        let mut shell = demo_shell();
+        shell.editor_mut().selection.select(title.clone());
+        shell.follow_selection();
+        // The layers search hides every row, and the group around the title
+        // is folded again after it was shown.
+        shell.layer_query = "zzz".to_owned();
+        let document = std::sync::Arc::clone(shell.editor().document());
+        shell
+            .tree
+            .set_expanded(&document, &NodeId::from("card"), false);
+        assert!(layer_rows_of(&shell).is_empty());
+
+        shell.edit_command(&egui::Context::default(), CommandId::RenameLayer);
+        assert_eq!(shell.renaming.as_ref().map(|(id, _)| id), Some(&title));
+        assert!(
+            layer_rows_of(&shell).iter().any(|row| row.id == title),
+            "the field would be drawn in a row, and there is none"
+        );
+        assert!(shell.layer_query.is_empty());
+    }
+
     fn span(shell: &Shell, id: &str) -> (f64, f64) {
         let document = shell.editor().document();
         document
@@ -2079,6 +2314,40 @@ mod tests {
             .data
             .span()
             .unwrap()
+    }
+
+    #[test]
+    fn zoom_to_fit_with_rulers_on_keeps_the_content_clear_of_the_strips() {
+        let canvas = Rect::from_min_size(pos2(0.0, 0.0), vec2(1400.0, 900.0));
+        let ruler = Theme::light().size.canvas_ruler;
+        // A wide scene fills the room from side to side and a tall one from
+        // top to bottom, so each shows where its edge may start.
+        let wide = Rect::from_min_size(pos2(0.0, 0.0), vec2(4000.0, 100.0));
+        let tall = Rect::from_min_size(pos2(0.0, 0.0), vec2(100.0, 4000.0));
+        let corner = |rulers: bool, world: Rect| {
+            let mut shell = demo_shell();
+            shell.settings.view.rulers = rulers;
+            shell.fit(canvas, world);
+            shell.camera.world_to_screen(canvas, world.min)
+        };
+        let (on, off) = (corner(true, wide), corner(false, wide));
+        assert!(
+            on.x >= canvas.left() + ruler,
+            "{on:?} is under the left ruler"
+        );
+        assert!(
+            (on.x - off.x - ruler).abs() < 0.01,
+            "{on:?} against {off:?}"
+        );
+        let (on, off) = (corner(true, tall), corner(false, tall));
+        assert!(
+            on.y >= canvas.top() + ruler,
+            "{on:?} is under the top ruler"
+        );
+        assert!(
+            (on.y - off.y - ruler).abs() < 0.01,
+            "{on:?} against {off:?}"
+        );
     }
 
     #[test]
@@ -2460,6 +2729,53 @@ mod tests {
         // Delete then takes the sound away.
         assert!(shell.run(&Context::default(), CommandId::Delete));
         assert!(!shell.editor().document().contains(&NodeId::from("song")));
+    }
+
+    #[test]
+    fn delete_removes_the_sound_chosen_after_a_guide_not_the_guide() {
+        let document = moshionly_core::io::parse(
+            r##"{"format":"moshionly","version":5,"name":"Media","nodes":[
+            {"id":"ab","parent":null,"index":"a0","type":"artboard","duration":5000,
+             "guides":[{"axis":"vertical","position":96}]},
+            {"id":"song","parent":"ab","index":"a0","type":"audio","source":"/no/song.mp3",
+             "start":0,"end":2000}
+            ]}"##,
+        )
+        .unwrap();
+        type Choose = fn(&mut Shell);
+        let chosen: [(&str, Choose); 2] = [
+            ("the Sound row", |shell| {
+                shell.timeline_event(TimelineEvent::GroupClicked {
+                    key: Key::new(SOUND_GROUP),
+                });
+            }),
+            ("the sound's bar", |shell| {
+                shell.timeline_event(TimelineEvent::SelectionChanged {
+                    bars: vec![Key::new("song")],
+                });
+            }),
+        ];
+        for (what, choose) in chosen {
+            let renderer = Renderer::new(FontLibrary::bundled(), AssetLoader::default());
+            let mut shell = Shell::headless(
+                Settings::default(),
+                SessionHandle::from_document(document.clone()),
+                renderer,
+            );
+            let scene = NodeId::from("ab");
+            shell.selected_guide = Some(GuideRef {
+                scene: scene.clone(),
+                index: 0,
+            });
+            choose(&mut shell);
+            assert!(shell.selected_guide().is_none(), "{what}");
+            assert!(shell.run(&Context::default(), CommandId::Delete));
+            assert!(
+                !shell.editor().document().contains(&NodeId::from("song")),
+                "{what}: the sound goes"
+            );
+            assert_eq!(shell.editor().guides_of(&scene).len(), 1, "{what}");
+        }
     }
 
     #[test]

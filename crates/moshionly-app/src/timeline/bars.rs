@@ -101,6 +101,35 @@ pub(super) fn paint_bar(
     }
 }
 
+/// Paints a later play of a repeating action: a faint copy of its bar,
+/// with an arrow back when the play runs backwards.
+pub(super) fn paint_replay(ui: &Ui, painter: &Painter, rect: Rect, look: BarLook, backwards: bool) {
+    let theme = Theme::of(ui);
+    let c = &theme.color;
+    let faint = |color: Color32| color.gamma_multiply(if look.faded { 0.2 } else { 0.5 });
+    let (fill, outline) = if look.selected {
+        (c.accent_soft, c.accent)
+    } else {
+        (c.timeline_bar, c.timeline_bar_border)
+    };
+    paint::panel(
+        painter,
+        rect,
+        theme.radius.sm,
+        faint(fill),
+        Stroke::new(1.0, faint(outline)),
+    );
+    if backwards && rect.width() >= 20.0 {
+        icons::paint(
+            painter,
+            rect.center(),
+            icons::ARROW_LEFT,
+            11.0,
+            faint(c.text),
+        );
+    }
+}
+
 /// Paints the summary bar of a layer row: a quiet neutral span from the
 /// first start to the last end of the layer's actions.
 pub(super) fn paint_summary(ui: &Ui, painter: &Painter, rect: Rect, look: BarLook) {
