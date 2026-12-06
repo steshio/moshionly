@@ -2394,7 +2394,8 @@ fn actions_panel_file_with_autosave() {
         return;
     }
     for variant in Variant::ALL {
-        let mut harness = interactive(vec2(1100.0, 560.0), variant);
+        // A window the editor can have: 960 by 600 is its smallest.
+        let mut harness = interactive(vec2(1100.0, 720.0), variant);
         open_actions(&mut harness);
         harness.get_by_label("Turn autosave off");
         save_render(&mut harness, "actions-panel-file-autosave", variant);
