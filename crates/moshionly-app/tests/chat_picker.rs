@@ -1230,7 +1230,7 @@ fn enter_on_a_focused_button_in_the_sheet_presses_it_and_picks_nothing() {
 }
 
 #[test]
-fn the_sheets_keys_wait_while_the_palette_or_a_dialog_has_the_keyboard() {
+fn the_sheets_keys_wait_while_the_actions_panel_or_a_dialog_has_the_keyboard() {
     let (mut harness, _) = chat(source(&["claude-code", "anthropic"]), "palette");
     press_chip(&mut harness);
     settle(&mut harness, |state| {
@@ -1241,7 +1241,7 @@ fn the_sheets_keys_wait_while_the_palette_or_a_dialog_has_the_keyboard() {
     });
     let before = chosen_models(&harness);
 
-    // The command palette is open over the window: it takes the arrows,
+    // The Actions panel is open over the window: it takes the arrows,
     // Enter, Escape and the numbers, and the sheet does nothing with them.
     harness.state_mut().keyboard_elsewhere = true;
     harness.run_steps(2);

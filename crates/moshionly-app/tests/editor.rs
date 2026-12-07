@@ -994,7 +994,7 @@ fn save_as_names_the_project_after_its_new_file_unless_it_has_its_own_name() {
     assert_eq!(harness.state().project_name(), "b04");
     assert_eq!(title(&harness), "b04 – Moshionly");
     assert!(
-        harness.query_by_label("Main menu: b04").is_some(),
+        harness.query_by_label("Project name: b04").is_some(),
         "the top bar"
     );
     assert_eq!(saved_name(&new), "b04");
@@ -3640,9 +3640,9 @@ fn following_a_system_that_does_not_say_light_or_dark_uses_dark() {
     // Light first, so the change shows.
     moshionly_app::theme::set_mode(&harness.ctx, moshionly_app::theme::ThemeMode::Light);
     harness.run();
-    // The main menu's View commands; nothing here says light or dark.
-    let menu = harness.get_by_label_contains("Main menu:").rect().center();
-    click(&mut harness, menu);
+    // The Actions panel's View commands; nothing here says light or dark.
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::P);
+    harness.run();
     let view = harness.get_by_label("View").rect().center();
     harness.hover_at(view);
     harness.run();

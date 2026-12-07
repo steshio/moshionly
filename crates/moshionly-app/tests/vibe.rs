@@ -353,9 +353,9 @@ fn command_j_shows_vibe_and_goes_back_to_the_last_tab() {
     }
 }
 
-/// Runs Ask AI from the command palette.
+/// Runs Ask AI from the Actions panel.
 fn ask_ai(harness: &mut Harness<'_, Shell>) {
-    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::P);
     harness.run();
     harness.event(egui::Event::Text("ask ai".to_owned()));
     harness.run();
@@ -840,9 +840,9 @@ fn the_top_bar_has_no_chat_or_agent_buttons_and_the_menu_still_connects() {
     // on the timeline.
     assert_eq!(harness.query_all_by_label("Play").count(), 2);
 
-    // The main menu lists it under Tools.
-    let menu = harness.get_by_label_contains("Main menu:").rect().center();
-    click(&mut harness, menu);
+    // The Actions panel lists it under Tools.
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::P);
+    harness.run();
     let tools = harness.get_by_label("Tools").rect().center();
     harness.hover_at(tools);
     harness.run();
@@ -852,12 +852,12 @@ fn the_top_bar_has_no_chat_or_agent_buttons_and_the_menu_still_connects() {
 }
 
 #[test]
-fn the_command_palette_still_finds_connect_an_agent_and_the_vibe_command() {
+fn the_actions_panel_still_finds_connect_an_agent_and_the_vibe_command() {
     let mut harness = harness();
-    harness.key_press_modifiers(Modifiers::COMMAND, Key::K);
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::P);
     harness.run();
     harness
-        .get_by_label("Search commands")
+        .get_by_label("Search actions…")
         .type_text("connect an agent");
     harness.run();
     harness.key_press(Key::Enter);
@@ -1218,8 +1218,8 @@ fn the_chats_keys_work_only_while_vibe_shows() {
 fn the_chats_keys_leave_another_field_alone() {
     let mut harness = harness();
     cmd_j(&mut harness);
-    // The command palette's field has the keyboard.
-    harness.key_press_modifiers(Modifiers::COMMAND, Key::K);
+    // The Actions panel's field has the keyboard.
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::P);
     harness.run();
     let picker_open = |harness: &Harness<'_, Shell>| {
         harness
@@ -1239,7 +1239,7 @@ fn the_chats_keys_leave_another_field_alone() {
 }
 
 #[test]
-fn the_sheets_keys_leave_the_command_palette_its_arrows_enter_and_escape() {
+fn the_sheets_keys_leave_the_actions_panel_its_arrows_enter_and_escape() {
     let mut harness = harness();
     cmd_j(&mut harness);
     let picker_open = |harness: &Harness<'_, Shell>| {
@@ -1258,19 +1258,22 @@ fn the_sheets_keys_leave_the_command_palette_its_arrows_enter_and_escape() {
     harness.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::M);
     harness.run();
     assert!(picker_open(&harness));
-    // The palette opens over the open sheet and takes the keyboard.
-    harness.key_press_modifiers(Modifiers::COMMAND, Key::K);
+    // The Actions panel opens over the open sheet and takes the keyboard.
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::P);
     harness.run();
-    assert!(harness.state_mut().palette_mut().is_open());
+    assert!(harness.state_mut().actions_mut().is_open());
 
-    // Escape is the palette's: it closes, and the sheet stays.
+    // Escape is the Actions panel's: it closes, and the sheet stays.
     harness.key_press(Key::Escape);
     harness.run();
-    assert!(!harness.state_mut().palette_mut().is_open());
-    assert!(picker_open(&harness), "Escape closed the palette only");
+    assert!(!harness.state_mut().actions_mut().is_open());
+    assert!(
+        picker_open(&harness),
+        "Escape closed the Actions panel only"
+    );
 
-    // Down and Enter run the palette's command. They are not a pick.
-    harness.key_press_modifiers(Modifiers::COMMAND, Key::K);
+    // Down and Enter run the Actions panel's command. They are not a pick.
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::P);
     harness.run();
     harness.event(egui::Event::Text("zoom".to_owned()));
     harness.run();
@@ -1278,14 +1281,14 @@ fn the_sheets_keys_leave_the_command_palette_its_arrows_enter_and_escape() {
     harness.key_press(Key::Enter);
     harness.run();
     assert!(
-        !harness.state_mut().palette_mut().is_open(),
+        !harness.state_mut().actions_mut().is_open(),
         "Enter ran the highlighted command"
     );
     assert!(picker_open(&harness), "and left the sheet as it was");
     assert_eq!(chosen(&harness), None);
 
-    // The number keys, typed into the palette's field, are not a pick.
-    harness.key_press_modifiers(Modifiers::COMMAND, Key::K);
+    // The number keys, typed into the Actions panel's field, are not a pick.
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::P);
     harness.run();
     harness.key_press_modifiers(Modifiers::COMMAND, Key::Num1);
     harness.run();
@@ -1325,14 +1328,14 @@ fn escape_stops_the_answer_while_vibe_shows_and_keeps_the_selection() {
     harness.run_steps(2);
     assert!(!harness.get_by_label("Message").is_focused());
 
-    // The command palette opens over it: Escape is the palette's.
-    harness.key_press_modifiers(Modifiers::COMMAND, Key::K);
+    // The Actions panel opens over it: Escape is the Actions panel's.
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::P);
     harness.run_steps(2);
-    assert!(harness.state_mut().palette_mut().is_open());
+    assert!(harness.state_mut().actions_mut().is_open());
     harness.key_press(Key::Escape);
     harness.run_steps(3);
-    assert!(!harness.state_mut().palette_mut().is_open());
-    assert!(busy(&harness), "Escape closed the palette only");
+    assert!(!harness.state_mut().actions_mut().is_open());
+    assert!(busy(&harness), "Escape closed the Actions panel only");
     assert!(!provider.was_stopped());
 
     // Nothing else has the keyboard: Escape does what the line under the
@@ -1386,19 +1389,16 @@ fn answering(harness: &Harness<'_, Shell>) -> bool {
 fn escape_that_closes_a_menu_or_leaves_a_field_does_not_also_stop_the_ai() {
     let (mut harness, provider) = answer_running(vec![Step::text("On it."), Step::WaitForStop]);
 
-    // A top-bar menu closes on Escape in the same frame it is pressed,
-    // before the chat is drawn. The Escape was the menu's.
+    // The Actions panel closes on Escape in the same frame it is pressed,
+    // before the chat is drawn. The Escape was the panel's.
     // (Frames are stepped by hand: the answer keeps the window busy.)
-    let menu = harness.get_by_label_contains("Main menu:").rect().center();
-    harness.hover_at(menu);
-    harness.drag_at(menu);
-    harness.drop_at(menu);
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::P);
     harness.run_steps(3);
-    assert!(egui::Popup::is_any_open(&harness.ctx), "the menu is open");
+    assert!(harness.state_mut().actions_mut().is_open(), "it is open");
     harness.key_press(Key::Escape);
     harness.run_steps(3);
-    assert!(!egui::Popup::is_any_open(&harness.ctx));
-    assert!(answering(&harness), "Escape closed the menu only");
+    assert!(!harness.state_mut().actions_mut().is_open());
+    assert!(answering(&harness), "Escape closed the panel only");
     assert!(!provider.was_stopped());
 
     // A field drawn before the chat (the layer search) loses the keyboard

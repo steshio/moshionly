@@ -1,6 +1,8 @@
-//! The tool bar that floats over the bottom of the canvas: tools only, in
-//! groups ([`ToolGroup`]). A group that offers more than one thing has a
-//! caret beside its tile that opens a menu above the bar.
+//! The tool bar that floats over the bottom of the canvas: the tools, in
+//! groups ([`ToolGroup`]), and after a hairline the Actions tile, which opens
+//! the Actions panel. A group that offers more than one thing has a caret
+//! beside its tile that opens a menu above the bar. The Actions tile is not a
+//! tool: it is never the active tool and never turns blue.
 
 use egui::{
     Align, Align2, Color32, Layout, Popup, PopupCloseBehavior, Rect, RectAlign, Sense, Stroke, Ui,
@@ -201,6 +203,9 @@ const CARET_WIDTH: f32 = 16.0;
 /// Room between a tile and its caret, so their highlights read as two.
 const CARET_GAP: f32 = 2.0;
 
+/// Width of the hairline that sets the Actions tile apart from the tools.
+const DIVIDER_WIDTH: f32 = 1.0;
+
 /// The rectangle the tool bar occupies over `canvas`: centred, a little above
 /// the bottom edge. Floating panels cover the canvas's edges, so the bar is
 /// placed in the part they leave clear (see [`ShellLayout`](super::ShellLayout)).
@@ -208,28 +213,33 @@ pub fn tool_bar_rect(canvas: Rect, theme: &Theme) -> Rect {
     let size = &theme.size;
     let pad = (size.tool_bar - size.tool_button) / 2.0;
     let groups: f32 = ToolGroup::BAR.iter().map(|group| group.width(theme)).sum();
-    let gaps = (ToolGroup::BAR.len() - 1) as f32 * theme.space.md;
+    // The gaps between the groups, and one each side of the hairline.
+    let gaps = (ToolGroup::BAR.len() + 1) as f32 * theme.space.md;
+    let actions = DIVIDER_WIDTH + size.tool_button;
     Rect::from_center_size(
         pos2(
             canvas.center().x.round(),
             canvas.bottom() - size.tool_bar_inset - size.tool_bar / 2.0,
         ),
-        Vec2::new(pad + groups + gaps + pad, size.tool_bar),
+        Vec2::new(pad + groups + gaps + actions + pad, size.tool_bar),
     )
 }
 
 /// Draws the tool bar over `canvas`, in the part of it that panels leave
 /// `clear`, and returns the command of what was clicked, if anything: a
-/// tool, or an entry of a group's menu.
+/// tool, an entry of a group's menu, or [`CommandId::Actions`] for the
+/// Actions tile.
 ///
 /// `last_shape` is the shape chosen last. The shapes tile shows it unless
-/// the active tool is one of the group's tools.
+/// the active tool is one of the group's tools. `actions_open` is whether the
+/// Actions panel is showing, which the Actions tile shows as held down.
 pub fn tool_bar(
     ui: &mut Ui,
     canvas: Rect,
     clear: Rect,
     active: Tool,
     last_shape: Tool,
+    actions_open: bool,
     commands: &CommandRegistry,
 ) -> Option<CommandId> {
     let theme = Theme::of(ui);
@@ -268,7 +278,36 @@ pub fn tool_bar(
             clicked = Some(command);
         }
     }
+    if actions_tile(&mut bar, actions_open) {
+        clicked = Some(CommandId::Actions);
+    }
     clicked
+}
+
+/// A hairline, then the Actions tile. Returns whether the tile was clicked.
+///
+/// The tile is no tool: its icon is the one of an inactive tool, and while
+/// the panel it opens is open it is held down in the neutral pressed colour
+/// instead of turning accent.
+fn actions_tile(ui: &mut Ui, open: bool) -> bool {
+    let theme = Theme::of(ui);
+    let (divider, _) = ui.allocate_exact_size(
+        Vec2::new(DIVIDER_WIDTH, theme.size.icon_large),
+        Sense::hover(),
+    );
+    ui.painter().vline(
+        divider.center().x,
+        divider.y_range(),
+        Stroke::new(1.0, theme.color.border_strong),
+    );
+    let name = CommandId::Actions.name();
+    let shortcut = CommandId::Actions.shortcut_label().unwrap_or_default();
+    ui.add(
+        ToolButton::action(name, icons::paint_actions)
+            .shortcut(&shortcut)
+            .pressed(open),
+    )
+    .clicked()
 }
 
 /// One group: its tile and, when it has a menu, the caret that opens it.
@@ -416,8 +455,12 @@ mod tests {
         );
         assert_eq!(bar.height(), 48.0);
         // Padding 8, five tiles of 32, one caret of 16 two away from its
-        // tile, and 8 between the groups.
-        assert_eq!(bar.width(), 8.0 + 5.0 * 32.0 + 2.0 + 16.0 + 4.0 * 8.0 + 8.0);
+        // tile, 8 between the groups, then a hairline of 1 with 8 either
+        // side of it and the Actions tile of 32.
+        assert_eq!(
+            bar.width(),
+            8.0 + 5.0 * 32.0 + 2.0 + 16.0 + 4.0 * 8.0 + 2.0 * 8.0 + 1.0 + 32.0 + 8.0
+        );
     }
 
     #[test]

@@ -914,11 +914,11 @@ fn easing_is_copied_and_pasted_with_the_buttons_and_the_shortcuts() {
     assert_ne!(easing_of(&harness, "cardfade"), Some(bounce));
 }
 
-/// Opens the main menu on its Edit commands (or leaves it open there).
+/// Opens the Actions panel on its Edit commands (or leaves it open there).
 fn open_edit_menu(harness: &mut Harness<'_, Shell>) {
     if harness.query_by_label("Edit").is_none() {
-        let menu = harness.get_by_label_contains("Main menu:").rect().center();
-        click(harness, menu);
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::P);
+        harness.run();
     }
     let edit = harness.get_by_label("Edit").rect().center();
     harness.hover_at(edit);
@@ -980,7 +980,7 @@ fn the_edit_menu_copies_the_actions_of_a_layer_and_pastes_them_onto_another() {
 }
 
 #[test]
-fn the_layers_menu_and_the_palette_have_the_commands_for_actions() {
+fn the_layers_menu_and_the_actions_panel_have_the_commands_for_actions() {
     let mut harness = demo();
     // The layer list's menu, on a layer with actions.
     let row = harness
@@ -1014,23 +1014,23 @@ fn the_layers_menu_and_the_palette_have_the_commands_for_actions() {
     assert!(copied_text(&harness).contains("\"moshionly\":\"actions\""));
     harness.run();
 
-    // The command palette finds all four by what they are called.
-    harness.key_press_modifiers(Modifiers::COMMAND, Key::K);
+    // The Actions panel finds all four by what they are called.
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::P);
     harness.run();
-    harness.get_by_label("Search commands").type_text("easing");
+    harness.get_by_label("Search actions…").type_text("easing");
     harness.run();
     for name in ["Copy easing", "Paste easing"] {
         assert!(harness.query_by_label(name).is_some(), "{name}");
     }
-    harness.get_by_label("Search commands").type_text(" paste");
+    harness.get_by_label("Search actions…").type_text(" paste");
     harness.run();
     assert!(harness.query_by_label("Copy easing").is_none());
     assert!(harness.query_by_label("Paste easing").is_some());
     harness.key_press(Key::Escape);
     harness.run();
-    harness.key_press_modifiers(Modifiers::COMMAND, Key::K);
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::P);
     harness.run();
-    harness.get_by_label("Search commands").type_text("actions");
+    harness.get_by_label("Search actions…").type_text("actions");
     harness.run();
     for name in ["Copy actions", "Paste actions"] {
         assert!(harness.query_by_label(name).is_some(), "{name}");
@@ -1146,17 +1146,21 @@ fn a_greyed_paste_says_why_in_the_bar_menu_and_the_animate_tab() {
 }
 
 #[test]
-fn the_edit_menu_scrolls_in_a_short_window() {
+fn the_edit_page_of_the_actions_panel_scrolls_in_a_short_window() {
     let session = SessionHandle::open(DEMO).expect("the demo opens");
     let mut harness = harness_sized(session, vec2(960.0, 600.0));
     open_edit_menu(&mut harness);
-    // The last row is below the window until the menu is scrolled.
+    // The last row is below the window until the page is scrolled.
+    let panel = harness
+        .ctx
+        .memory(|memory| memory.area_rect(egui::Id::unique("moshionly-actions-panel")))
+        .expect("the panel is open");
     let last = |harness: &Harness<'_, Shell>| {
         harness
             .get_all_by_label("Detach instance")
             .map(|node| node.rect())
-            .find(|rect| rect.center().x < 420.0)
-            .expect("the menu's last row")
+            .find(|rect| (panel.left()..panel.right()).contains(&rect.center().x))
+            .expect("the page's last row")
     };
     assert!(last(&harness).bottom() > 600.0, "{:?}", last(&harness));
     let over = harness.get_by_label("Cut").rect().center();

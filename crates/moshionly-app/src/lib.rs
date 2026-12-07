@@ -12,8 +12,9 @@
 //!   plain data and report what the user did as events, so they can be bound
 //!   to the document engine without knowing about it. They name things with
 //!   a [`key::Key`].
-//! - [`commands`]: every command with its name and shortcut, and the command
-//!   palette.
+//! - [`commands`]: every command with its name and shortcut, and how typed
+//!   words find them (the Actions panel, in [`shell`], is where they are
+//!   chosen from).
 //! - [`editor`]: the open document, held in a shared session, and the
 //!   editor's state around it: selection, current artboard, playhead, tool.
 //!   Its rules (what a click selects, how a drag becomes edits) are plain

@@ -33,7 +33,7 @@
 //!         // Whether agents can connect, for the light and the offer to
 //!         // connect one. `None` leaves both out.
 //!         agents: None,
-//!         // Whether the palette, a menu or a dialog of the window is open
+//!         // Whether the Actions panel, a menu or a dialog of the window is open
 //!         // and has the keyboard.
 //!         keyboard_elsewhere: false,
 //!     },
@@ -135,8 +135,8 @@ pub struct ChatInputs<'a> {
     /// its header, offers to connect an agent, and warns when the AI in use
     /// needs the connection. `None` leaves all of that out.
     pub agents: Option<AgentStatus<'a>>,
-    /// Whether something else over the window has the keyboard: the command
-    /// palette, a menu, a dialog or a path being drawn. The chat leaves its
+    /// Whether something else over the window has the keyboard: the Actions
+    /// panel, a menu, a dialog or a path being drawn. The chat leaves its
     /// keys alone, Escape included, while it is.
     pub keyboard_elsewhere: bool,
 }

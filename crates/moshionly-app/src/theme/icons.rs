@@ -8,7 +8,7 @@
 //! Widgets take icons as `&str`, so swapping the icon set means replacing the
 //! font file and this table and nothing else.
 
-use egui::{Align2, Color32, Painter, Pos2};
+use egui::{Align2, Color32, Painter, Pos2, Shape, Stroke, StrokeKind, Vec2, vec2};
 
 /// Paints one icon glyph centred on `center`.
 ///
@@ -21,6 +21,48 @@ pub fn paint(painter: &Painter, center: Pos2, icon: &str, size: f32, color: Colo
         super::fonts::icon_font(size),
         color,
     );
+}
+
+/// Paints the Actions icon centred on `center`: four small outlined shapes
+/// in a two by two grid, a diamond at the top left, a circle at the top
+/// right, a rounded square at the bottom left and a plus at the bottom right.
+///
+/// It has no glyph in the icon font, so it is drawn with the painter, at the
+/// weight and the optical size of the font's icons: `size` is the box in
+/// points, the stroke is a sixteenth of it, and the shapes fill about four
+/// fifths of it.
+pub fn paint_actions(painter: &Painter, center: Pos2, size: f32, color: Color32) {
+    let unit = size / 20.0;
+    let stroke = Stroke::new(size / 16.0, color);
+    // From the middle of the icon to the middle of each shape.
+    let step = 4.5 * unit;
+    let at = |x: f32, y: f32| center + vec2(x * step, y * step);
+
+    let diamond = at(-1.0, -1.0);
+    let reach = 3.8 * unit;
+    painter.add(Shape::closed_line(
+        vec![
+            diamond + vec2(0.0, -reach),
+            diamond + vec2(reach, 0.0),
+            diamond + vec2(0.0, reach),
+            diamond + vec2(-reach, 0.0),
+        ],
+        stroke,
+    ));
+
+    painter.circle_stroke(at(1.0, -1.0), 3.25 * unit, stroke);
+
+    painter.rect_stroke(
+        egui::Rect::from_center_size(at(-1.0, 1.0), Vec2::splat(6.0 * unit)),
+        super::corner(1.6 * unit),
+        stroke,
+        StrokeKind::Middle,
+    );
+
+    let plus = at(1.0, 1.0);
+    let arm = 3.4 * unit;
+    painter.line_segment([plus - vec2(arm, 0.0), plus + vec2(arm, 0.0)], stroke);
+    painter.line_segment([plus - vec2(0.0, arm), plus + vec2(0.0, arm)], stroke);
 }
 
 /// The `cursor` icon.
@@ -361,3 +403,80 @@ pub const PENCIL_SIMPLE: &str = "\u{e3b4}";
 pub const PLUG: &str = "\u{e946}";
 /// The `key` icon.
 pub const KEY: &str = "\u{e2d6}";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Rect, pos2};
+
+    /// The shapes of the Actions icon painted at `size` around the point
+    /// (50, 50), with the box each one covers.
+    fn actions_icon(size: f32) -> Vec<Rect> {
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            paint_actions(ui.painter(), pos2(50.0, 50.0), size, Color32::BLACK);
+        });
+        output.textures_delta.clear();
+        output
+            .shapes
+            .iter()
+            .map(|clipped| clipped.shape.visual_bounding_rect())
+            .collect()
+    }
+
+    #[test]
+    fn the_actions_icon_is_four_shapes_one_in_each_corner() {
+        let shapes = actions_icon(20.0);
+        // A diamond, a circle, a rounded square and the two bars of a plus.
+        assert_eq!(shapes.len(), 5);
+        let corners = [
+            (-1.0, -1.0), // the diamond
+            (1.0, -1.0),  // the circle
+            (-1.0, 1.0),  // the rounded square
+            (1.0, 1.0),   // the plus
+        ];
+        for (index, (x, y)) in corners.into_iter().enumerate() {
+            let shape = if index == 3 {
+                shapes[3].union(shapes[4])
+            } else {
+                shapes[index]
+            };
+            // Each keeps to its own quarter of the icon.
+            let in_x = if x < 0.0 {
+                shape.right() < 50.0
+            } else {
+                shape.left() > 50.0
+            };
+            let in_y = if y < 0.0 {
+                shape.bottom() < 50.0
+            } else {
+                shape.top() > 50.0
+            };
+            assert!(
+                in_x && in_y,
+                "shape {index} is not in its corner: {shape:?}"
+            );
+        }
+        for (i, a) in shapes[..4].iter().enumerate() {
+            for b in &shapes[i + 1..4] {
+                assert!(!a.intersects(*b), "{a:?} touches {b:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_actions_icon_is_the_size_of_the_fonts_icons() {
+        for size in [16.0, 20.0, 24.0] {
+            let shapes = actions_icon(size);
+            let whole = shapes.iter().copied().reduce(Rect::union).unwrap();
+            // The font's icons fill about four fifths of their box.
+            assert!(
+                whole.width() > size * 0.75 && whole.width() < size * 0.95,
+                "{size}: {} wide",
+                whole.width()
+            );
+            assert!(whole.height() > size * 0.75 && whole.height() < size * 0.95);
+            assert!((whole.center() - pos2(50.0, 50.0)).length() < 0.5);
+        }
+    }
+}

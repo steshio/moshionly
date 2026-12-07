@@ -1,25 +1,24 @@
 //! The bar across the top of the window.
 //!
 //! Left to right: the app mark (a button to Home, "All projects"), the
-//! project name (which opens the main menu, and turns into a field to
-//! rename the project when double-clicked), undo and redo; then, from the
-//! right edge inwards, Export, play, and the zoom menu. The chat and
-//! connecting an agent are not here: the chat is the Vibe tab of the right
-//! panel, and "Connect an agent…" is in the main menu and the command
-//! palette. When the bar doubles as the window's title area, its empty
-//! space drags the window and a double-click there maximises it.
+//! project name (plain text, which turns into a field to rename the project
+//! when double-clicked), undo and redo; then, from the right edge inwards,
+//! Export, play, and the zoom menu. The chat and connecting an agent are not
+//! here: the chat is the Vibe tab of the right panel, and every command,
+//! "Connect an agent…" and the recent projects included, is in the Actions
+//! panel above the tool bar (⌘P). When the bar doubles as the window's title
+//! area, its empty space drags the window and a double-click there maximises
+//! it.
 
 use egui::{
-    Align, Align2, Color32, FontId, Layout, Popup, PopupCloseBehavior, Rect, Response, Sense, Ui,
-    UiBuilder, Vec2, pos2,
+    Align, Align2, Color32, FontId, Layout, Popup, Rect, Response, Sense, Ui, UiBuilder, Vec2, pos2,
 };
 
-use super::LayoutStyle;
-use super::parts::{command_item, command_row};
+use super::parts::command_item;
 use crate::{
-    commands::{Category, CommandId, CommandRegistry},
-    theme::{Theme, ThemeMode, brand, icons},
-    widgets::{IconButton, MenuItem, NameEdit, TextButton, name_field, paint, popup_frame},
+    commands::{CommandId, CommandRegistry},
+    theme::{Theme, brand, icons},
+    widgets::{IconButton, NameEdit, TextButton, name_field, paint, popup_frame},
 };
 
 /// What the top bar shows.
@@ -30,25 +29,10 @@ pub struct TopBar<'a> {
     pub unsaved: bool,
     /// Whether autosave holds a recovery copy of those changes.
     pub autosaved: bool,
-    /// Projects opened lately, the most recent first.
-    pub recent: &'a [std::path::PathBuf],
     /// The canvas zoom, where 1 is 100%.
     pub zoom: f32,
     /// Whether the animation is playing.
     pub playing: bool,
-    /// The theme choice, for the check marks in the menu.
-    pub theme_mode: ThemeMode,
-    /// Said about following the system when the system does not say
-    /// whether it is light or dark.
-    pub system_theme_hint: Option<&'a str>,
-    /// Floating or docked panels, for the check marks in the menu.
-    pub layout: LayoutStyle,
-    /// Whether the rulers are showing, for the check mark in the menu.
-    pub rulers: bool,
-    /// Whether the guides are showing.
-    pub guides_shown: bool,
-    /// Whether the guides are locked.
-    pub guides_locked: bool,
     /// Which commands are enabled.
     pub commands: &'a CommandRegistry,
     /// Room to leave at the left edge for the window's own buttons.
@@ -66,8 +50,6 @@ pub struct TopBarOutput {
     pub drag_window: bool,
     /// The user double-clicked the bar's empty space.
     pub toggle_maximized: bool,
-    /// A recent project was chosen from the menu.
-    pub open_recent: Option<std::path::PathBuf>,
     /// The project's name was double-clicked: time to rename it.
     pub start_rename: bool,
     /// Renaming ended: `Some(true)` to use the name typed, `Some(false)`
@@ -76,7 +58,7 @@ pub struct TopBarOutput {
 }
 
 /// Draws the top bar in `rect`. While `renaming` holds a name, a field to
-/// change the project's name takes the place of its menu button.
+/// change the project's name takes the place of the name.
 pub fn top_bar(
     ui: &mut Ui,
     rect: Rect,
@@ -137,12 +119,7 @@ pub fn top_bar(
             out.rename = name_field(&mut left, field, edit, id, "Project name", theme.title());
             None
         }
-        None => Some(caret_button(
-            &mut left,
-            bar.project_name,
-            theme.title(),
-            "Main menu",
-        )),
+        None => Some(project_name(&mut left, bar.project_name)),
     };
     if bar.unsaved {
         let (dot, response) = left.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
@@ -155,30 +132,8 @@ pub fn top_bar(
         };
         crate::widgets::tooltip(response, note, None);
     }
-    match file {
-        // A double-click renames, and leaves no menu open behind it.
-        Some(file) if file.double_clicked() => {
-            Popup::close_id(left.ctx(), Popup::default_response_id(&file));
-            out.start_rename = true;
-        }
-        Some(file) => {
-            Popup::menu(&file)
-                .frame(popup_frame(&left))
-                .gap(theme.space.xs)
-                .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
-                .show(|ui| match main_menu(ui, bar) {
-                    Some(Chosen::Command(id)) => {
-                        out.commands.push(id);
-                        ui.close();
-                    }
-                    Some(Chosen::Recent(path)) => {
-                        out.open_recent = Some(path);
-                        ui.close();
-                    }
-                    None => {}
-                });
-        }
-        None => {}
+    if file.is_some_and(|name| name.double_clicked()) {
+        out.start_rename = true;
     }
 
     left.add_space(theme.space.md);
@@ -296,8 +251,10 @@ fn caret_button(ui: &mut Ui, text: &str, font: FontId, name: &str) -> Response {
     let caret = 14.0;
     let pad = theme.space.md;
     let width = pad + label.size().x + theme.space.xxs + caret + pad - 4.0;
+    // `Sense::click()` would also make it a stop for Tab, with no focus ring
+    // and nothing to do on Enter: only the double-click acts on it.
     let (rect, response) =
-        ui.allocate_exact_size(Vec2::new(width, theme.size.control + 4.0), Sense::click());
+        ui.allocate_exact_size(Vec2::new(width, theme.size.control + 4.0), Sense::CLICK);
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{name}: {text}"))
     });
@@ -327,154 +284,24 @@ fn caret_button(ui: &mut Ui, text: &str, font: FontId, name: &str) -> Response {
     response
 }
 
-/// How many recent projects the main menu lists.
-const RECENT_SHOWN: usize = 5;
-
-/// Width of the category column of the main menu.
-const CATEGORY_WIDTH: f32 = 128.0;
-/// Width of the command column of the main menu: room for its longest
-/// line, a name, a gap and a shortcut ("Switch between Design and Animate",
-/// about 284 points). A line wider than the column sticks out of it, and
-/// the hover colour and hairlines of the others stop short of it.
-const COMMAND_WIDTH: f32 = 288.0;
-
-/// What was chosen in the main menu.
-enum Chosen {
-    /// A command.
-    Command(CommandId),
-    /// A recent project.
-    Recent(std::path::PathBuf),
-}
-
-/// The main menu: categories on the left, the commands of the category under
-/// the pointer on the right. Under File, the recent projects follow the
-/// commands. Returns what was chosen.
-fn main_menu(ui: &mut Ui, bar: &TopBar<'_>) -> Option<Chosen> {
+/// The project's name as plain text: no caret and no menu. A double-click
+/// on it renames the project, which its tooltip says.
+fn project_name(ui: &mut Ui, text: &str) -> Response {
     let theme = Theme::of(ui);
-    let memory = ui.scope_id().with("category");
-    let mut active: Category = ui.data(|d| d.get_temp(memory)).unwrap_or(Category::File);
-    let mut chosen = None;
-
-    // Tall enough for the longest category, so the menu does not change
-    // size as the pointer moves down the categories.
-    let row = theme.size.list_row + 1.0;
-    let longest = Category::ALL
-        .iter()
-        .map(|category| {
-            CommandId::ALL
-                .iter()
-                .filter(|id| id.category() == *category)
-                .count()
-        })
-        .max()
-        .unwrap_or(0);
-    // Room for the recent projects under the File commands too.
-    let files = CommandId::ALL
-        .iter()
-        .filter(|id| id.category() == Category::File)
-        .count();
-    let recent = bar.recent.len().min(RECENT_SHOWN);
-    let with_recent = if recent > 0 {
-        files + recent + 2
-    } else {
-        files
-    };
-    // A window too short for the whole list scrolls the commands.
-    let room =
-        (ui.ctx().content_rect().bottom() - ui.cursor().top() - theme.space.lg).max(row * 6.0);
-    let height = (longest.max(with_recent) as f32 * row).min(room);
-
-    ui.spacing_mut().item_spacing = Vec2::new(0.0, 1.0);
-    let columns = ui.horizontal_top(|ui| {
-        ui.vertical(|ui| {
-            ui.set_width(CATEGORY_WIDTH);
-            ui.set_min_height(height);
-            for category in Category::ALL {
-                let item = ui.add(
-                    MenuItem::new(category.label())
-                        .icon(category_icon(category))
-                        .submenu(true)
-                        .highlighted(category == active),
-                );
-                if item.hovered() || item.clicked() {
-                    active = category;
-                }
-            }
-        });
-        ui.add_space(theme.space.xs * 2.0 + 1.0);
-        ui.vertical(|ui| {
-            ui.set_width(COMMAND_WIDTH);
-            egui::ScrollArea::vertical()
-                .max_height(room)
-                .id_salt("main-menu-commands")
-                .show(ui, |ui| {
-                    for id in CommandId::ALL
-                        .iter()
-                        .copied()
-                        .filter(|id| id.category() == active)
-                    {
-                        let checked = match id {
-                            CommandId::ThemeSystem => Some(bar.theme_mode == ThemeMode::System),
-                            CommandId::ThemeLight => Some(bar.theme_mode == ThemeMode::Light),
-                            CommandId::ThemeDark => Some(bar.theme_mode == ThemeMode::Dark),
-                            CommandId::LayoutFloating => Some(bar.layout == LayoutStyle::Floating),
-                            CommandId::LayoutDocked => Some(bar.layout == LayoutStyle::Docked),
-                            CommandId::ShowRulers => Some(bar.rulers),
-                            CommandId::ShowGuides => Some(bar.guides_shown),
-                            CommandId::LockGuides => Some(bar.guides_locked),
-                            _ => None,
-                        };
-                        let row = command_row(ui, id, bar.commands, checked);
-                        let row = match bar.system_theme_hint {
-                            Some(hint) if id == CommandId::ThemeSystem => row.on_hover_text(hint),
-                            _ if id == CommandId::ShowRulers => row.on_hover_text(
-                                "Hides only the rulers. Guides stay until you hide them with Show guides.",
-                            ),
-                            _ => row,
-                        };
-                        if row.clicked() {
-                            chosen = Some(Chosen::Command(id));
-                        }
-                    }
-                    if active == Category::File && !bar.recent.is_empty() {
-                        crate::widgets::menu_separator(ui);
-                        crate::widgets::menu_heading(ui, "Recent");
-                        for path in bar.recent.iter().take(RECENT_SHOWN) {
-                            let name = path.file_name().map_or_else(
-                                || path.display().to_string(),
-                                |n| n.to_string_lossy().into_owned(),
-                            );
-                            let item = ui
-                                .add(MenuItem::new(&name).icon(icons::FILE))
-                                .on_hover_text(path.display().to_string());
-                            if item.clicked() {
-                                chosen = Some(Chosen::Recent(path.clone()));
-                            }
-                        }
-                    }
-                });
-        });
+    let label = paint::elided(ui, text, theme.title(), theme.color.text, 240.0);
+    // The text sits where the old button had it; the room right of it is
+    // only for the double-click to land on.
+    let width = theme.space.md + label.size().x + theme.space.xs;
+    // `Sense::click()` would also make it a stop for Tab, with no focus ring
+    // and nothing to do on Enter: only the double-click acts on it.
+    let (rect, response) =
+        ui.allocate_exact_size(Vec2::new(width, theme.size.control + 4.0), Sense::CLICK);
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::Role::Label, true, format!("Project name: {text}"))
     });
-    let rect = columns.response.rect;
-    ui.painter().vline(
-        rect.left() + CATEGORY_WIDTH + theme.space.xs + 0.5,
-        rect.y_range(),
-        theme.hairline(),
-    );
-
-    ui.data_mut(|d| d.insert_temp(memory, active));
-    chosen
-}
-
-fn category_icon(category: Category) -> &'static str {
-    match category {
-        Category::File => icons::FILE,
-        Category::Edit => icons::PEN_NIB,
-        Category::Arrange => icons::ALIGN_LEFT,
-        Category::View => icons::EYE,
-        Category::Playback => icons::PLAY,
-        Category::Tools => icons::CURSOR,
-    }
+    let text_rect = Rect::from_min_max(pos2(rect.left() + theme.space.md, rect.top()), rect.max);
+    paint::galley_in(ui.painter(), text_rect, Align2::LEFT_CENTER, label);
+    crate::widgets::tooltip(response, "Double-click to rename", None)
 }
 
 #[cfg(test)]

@@ -150,7 +150,7 @@ fn floating_panels_leave_the_rulers_in_the_gap_between_them() {
 }
 
 #[test]
-fn the_view_menu_and_palette_know_show_rulers() {
+fn the_view_menu_and_actions_panel_know_show_rulers() {
     let id = CommandId::ShowRulers;
     assert_eq!(id.name(), "Show rulers");
     assert_eq!(id.category(), Category::View);
@@ -179,11 +179,11 @@ fn show_guides_reads_as_the_key_it_is() {
     );
 }
 
-/// Opens the main menu on its View commands, and says whether the check
+/// Opens the Actions panel (⌘P) on its View commands, and says whether the check
 /// marks of Show rulers, Show guides and Lock guides are on.
 fn view_checks(harness: &mut Harness<'_, Shell>) -> [bool; 3] {
     if harness.query_by_label("Show rulers").is_none() {
-        harness.get_by_label_contains("Main menu:").click();
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::P);
         harness.run();
         let view = harness.get_by_label("View").rect().center();
         harness.hover_at(view);

@@ -635,12 +635,13 @@ fn the_editors_shortcuts_do_nothing_while_home_shows() {
         (Modifiers::COMMAND, Key::G),
         (Modifiers::COMMAND, Key::A),
         (Modifiers::COMMAND, Key::K),
+        (Modifiers::COMMAND, Key::P),
     ] {
         shortcut(&mut harness, modifiers, key);
     }
     assert!(harness.state().is_home_showing());
     assert_eq!(editor_state(&harness), before, "the project is as it was");
-    assert!(!harness.state_mut().palette_mut().is_open());
+    assert!(!harness.state_mut().actions_mut().is_open());
 }
 
 #[test]
@@ -977,11 +978,11 @@ fn double_clicking_the_project_name_renames_its_file() {
     let teaser = desk.project(&desk.projects().join("Teaser.moshi"), 60);
     let mut harness = started(&desk, Vec::new(), Some(&teaser));
     change(&mut harness);
-    let name = harness.get_by_label("Main menu: Teaser").rect();
+    let name = harness.get_by_label("Project name: Teaser").rect();
     double_click(&mut harness, name.center());
     assert!(harness.state().is_renaming_project());
     assert!(
-        !egui::Popup::is_any_open(&harness.ctx),
+        !egui::Popup::is_any_open(&harness.ctx) && !harness.state_mut().actions_mut().is_open(),
         "the double-click left no menu open"
     );
 
@@ -1011,7 +1012,7 @@ fn double_clicking_the_project_name_renames_its_file() {
         harness.state().window_title(),
         "Launch (edited) – Moshionly"
     );
-    assert!(harness.query_by_label("Main menu: Launch").is_some());
+    assert!(harness.query_by_label("Project name: Launch").is_some());
     assert_eq!(harness.state().settings().recent.first(), Some(&launch));
     // The change is still in the window and still not saved: the file has
     // the new name and nothing else new.
@@ -1025,17 +1026,35 @@ fn double_clicking_the_project_name_renames_its_file() {
 }
 
 #[test]
-fn a_single_click_opens_the_menu_and_rename_is_in_it() {
+fn the_project_name_has_no_menu_and_rename_is_in_the_actions_panel() {
     let desk = Desk::new("menu-rename");
     let teaser = desk.project(&desk.projects().join("Teaser.moshi"), 60);
     let mut harness = started(&desk, Vec::new(), Some(&teaser));
-    harness.get_by_label("Main menu: Teaser").click();
+    // A single click on the name opens nothing: it is plain text.
+    harness.get_by_label("Project name: Teaser").click();
     harness.run();
-    assert!(egui::Popup::is_any_open(&harness.ctx));
+    assert!(!egui::Popup::is_any_open(&harness.ctx));
+    assert!(!harness.state_mut().actions_mut().is_open());
     assert!(!harness.state().is_renaming_project());
+    // Resting on it, the pointer having come from elsewhere, says how to
+    // rename.
+    let at = harness.get_by_label("Project name: Teaser").rect().center();
+    harness.hover_at(pos2(700.0, 500.0));
+    harness.run_steps(3);
+    harness.hover_at(at);
+    for _ in 0..60 {
+        harness.step();
+    }
+    assert!(harness.query_by_label("Double-click to rename").is_some());
+    harness.hover_at(pos2(700.0, 500.0));
+    harness.run_steps(3);
+
+    // Rename… is under File in the Actions panel.
+    shortcut(&mut harness, Modifiers::COMMAND, Key::P);
     harness.get_by_label("Rename…").click();
     harness.run();
     assert!(harness.state().is_renaming_project());
+    assert!(!harness.state_mut().actions_mut().is_open());
     assert!(harness.query_by_label("Project name").is_some());
     // Going Home drops the field; renaming again starts with the whole
     // name selected, so typing replaces it.
@@ -1047,6 +1066,29 @@ fn a_single_click_opens_the_menu_and_rename_is_in_it() {
     type_keys(&mut harness, "Fresh");
     press(&mut harness, Key::Enter);
     assert_eq!(harness.state().project_name(), "Fresh");
+}
+
+#[test]
+fn tab_walks_past_the_project_name_which_has_no_keyboard_action() {
+    let desk = Desk::new("tab-name");
+    let teaser = desk.project(&desk.projects().join("Teaser.moshi"), 60);
+    let mut harness = started(&desk, Vec::new(), Some(&teaser));
+    // Tab through the whole window and back to the start: the name is plain
+    // text that only a double-click acts on, so it is never a stop that
+    // shows nothing and does nothing.
+    let mut stops = 0;
+    for _ in 0..80 {
+        harness.key_press(Key::Tab);
+        harness.run();
+        let name = harness.get_by_label("Project name: Teaser");
+        assert!(!name.is_focused(), "Tab stopped on the project name");
+        stops += harness
+            .query_all_by_role(egui::accesskit::Role::Button)
+            .filter(|button| button.is_focused())
+            .count();
+    }
+    // Tab does reach the buttons around it.
+    assert!(stops > 10, "Tab reached only {stops} buttons");
 }
 
 #[test]

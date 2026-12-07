@@ -113,9 +113,9 @@ fn drag_to_world(harness: &mut Harness<'_, Shell>, from: Pos2, world: Pos2) {
     drag(harness, from, to);
 }
 
-/// Runs a command from the palette, by what is typed into it.
+/// Runs a command from the Actions panel, by what is typed into it.
 fn command(harness: &mut Harness<'_, Shell>, words: &str) {
-    harness.key_press_modifiers(Modifiers::COMMAND, Key::K);
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::P);
     harness.run();
     harness.event(egui::Event::Text(words.to_owned()));
     harness.run();
@@ -334,8 +334,8 @@ fn locked_guides_cannot_be_made_moved_or_removed() {
     // Clearing waits for the unlock.
     command(&mut harness, "clear guides");
     assert_eq!(guides(&harness).len(), 1);
-    // The palette stays open on a command that cannot run: close it.
-    assert!(harness.state_mut().palette_mut().is_open());
+    // The Actions panel stays open on a command that cannot run: close it.
+    assert!(harness.state_mut().actions_mut().is_open());
     harness.key_press(Key::Escape);
     harness.run();
 

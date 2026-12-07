@@ -1121,13 +1121,13 @@ fn a_shortcut_while_the_menu_is_open_works_on_the_selection_and_closes_it() {
 }
 
 #[test]
-fn paste_here_from_the_palette_pastes_in_the_middle_of_the_view() {
+fn paste_here_from_the_actions_panel_pastes_in_the_middle_of_the_view() {
     let mut harness = harness();
     copy_the_card(&mut harness);
     let layers = harness.state().editor().document().len();
-    harness.key_press_modifiers(Modifiers::COMMAND, Key::K);
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::P);
     harness.run();
-    assert!(harness.state_mut().palette_mut().is_open());
+    assert!(harness.state_mut().actions_mut().is_open());
     harness.event(egui::Event::Text("Paste here".to_owned()));
     harness.run_steps(4);
     harness.key_press(Key::Enter);

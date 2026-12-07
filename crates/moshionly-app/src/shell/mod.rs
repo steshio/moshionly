@@ -6,6 +6,7 @@
 //! [`Shell::show`] draws the whole window once per frame and returns the
 //! commands it could not carry out itself.
 
+mod actions_panel;
 mod arrange_commands;
 mod autosave;
 mod canvas_menu;
@@ -35,14 +36,8 @@ use moshionly_export::media::{MediaTools, SoundDecoder};
 use moshionly_render::{FontLibrary, Renderer};
 
 use self::files::PathPrompt;
-use self::{
-    canvas_menu::CanvasMenu,
-    canvas_panel::CanvasDrag,
-    inspector::PanelTab,
-    parts::{Edge, edge_line},
-    top_bar::TopBar,
-};
 pub use self::{
+    actions_panel::ActionsPanel,
     connect::{AgentLight, IMPORT_WINDOW, MAX_IMPORT_BYTES_PER_WINDOW, MAX_IMPORTS_PER_WINDOW},
     files::{Answer, FileAction, carry_on},
     inspector::{InspectorState, InspectorTab},
@@ -53,11 +48,19 @@ pub use self::{
     },
     tool_bar::{Tool, ToolGroup},
 };
+use self::{
+    actions_panel::{ActionsView, Chosen},
+    canvas_menu::CanvasMenu,
+    canvas_panel::CanvasDrag,
+    inspector::PanelTab,
+    parts::{Edge, edge_line},
+    top_bar::TopBar,
+};
 use crate::host::HostWork;
 use crate::{
     audio::{AudioOut, Soundtrack},
     canvas::{CanvasRenderer, Quality},
-    commands::{CommandId, CommandRegistry, Keyboard, Palette},
+    commands::{CommandId, CommandRegistry, Keyboard},
     connect::AgentServer,
     dialogs::{Dialogs, NoDialogs, is_image, is_media, is_project},
     editor::{
@@ -102,7 +105,8 @@ pub struct Shell {
     commands: CommandRegistry,
     inspector: InspectorState,
     toasts: Toasts,
-    palette: Palette,
+    /// The Actions panel, which opens above the tool bar.
+    actions: ActionsPanel,
     /// The playhead tied to the clock while playing.
     playback: Playback,
     /// The scene's sound, played in step with the playhead.
@@ -136,11 +140,11 @@ pub struct Shell {
     /// room to leave at its left edge for the window's buttons (none when
     /// the system's title bar holds them).
     title_inset: Option<f32>,
-    /// A field or the palette had the keyboard at the end of the last
+    /// A field or the Actions panel had the keyboard at the end of the last
     /// frame. egui drops a field's focus as soon as Escape arrives, so on
     /// that frame this is what says the Escape cancelled typing.
     typed_last_frame: bool,
-    /// Whether a menu, the palette, a dialog or a drag was open as this
+    /// Whether a menu, the Actions panel, a dialog or a drag was open as this
     /// frame began. Escape closes such a thing in the frame it is pressed,
     /// so by the time the chat is drawn it may already be gone: the chat
     /// asks this as well, so the same Escape does not also stop the AI.
@@ -373,7 +377,7 @@ impl Shell {
             commands,
             inspector,
             toasts: Toasts::default(),
-            palette: Palette::default(),
+            actions: ActionsPanel::default(),
             playback: Playback::new(),
             soundtrack: Soundtrack::default(),
             shown_playhead: 0.0,
@@ -621,9 +625,9 @@ impl Shell {
         self.selected_guide.as_ref()
     }
 
-    /// The command palette, for opening it from outside.
-    pub fn palette_mut(&mut self) -> &mut Palette {
-        &mut self.palette
+    /// The Actions panel, for opening it from outside.
+    pub fn actions_mut(&mut self) -> &mut ActionsPanel {
+        &mut self.actions
     }
 
     /// What the layers panel lists.
@@ -677,7 +681,7 @@ impl Shell {
         // A font the font picker is only showing is put back before anything
         // else this frame can begin an undo step of its own.
         inspector::watch_font_preview(&mut self.inspector, &mut self.editor, &ctx);
-        // Escape closes an open menu or the palette, and ends a path or text
+        // Escape closes an open menu or the Actions panel, and ends a path or text
         // being edited, before it means anything else.
         let overlay_open = self.overlay_open(&ctx);
         self.overlay_at_frame_start = overlay_open;
@@ -721,18 +725,10 @@ impl Shell {
         let recent = self.settings.recent.clone();
         let bar = TopBar {
             project_name: &project_name,
-            recent: &recent,
             unsaved: self.editor.has_unsaved_changes(),
             autosaved: self.has_recovery_copy(),
             zoom: self.camera.zoom,
             playing: self.playback.is_playing(),
-            theme_mode: self.settings.theme,
-            system_theme_hint: (!theme::system_theme_known(&ctx))
-                .then_some(theme::SYSTEM_THEME_UNKNOWN),
-            layout: self.settings.layout,
-            rulers: self.settings.view.rulers,
-            guides_shown: self.show_guides,
-            guides_locked: self.lock_guides,
             commands: &self.commands,
             leading_inset: self.title_inset.filter(|_| !fullscreen).unwrap_or(0.0),
             drags_window: self.title_inset.is_some(),
@@ -749,9 +745,6 @@ impl Shell {
         }
         edge_line(ui, layout.top_bar, Edge::Bottom);
         requested.extend(top.commands);
-        if let Some(path) = top.open_recent {
-            self.request(FileAction::Open(Some(path)));
-        }
         if top.drag_window {
             ctx.send_viewport_cmd(ViewportCommand::StartDrag);
         }
@@ -867,7 +860,30 @@ impl Shell {
             .reword_new(|text| crate::editor::describe::readable(document, text));
         self.toasts.show(&ctx, toast_anchor);
 
-        requested.extend(self.palette.show(&ctx, &self.commands));
+        // Over the canvas and the panels, but not over the top bar.
+        let room = Rect::from_min_max(pos2(window.left(), layout.top_bar.bottom()), window.max);
+        let chosen = self.actions.show(
+            &ctx,
+            bar,
+            room,
+            &ActionsView {
+                commands: &self.commands,
+                recent: &recent,
+                theme_mode: self.settings.theme,
+                system_theme_hint: (!theme::system_theme_known(&ctx))
+                    .then_some(theme::SYSTEM_THEME_UNKNOWN),
+                layout: self.settings.layout,
+                rulers: self.settings.view.rulers,
+                guides_shown: self.show_guides,
+                guides_locked: self.lock_guides,
+                looping: self.looping,
+            },
+        );
+        match chosen {
+            Some(Chosen::Command(id)) => requested.push(id),
+            Some(Chosen::Recent(path)) => self.request(FileAction::Open(Some(path))),
+            None => {}
+        }
         self.connect_dialog(&ctx);
         self.export_dialog(&ctx);
         self.replace_fonts_dialog(&ctx);
@@ -911,11 +927,11 @@ impl Shell {
         output
     }
 
-    /// Whether a menu, the palette, a dialog or an edit in progress is open
+    /// Whether a menu, the Actions panel, a dialog or an edit in progress is open
     /// over the window: Escape belongs to it before it means anything else.
     fn overlay_open(&self, ctx: &Context) -> bool {
         egui::Popup::is_any_open(ctx)
-            || self.palette.is_open()
+            || self.actions.is_open()
             || self.pending.is_some()
             || self.is_recovery_asking()
             || self.text_edit.is_some()
@@ -933,10 +949,10 @@ impl Shell {
     }
 
     /// Who has the keyboard right now: the editor, or a field or the
-    /// command palette being typed into. Everything that reacts to keys
+    /// Actions panel being typed into. Everything that reacts to keys
     /// asks this first.
     fn keyboard(&self, ctx: &Context) -> Keyboard {
-        Keyboard::of(ctx, self.palette.is_open())
+        Keyboard::of(ctx, self.actions.is_open())
     }
 
     /// Whether the canvas holds an undo step open: a drag of the selection,
@@ -1160,7 +1176,7 @@ impl Shell {
     }
 
     /// The arrow keys move the selection by a pixel, or ten with Shift,
-    /// unless a field, the palette or an open menu has the keyboard: a menu
+    /// unless a field, the Actions panel or an open menu has the keyboard: a menu
     /// uses them to move between its lines.
     fn nudge(&mut self, ctx: &Context) {
         if !self.keyboard(ctx).is_editor()
@@ -1865,7 +1881,7 @@ impl Shell {
             }
             CommandId::ClearGuides => self.clear_guides(),
             CommandId::Delete if self.selected_guide.is_some() => self.delete_selected_guide(),
-            CommandId::CommandPalette => self.palette.toggle(),
+            CommandId::Actions => self.actions.toggle(),
             CommandId::Undo => self.undo_or_redo(true),
             CommandId::Redo => self.undo_or_redo(false),
             CommandId::Delete if self.on_actions() => {

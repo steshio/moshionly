@@ -306,7 +306,7 @@ impl<'a> Viewport<'a> {
     }
 
     /// Whether the canvas may use the keyboard: holding Space to pan. Not
-    /// while a field or the command palette has it, where Space types.
+    /// while a field or the Actions panel has it, where Space types.
     /// On unless said otherwise.
     pub fn keys(mut self, keys: bool) -> Self {
         self.keys = keys;

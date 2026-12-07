@@ -129,7 +129,7 @@ impl Shell {
     pub fn go_home(&mut self) {
         self.finish_work_in_progress();
         self.pause();
-        self.palette.close();
+        self.actions.close();
         self.close_name_fields();
         self.home.back = true;
         self.home.showing = true;

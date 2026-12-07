@@ -1,5 +1,5 @@
 //! Making a mask in the editor: Use as mask and Remove mask, asked for with
-//! the keyboard, the Edit menu, the command palette, the layers panel's
+//! the keyboard, the Edit menu, the Actions panel, the layers panel's
 //! right-click menu and the canvas's, the way a person would, on a small
 //! project of four layers in a row.
 
@@ -171,11 +171,11 @@ fn right_click_row(harness: &mut Harness<'_, Shell>, name: &str) {
     right_click(harness, at);
 }
 
-/// Runs the first command the command palette finds for `words`.
-fn from_palette(harness: &mut Harness<'_, Shell>, words: &str) {
-    harness.key_press_modifiers(Modifiers::COMMAND, Key::K);
+/// Runs the first command the Actions panel finds for `words`.
+fn from_actions(harness: &mut Harness<'_, Shell>, words: &str) {
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::P);
     harness.run_steps(4);
-    harness.get_by_label("Search commands").type_text(words);
+    harness.get_by_label("Search actions…").type_text(words);
     harness.run_steps(4);
     harness.key_press(Key::Enter);
     harness.run_steps(6);
@@ -286,7 +286,7 @@ fn the_shortcut_does_nothing_while_a_number_field_is_being_typed_in() {
 #[test]
 fn remove_mask_turns_the_group_back_into_layers_and_selects_them() {
     let mut harness = masked(&["window", "photo"]);
-    from_palette(&mut harness, "remove mask");
+    from_actions(&mut harness, "remove mask");
     assert_eq!(
         layers(&harness, "scene"),
         [id("backdrop"), id("window"), id("photo"), id("caption")]
@@ -315,7 +315,7 @@ fn remove_mask_works_from_the_mask_layer_but_not_from_a_masked_one() {
 
     // The window is the mask: its group goes.
     select(&mut harness, &["window"]);
-    from_palette(&mut harness, "remove mask");
+    from_actions(&mut harness, "remove mask");
     assert!(!document(&harness).contains(&group));
     assert_eq!(
         layers(&harness, "scene"),
@@ -332,7 +332,7 @@ fn remove_mask_leaves_plain_groups_alone() {
         document(&harness).get(&group).unwrap().node_type(),
         NodeType::Group
     );
-    from_palette(&mut harness, "remove mask");
+    from_actions(&mut harness, "remove mask");
     assert!(document(&harness).contains(&group), "still a group");
     assert_eq!(undo_label(&harness).as_deref(), Some("Undo Group"));
 }
@@ -340,8 +340,8 @@ fn remove_mask_leaves_plain_groups_alone() {
 #[test]
 fn the_edit_menu_lists_both_commands_with_the_shortcut() {
     let mut harness = row(&["window", "photo"]);
-    let menu = harness.get_by_label_contains("Main menu:").rect().center();
-    click(&mut harness, menu);
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::P);
+    harness.run();
     let edit = harness.get_by_label("Edit").rect().center();
     harness.hover_at(edit);
     harness.run_steps(6);
@@ -361,14 +361,14 @@ fn the_edit_menu_lists_both_commands_with_the_shortcut() {
 }
 
 #[test]
-fn the_command_palette_finds_both_commands() {
+fn the_actions_panel_finds_both_commands() {
     let mut harness = row(&["window", "photo"]);
-    from_palette(&mut harness, "mask");
+    from_actions(&mut harness, "mask");
     assert_eq!(undo_label(&harness).as_deref(), Some("Undo Use as mask"));
     // The caption has nothing in front of it: the first line, Use as mask,
     // cannot run, and Enter on it does nothing.
     select(&mut harness, &["caption"]);
-    from_palette(&mut harness, "mask");
+    from_actions(&mut harness, "mask");
     assert_eq!(undo_label(&harness).as_deref(), Some("Undo Use as mask"));
     assert_eq!(layers(&harness, "scene").len(), 3);
 }
