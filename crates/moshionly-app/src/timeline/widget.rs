@@ -108,7 +108,8 @@ impl<'a> Timeline<'a> {
         self
     }
 
-    /// The layer that is selected in the rest of the app; its row is tinted.
+    /// The layer that is selected in the rest of the app; its row has a
+    /// faint grey band.
     pub fn selected_group(mut self, key: Option<&'a Key>) -> Self {
         self.selected_group = key;
         self
@@ -243,13 +244,13 @@ impl<'a> Timeline<'a> {
             Snapper::new(targets, grid, f64::from(SNAP_REACH / s.points_per_ms))
         };
 
-        // Backgrounds. Outside the scene the tracks are tinted.
+        // Backgrounds. Past the end of the scene the tracks are tinted.
         let body = Rect::from_min_max(layout.labels.min, rect.max);
         let body_painter = ui.painter_at(body);
         let tracks_painter = ui.painter_at(layout.tracks);
         body_painter.rect_filled(body, 0.0, c.surface);
-        for outside in header::outside_scene(layout.tracks, s.x(0.0), s.x(duration)) {
-            tracks_painter.rect_filled(outside, 0.0, c.timeline_outside);
+        if let Some(after) = header::after_scene(layout.tracks, s.x(duration)) {
+            tracks_painter.rect_filled(after, 0.0, c.timeline_outside);
         }
 
         // Empty track: a click clears the selection, a drag is a rubber band.
@@ -285,7 +286,7 @@ impl<'a> Timeline<'a> {
                     }
                     let group = &groups[g];
                     if selected_group == Some(&group.key) {
-                        body_painter.rect_filled(row_rect, 0.0, c.accent.gamma_multiply(0.08));
+                        body_painter.rect_filled(row_rect, 0.0, c.selected_band);
                     }
                     if let Some(span) = group.span() {
                         let bar_rect = layout.bar_rect(index, span.0, span.1);
@@ -357,7 +358,7 @@ impl<'a> Timeline<'a> {
                     }
                     let selected = selection.contains(&bar.key);
                     if selected {
-                        body_painter.rect_filled(row_rect, 0.0, c.accent.gamma_multiply(0.08));
+                        body_painter.rect_filled(row_rect, 0.0, c.selected_band);
                     }
                     let sense = if editable {
                         Sense::click_and_drag()
@@ -592,8 +593,8 @@ impl<'a> Timeline<'a> {
                     tracks_painter.rect(
                         band.intersect(layout.tracks),
                         0.0,
-                        c.marquee_fill,
-                        Stroke::new(1.0, c.accent),
+                        c.selected_band,
+                        Stroke::new(1.0, c.text_secondary),
                         StrokeKind::Inside,
                     );
                 }
@@ -868,13 +869,23 @@ fn group_label(
         if group.folder {
             return;
         }
-        hide_clicked = row_toggle(ui, &mut hidden, icons::EYE_SLASH, icons::EYE, hovered);
+        // A layer's row is not drawn on the selection grey here, only under
+        // the faint band, so its toggles keep their ordinary colours.
+        hide_clicked = row_toggle(
+            ui,
+            &mut hidden,
+            icons::EYE_SLASH,
+            icons::EYE,
+            hovered,
+            false,
+        );
         lock_clicked = row_toggle(
             ui,
             &mut locked,
             icons::LOCK_SIMPLE,
             icons::LOCK_SIMPLE_OPEN,
             hovered,
+            false,
         );
     });
     let key = || group.key.clone();

@@ -248,6 +248,19 @@ fn playing_moves_the_playhead_with_the_clock_and_stops_at_the_end() {
 }
 
 #[test]
+fn home_and_end_still_jump_though_the_timeline_has_no_buttons_for_it() {
+    let mut harness = demo();
+    assert!(harness.query_by_label("Jump to start").is_none());
+    assert!(harness.query_by_label("Jump to end").is_none());
+    harness.key_press(Key::End);
+    harness.run();
+    assert_eq!(harness.state().editor().playhead(), 4000.0);
+    harness.key_press(Key::Home);
+    harness.run();
+    assert_eq!(harness.state().editor().playhead(), 0.0);
+}
+
+#[test]
 fn leaving_the_animate_tab_pauses_playback() {
     let mut harness = demo();
     for leave in ["M", "the Design tab"] {

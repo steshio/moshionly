@@ -215,7 +215,7 @@ impl Toasts {
                 .show(ctx, |ui| {
                     ui.set_opacity(opacity);
                     let (icon, ink) = match kind {
-                        ToastKind::Info => (icons::INFO, c.info),
+                        ToastKind::Info => (icons::INFO, c.text_secondary),
                         ToastKind::Success => (icons::CHECK_CIRCLE, c.success),
                         ToastKind::Warning => (icons::WARNING, c.warning),
                         ToastKind::Error => (icons::X_CIRCLE, c.danger),

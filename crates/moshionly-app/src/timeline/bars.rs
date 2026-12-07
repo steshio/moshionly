@@ -10,7 +10,7 @@ use crate::{
 /// How a bar looks right now.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct BarLook {
-    /// The bar is selected: solid fill.
+    /// The bar is selected: a stronger grey and the accent outline.
     pub selected: bool,
     /// The pointer is over the bar.
     pub hovered: bool,
@@ -21,7 +21,8 @@ pub(super) struct BarLook {
 }
 
 /// Paints one action bar: a neutral rounded tile, a small icon for the
-/// action's type, and the action's name. Selection is the only colour.
+/// action's type, and the action's name. A selected bar is a step darker
+/// grey with a thin accent outline; the fill stays neutral.
 pub(super) fn paint_bar(
     ui: &Ui,
     painter: &Painter,
@@ -40,9 +41,9 @@ pub(super) fn paint_bar(
         }
     };
     let (fill, outline, ink) = if look.selected {
-        (c.accent_soft, c.accent, c.text)
+        (c.timeline_bar_selected, c.accent, c.text)
     } else if look.hovered {
-        (c.timeline_bar, c.accent, c.text)
+        (c.timeline_bar, c.text_tertiary, c.text)
     } else {
         (c.timeline_bar, c.timeline_bar_border, c.text)
     };
@@ -59,7 +60,7 @@ pub(super) fn paint_bar(
     let grips = rect.width() >= 28.0 && !look.fixed;
     if grips {
         let grip_ink = fade(if look.selected {
-            c.accent
+            c.text_secondary
         } else {
             c.timeline_bar_border
         });
@@ -108,7 +109,7 @@ pub(super) fn paint_replay(ui: &Ui, painter: &Painter, rect: Rect, look: BarLook
     let c = &theme.color;
     let faint = |color: Color32| color.gamma_multiply(if look.faded { 0.2 } else { 0.5 });
     let (fill, outline) = if look.selected {
-        (c.accent_soft, c.accent)
+        (c.timeline_bar_selected, c.accent)
     } else {
         (c.timeline_bar, c.timeline_bar_border)
     };
@@ -131,15 +132,16 @@ pub(super) fn paint_replay(ui: &Ui, painter: &Painter, rect: Rect, look: BarLook
 }
 
 /// Paints the summary bar of a layer row: a quiet neutral span from the
-/// first start to the last end of the layer's actions.
+/// first start to the last end of the layer's actions. Selected, it is a
+/// stronger grey with a darker outline, and never the accent.
 pub(super) fn paint_summary(ui: &Ui, painter: &Painter, rect: Rect, look: BarLook) {
     let theme = Theme::of(ui);
     let c = &theme.color;
     let fade = if look.faded { 0.45 } else { 1.0 };
     let (fill, outline) = if look.selected {
-        (c.accent_soft, c.accent)
+        (c.timeline_bar_selected, c.text_tertiary)
     } else if look.hovered {
-        (c.timeline_bar, c.border_strong)
+        (c.timeline_bar, c.text_tertiary)
     } else {
         (c.timeline_bar, c.timeline_bar_border)
     };

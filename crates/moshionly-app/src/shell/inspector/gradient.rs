@@ -547,11 +547,11 @@ fn gradient_bar(
 }
 
 /// Paints the marker of a stop with its tip at `tip`: a small tag in the
-/// stop's colour, outlined in the accent when it is the selected stop.
+/// stop's colour, outlined in the text colour when it is the selected stop.
 fn paint_marker(ui: &Ui, tip: Pos2, color: Color, selected: bool) {
     let theme = Theme::of(ui);
     let c = &theme.color;
-    let ink = if selected { c.accent } else { c.border_strong };
+    let ink = if selected { c.text } else { c.border_strong };
     let painter = ui.painter();
     painter.add(Shape::convex_polygon(
         vec![

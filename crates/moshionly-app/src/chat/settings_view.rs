@@ -615,7 +615,12 @@ fn switch(ui: &mut Ui, rect: Rect, on: &mut bool, name: &str) -> bool {
     if flipped {
         *on = !*on;
     }
-    let track = if *on { c.accent } else { c.border_strong };
+    // On is a solid grey; the accent is not for state.
+    let track = if *on {
+        c.tone(Tone::Neutral).solid
+    } else {
+        c.border_strong
+    };
     ui.painter().rect_filled(rect, rect.height() / 2.0, track);
     let knob_x = if *on {
         rect.right() - rect.height() / 2.0
