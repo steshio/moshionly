@@ -253,9 +253,6 @@ impl Converter {
                 height,
             };
             let (fill, stroke) = self.paints(path, units, &frame);
-            if fill.is_none() && stroke.is_none() {
-                return;
-            }
             let data: NodeData = match recognised {
                 Recognised::Rect(_, radii) => RectLayer {
                     layer,
@@ -291,9 +288,6 @@ impl Converter {
             height,
         };
         let (fill, stroke) = self.paints(path, units, &frame);
-        if fill.is_none() && stroke.is_none() {
-            return;
-        }
         let rule = match path.fill().map(usvg::Fill::rule) {
             Some(usvg::FillRule::EvenOdd) => moshionly_core::model::FillRule::EvenOdd,
             _ => moshionly_core::model::FillRule::NonZero,

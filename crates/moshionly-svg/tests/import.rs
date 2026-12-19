@@ -316,6 +316,22 @@ fn filters_patterns_and_dashes_are_counted_and_told_in_a_sentence() {
 }
 
 #[test]
+fn a_shape_filled_with_a_pattern_stays_as_a_layer_without_a_fill() {
+    let import = read_text(
+        "<svg xmlns='http://www.w3.org/2000/svg' width='20' height='20'>\
+         <defs><pattern id='p' width='4' height='4' patternUnits='userSpaceOnUse'>\
+         <rect width='2' height='2'/></pattern></defs>\
+         <rect id='Swatch' width='10' height='10' fill='url(#p)'/></svg>",
+    )
+    .unwrap();
+    let NodeData::Rect(swatch) = &layer(&import, "Swatch").data else {
+        panic!("not a rectangle");
+    };
+    assert_eq!(swatch.fill, None);
+    assert_eq!(import.left_out.patterns, 1);
+}
+
+#[test]
 fn one_thing_left_out_is_told_in_the_singular_and_nothing_left_out_is_not_told() {
     let left_out = LeftOut {
         filters: 1,
