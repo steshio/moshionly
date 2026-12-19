@@ -439,3 +439,34 @@ fn several_svgs_dropped_together_do_not_land_on_top_of_one_another() {
     assert_eq!(name_of(&harness, &imported(&harness)), "c.svg");
     let _ = std::fs::remove_dir_all(&folder);
 }
+
+#[test]
+fn an_svg_dropped_beside_the_scene_goes_into_the_scene() {
+    let folder = scratch("beside");
+    let file = folder.join("badge.svg");
+    std::fs::write(&file, BADGE).unwrap();
+    let mut harness = harness();
+    // Zoomed out, there is grey canvas beside the scene.
+    harness.state_mut().camera_mut().set_zoom(0.3);
+    harness.run();
+    let scene = scene_rect(&harness);
+    let canvas = harness.state().canvas_rect().unwrap();
+    let beside = harness
+        .state()
+        .camera()
+        .world_to_screen(canvas, pos2(scene.min.x - 300.0, scene.center().y));
+    assert!(canvas.contains(beside), "{beside:?} is not on the canvas");
+    drop_on(&mut harness, &file, Some(beside));
+
+    let group = imported(&harness);
+    let artboard = harness.state().editor().artboard().cloned().unwrap();
+    let document = harness.state().editor().document().clone();
+    assert_eq!(document.get(&group).unwrap().parent, Some(artboard));
+    // At the scene's left edge, level with the pointer: where it is drawn.
+    let middle = middle_of(&harness, &group);
+    assert!(
+        (middle - pos2(0.0, scene.height() / 2.0)).length() < 1.0,
+        "{middle:?}"
+    );
+    let _ = std::fs::remove_dir_all(&folder);
+}
