@@ -1,0 +1,20 @@
+[package]
+name = "moshionly-svg"
+description = "Moshionly SVG import: reads an SVG file or text and turns it into editable layers"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+moshionly-core = { path = "../moshionly-core", version = "0.1.0" }
+# Reads SVG and makes it simple: transforms, shapes, gradients, `use` and
+# styles are resolved, and text becomes outlines. MIT or Apache-2.0.
+usvg = { version = "0.51", default-features = false, features = ["svgz", "text", "system-fonts", "memmap-fonts"] }
+
+[dev-dependencies]
+serde_json = "1"
+image = { version = "0.25", default-features = false, features = ["png"] }
+moshionly-render = { path = "../moshionly-render", version = "0.1.0" }
