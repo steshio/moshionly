@@ -37,6 +37,7 @@ moshionly-ai = { version = "0.1.0", path = "../moshionly-ai" }
 moshionly-core = { version = "0.1.0", path = "../moshionly-core" }
 moshionly-export = { version = "0.1.0", path = "../moshionly-export" }
 moshionly-render = { version = "0.1.0", path = "../moshionly-render" }
+moshionly-svg = { version = "0.1.0", path = "../moshionly-svg" }
 rfd = "0.18"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }

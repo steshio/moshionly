@@ -63,12 +63,12 @@ impl Shell {
             }
             CommandId::Paste => {
                 let text = self.paste_text();
-                self.paste(text.as_deref(), None);
+                self.paste(ctx, text.as_deref(), None);
             }
             CommandId::PasteHere => {
                 let text = self.paste_text();
                 let at = self.paste_point();
-                self.paste(text.as_deref(), Some(at));
+                self.paste(ctx, text.as_deref(), Some(at));
             }
             CommandId::CopyActions => {
                 self.copy_actions(ctx);
@@ -247,7 +247,7 @@ impl Shell {
     /// go on top of the scene there, their middle on that point. Off every
     /// scene they go into the nearest one, their middle on the nearest
     /// point of it: layers outside a scene are not drawn.
-    fn paste(&mut self, text: Option<&str>, at: Option<Pos2>) {
+    fn paste(&mut self, ctx: &Context, text: Option<&str>, at: Option<Pos2>) {
         let Some(text) = text else {
             // Nothing was copied in the app, and the system's clipboard has
             // nothing for it: a menu line that did nothing would look broken.
@@ -257,6 +257,11 @@ impl Shell {
         // A design copied with the Figma plugin's Copy button is added at
         // once, as one sent to the app is.
         if self.paste_envelope(text) {
+            return;
+        }
+        // SVG code, from a browser or a vector editor, is drawn as layers.
+        if moshionly_svg::looks_like_svg(text) {
+            self.import_svg_text(ctx, text, at);
             return;
         }
         let copied = match clipboard::read_any(text) {

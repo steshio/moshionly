@@ -18,6 +18,11 @@ pub const PROJECT_EXTENSION: &str = "moshi";
 /// Image formats that can be placed on the canvas.
 pub const IMAGE_EXTENSIONS: [&str; 5] = ["png", "jpg", "jpeg", "webp", "gif"];
 
+/// Vector files that are drawn as layers, not placed as pictures: an SVG, and
+/// an SVG that is compressed. They are kept out of [`IMAGE_EXTENSIONS`] on
+/// purpose, because images are copied into the project and these are not.
+pub const SVG_EXTENSIONS: [&str; 2] = ["svg", "svgz"];
+
 /// Video formats offered for import. Anything `ffmpeg` reads works; these
 /// are the common ones.
 pub const VIDEO_EXTENSIONS: [&str; 5] = ["mp4", "mov", "m4v", "webm", "mkv"];
@@ -45,6 +50,11 @@ pub trait Dialogs {
     fn save_project(&self, suggested_name: &str) -> Option<PathBuf>;
     /// Which images to import.
     fn import_images(&self) -> Option<Vec<PathBuf>>;
+    /// Which images and SVG files to import. Dialogs that do not know about
+    /// SVG ask for images alone.
+    fn import_images_or_svg(&self) -> Option<Vec<PathBuf>> {
+        self.import_images()
+    }
     /// Which video and sound files to import. Nothing is asked unless a
     /// dialog says otherwise.
     fn import_media(&self) -> Option<Vec<PathBuf>> {
@@ -84,6 +94,15 @@ pub trait Dialogs {
         }
     }
 
+    /// [`import_images_or_svg`](Self::import_images_or_svg), with the same
+    /// distinction.
+    fn import_images_or_svg_answer(&self) -> DialogAnswer<Vec<PathBuf>> {
+        match self.import_images_or_svg() {
+            Some(paths) => DialogAnswer::Chosen(paths),
+            None => DialogAnswer::Cancelled,
+        }
+    }
+
     /// [`import_media`](Self::import_media), with the same distinction.
     fn import_media_answer(&self) -> DialogAnswer<Vec<PathBuf>> {
         match self.import_media() {
@@ -118,6 +137,10 @@ impl Dialogs for NativeDialogs {
         import_images()
     }
 
+    fn import_images_or_svg(&self) -> Option<Vec<PathBuf>> {
+        import_images_or_svg()
+    }
+
     fn import_media(&self) -> Option<Vec<PathBuf>> {
         import_media()
     }
@@ -137,6 +160,10 @@ impl Dialogs for NativeDialogs {
 
     fn import_images_answer(&self) -> DialogAnswer<Vec<PathBuf>> {
         ask(import_images)
+    }
+
+    fn import_images_or_svg_answer(&self) -> DialogAnswer<Vec<PathBuf>> {
+        ask(import_images_or_svg)
     }
 
     fn import_media_answer(&self) -> DialogAnswer<Vec<PathBuf>> {
@@ -255,6 +282,15 @@ pub fn is_image(path: &Path) -> bool {
     })
 }
 
+/// Whether `path` names an SVG file, which is drawn as layers.
+pub fn is_svg(path: &Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+        SVG_EXTENSIONS
+            .iter()
+            .any(|known| e.eq_ignore_ascii_case(known))
+    })
+}
+
 /// Whether `path` names a video or sound file the editor offers to import.
 pub fn is_media(path: &Path) -> bool {
     path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
@@ -295,6 +331,21 @@ pub fn import_images() -> Option<Vec<PathBuf>> {
     rfd::FileDialog::new()
         .set_title("Import image")
         .add_filter("Images", &IMAGE_EXTENSIONS)
+        .pick_files()
+}
+
+/// Asks which images and SVG files to import.
+pub fn import_images_or_svg() -> Option<Vec<PathBuf>> {
+    let all: Vec<&str> = IMAGE_EXTENSIONS
+        .iter()
+        .chain(&SVG_EXTENSIONS)
+        .copied()
+        .collect();
+    rfd::FileDialog::new()
+        .set_title("Import image or SVG")
+        .add_filter("Images and SVG", &all)
+        .add_filter("Images", &IMAGE_EXTENSIONS)
+        .add_filter("SVG", &SVG_EXTENSIONS)
         .pick_files()
 }
 
@@ -388,6 +439,10 @@ mod tests {
         assert!(is_image(Path::new("a/b/Photo.JPG")));
         assert!(is_image(Path::new("dot.webp")));
         assert!(!is_image(Path::new("notes.txt")));
+        assert!(is_svg(Path::new("a/Logo.SVG")));
+        assert!(is_svg(Path::new("icon.svgz")));
+        assert!(!is_svg(Path::new("svg")));
+        assert!(!is_image(Path::new("logo.svg")), "an SVG is not a picture");
         assert!(is_media(Path::new("Beach.MOV")));
         assert!(is_media(Path::new("a/song.mp3")));
         assert!(is_media(Path::new("voice.aiff")));

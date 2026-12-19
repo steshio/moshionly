@@ -31,7 +31,7 @@ pub const DEFAULT_SHAPE: f32 = 100.0;
 pub const DEFAULT_ARTBOARD: f32 = 1080.0;
 
 /// The largest share of the artboard a placed image covers.
-const IMAGE_SHARE: f32 = 0.8;
+pub(super) const IMAGE_SHARE: f32 = 0.8;
 
 /// Why a layer could not be made.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

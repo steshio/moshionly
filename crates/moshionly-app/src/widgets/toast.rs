@@ -104,6 +104,12 @@ impl Toasts {
         }
     }
 
+    /// Takes away the messages that say exactly `text`, such as a "working
+    /// on it" that is no longer true.
+    pub fn dismiss(&mut self, text: &str) {
+        self.items.retain(|item| item.toast.text != text);
+    }
+
     /// The messages currently queued, oldest first.
     pub fn iter(&self) -> impl Iterator<Item = &Toast> {
         self.items.iter().map(|item| &item.toast)
@@ -322,6 +328,16 @@ mod tests {
         }
         let texts: Vec<_> = toasts.iter().map(|t| t.text.as_str()).collect();
         assert_eq!(texts, ["message 3", "message 4", "message 5", "message 6"]);
+    }
+
+    #[test]
+    fn a_message_can_be_taken_away_by_its_text() {
+        let mut toasts = Toasts::default();
+        toasts.push(Toast::info("Working on it…"));
+        toasts.push(Toast::info("Done"));
+        toasts.dismiss("Working on it…");
+        let texts: Vec<_> = toasts.iter().map(|t| t.text.as_str()).collect();
+        assert_eq!(texts, ["Done"]);
     }
 
     #[test]

@@ -572,7 +572,7 @@ impl Shell {
             PathJob::SaveProject => {
                 self.save_to(path);
             }
-            PathJob::ImportImages => self.import_images(&[path.as_path()], None),
+            PathJob::ImportImages => self.import_images_or_svgs(ctx, &[path.as_path()]),
             PathJob::ImportMedia => self.import_media(&[path.as_path()], None),
             PathJob::ReplaceImage => {
                 let images = self.selected_image_ids();
