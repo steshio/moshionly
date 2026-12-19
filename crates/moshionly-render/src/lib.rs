@@ -18,6 +18,7 @@
 //! | [`assets`] | [`AssetLoader`]: finds, decodes and keeps images |
 //! | [`video`] | [`VideoFrames`]: where the frames of video layers come from |
 //! | [`hit`] | [`LayerBounds`] and the hit-test tolerance |
+//! | [`outlines`] | [`outline_of`]: a shape's or text's outline as an editable pen path, and [`path_data`], a Skia path as one |
 //! | [`error`] | [`RenderError`] (no frame) and [`RenderWarning`] (a frame, not quite as asked) |
 //!
 //! # A quick tour

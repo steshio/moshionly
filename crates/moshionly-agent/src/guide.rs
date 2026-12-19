@@ -72,7 +72,9 @@ of the layer's box, so lifting the middle point of the three-point arch \"arch\"
 {\"op\":\"update\",\"id\":\"arch\",\"set\":{\"path\":{\"subpaths\":[{\"anchors\":[{\"point\":[0,1]},\
 {\"point\":[0.5,0]},{\"point\":[1,1]}]}]}}}. Set \"closed\":true on a subpath to close it. Keep \
 the points inside the box (0 to 1), or change x, y, width and height with them so that the box \
-still wraps the path: the editor's box, hit testing and alignment use the box.
+still wraps the path: the editor's box, hit testing and alignment use the box. A rect, \
+ellipse, star or text has no points to move: the person can turn it into a path with Convert to \
+path in the editor, or you can add a path layer of your own.
 - Effects are optional fields of any layer but an artboard: blur, shadow, glow (a soft halo \
 behind it: color, radius, spread), noise (film grain: amount 0 to 1, size of a grain, and \
 animated, which makes the grain change every frame unless false) and directional_blur (a smear \
@@ -308,6 +310,7 @@ mod tests {
             "end_style",
             "triangle_arrow",
             "handle_out",
+            "Convert to path",
             "repeat_gap",
             "alternate",
             "Be brief",
