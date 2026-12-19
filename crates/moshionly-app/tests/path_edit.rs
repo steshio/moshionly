@@ -283,6 +283,22 @@ fn enter_that_finishes_typing_in_a_field_does_not_go_in_to_the_points() {
 }
 
 #[test]
+fn escape_belongs_to_a_dialog_that_opens_over_the_points() {
+    let mut harness = editing_the_wave();
+    harness.state_mut().open_export_dialog();
+    harness.run_steps(3);
+    assert!(harness.state().is_export_dialog_open());
+    press(&mut harness, Modifiers::NONE, Key::Escape);
+    assert!(
+        !harness.state().is_export_dialog_open(),
+        "the first Escape closes the dialog"
+    );
+    assert!(editing(&harness), "and leaves the points alone");
+    press(&mut harness, Modifiers::NONE, Key::Escape);
+    assert!(!editing(&harness), "the next is the points'");
+}
+
+#[test]
 fn points_are_not_edited_in_the_animate_tab() {
     let mut harness = editing_the_wave();
     harness.state_mut().inspector_mut().tab = moshionly_app::shell::InspectorTab::Animate;

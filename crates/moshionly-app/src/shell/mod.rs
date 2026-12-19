@@ -1207,9 +1207,11 @@ impl Shell {
         }
     }
 
-    /// Enter and Escape leave the editing of a path's points.
+    /// Enter and Escape leave the editing of a path's points, unless a menu
+    /// or a dialog is open: they are its keys first.
     fn point_keys(&mut self, ctx: &Context) {
         if self.editor.point_edit().is_none()
+            || self.overlay_at_frame_start
             || !self.keyboard(ctx).is_editor()
             || self.canvas_menu.is_some()
             || egui::Popup::is_any_open(ctx)
