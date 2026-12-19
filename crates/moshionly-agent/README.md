@@ -2,7 +2,7 @@
 
 The tools that let an AI agent work in a Moshionly file as safely and capably as a person, and the Model Context Protocol (MCP) server that offers them to agents outside the app. The built-in chat, external agents such as Claude Code, and headless scripts all go through this crate.
 
-It depends on `moshionly-core` only. Rendering, export, the list of fonts and reading media files belong to the app, which hands them in through traits (`FrameSource`, `Exporter`, `FontSource`, `MediaProbe`); without them the tools that need them say so, and everything else works.
+It depends on `moshionly-core` and `moshionly-svg` (which reads SVG files for `import_svg`). Rendering, export, the list of fonts and reading media files belong to the app, which hands them in through traits (`FrameSource`, `Exporter`, `FontSource`, `MediaProbe`); without them the tools that need them say so, and everything else works.
 
 ## The tools
 
