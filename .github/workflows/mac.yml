@@ -1,11 +1,18 @@
 name: Mac checks
 
-# Started by hand only (Actions > Mac checks > Run workflow). GitHub's Macs
-# are often slow to start and cost ten times a Linux machine's minutes on a
-# private repository, so pull requests do not wait for them: a change is
-# checked on a Mac with `scripts/check.sh` instead (see CONTRIBUTING.md).
+# Every pull request and every push to main is checked on one of GitHub's
+# Macs: format, build, tests, clippy and the Figma plugin's tests, the same
+# as `scripts/check.sh`. The repository is public, so these minutes are free.
+# The Linux workflow (ci.yml) is switched off.
+#
+# The app and its .dmg (the mac-app job) are slower to build, so they run
+# on pushes to main and when the workflow is started by hand
+# (Actions > Mac checks > Run workflow), not on every pull request.
 
 on:
+  push:
+    branches: [main]
+  pull_request:
   workflow_dispatch:
 
 concurrency:
@@ -38,9 +45,24 @@ jobs:
       # hide the ones after it.
       - name: Test
         run: cargo test --workspace --locked --no-fail-fast
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked
+
+  figma-plugin:
+    name: Figma plugin tests
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Test
+        working-directory: plugins/figma
+        run: node --test
 
   mac-app:
     name: Mac app (ad-hoc signed)
+    if: github.event_name != 'pull_request'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
