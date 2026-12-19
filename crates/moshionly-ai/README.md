@@ -4,7 +4,7 @@ One chat interface over many AI providers, so a Moshionly user can work with whi
 
 There are two kinds of provider behind the `ChatProvider` trait:
 
-- **Subscription providers** run an agent CLI that the user has installed and signed in to (Claude Code, Cursor Agent, Codex, Gemini CLI). Moshionly starts the CLI non-interactively, attaches the Moshionly MCP server and reads its output. It never reads, copies or stores the CLI's credentials; it only runs the binary.
+- **Subscription providers** run an agent CLI that the user has installed and signed in to (Claude Code, Cursor Agent, Codex, Gemini CLI, Grok Build). Moshionly starts the CLI non-interactively, attaches the Moshionly MCP server and reads its output. It never reads, copies or stores the CLI's credentials; it only runs the binary.
 - **API providers** call a model API with the user's key (Anthropic, or anything that speaks the OpenAI Chat Completions format, including models on the user's own machine). The tool loop runs in this crate, against a `ToolExecutor` that the app supplies.
 
 One turn is one call to `ChatProvider::send`. The answer arrives as a stream of `ChatEvent`s that always ends with exactly one `Finished`.
@@ -70,6 +70,7 @@ What to know when wiring it in:
 | `cursor-agent` | Cursor Agent | subscription | the `cursor-agent` CLI, signed in | Partly: everything up to a signed-in turn |
 | `codex` | Codex | subscription | the `codex` CLI, signed in | No, written from documentation |
 | `gemini-cli` | Gemini CLI | subscription | the `gemini` CLI, signed in | No, written from documentation |
+| `grok-build` | Grok Build | subscription | xAI's `grok` CLI, signed in (`grok login`) | Yes for a turn that calls a tool, CLI 2.0.13; not for resuming or the thinking level |
 | `anthropic` | Anthropic | API | an API key | No, a local stand-in server only |
 | `openai` | OpenAI | API | an API key | No, a local stand-in server only |
 | `openrouter` | OpenRouter | API | an API key | No, a local stand-in server only |
@@ -114,6 +115,21 @@ Runs `codex exec --json` with a read-only sandbox. Everything that scopes the ru
 
 Runs `gemini --output-format stream-json` in headless mode. Before each turn the provider writes `.gemini/settings.json` (the Moshionly MCP server as trusted, the CLI's file, shell, web and memory tools excluded) and `GEMINI.md` (the system prompt) into the app-owned workspace. `--allowed-mcp-server-names` keeps servers from the user's own settings out of the run. The prompt is a command-line argument; images cannot be sent.
 
+### Grok Build (`grok-build`)
+
+Runs xAI's `grok` CLI (SuperGrok or X Premium+) once per turn in headless mode: `grok -p -` with the message on standard input and `--output-format streaming-messages-json --include-partial-messages`, which streams the reply in the same shape Claude Code's stream has. Moshionly looks for `grok` only. It never runs a program called `grok-build` (on a Mac with Cursor that is the editor's launcher), and it checks that the first line of the CLI's `--help` says "Grok Build" before running a `grok` it found, so another program with that name is refused with a clear message.
+
+The CLI has no flag to attach an MCP server, so before each turn the provider writes `.grok/config.toml` into the app-owned workspace (the Moshionly server and nothing else) and removes it again when a turn has no server. A project's MCP server only starts in a folder the CLI trusts; the run sets `GROK_FOLDER_TRUST=0` for itself, which trusts the folder for that process and writes nothing to the user's trusted-folder list. The rest of the run is scoped on the command line:
+
+- `--permission-mode dontAsk` refuses what is not allowed instead of asking nobody; `--allow 'MCPTool(<server>__*)'` lets the Moshionly tools run, and nothing else is allowed. `--always-approve` is never used.
+- `--disallowed-tools` removes the CLI's own shell, file, search, notes, question, feedback and image and video tools, and `--deny` rules for the shell, file and web tools back that up, because a deny rule wins over an allow rule.
+- `--disable-web-search`, `--no-subagents`, `--no-memory` and `--no-plan` switch off web search, sub-agents, memory and planning.
+- `GROK_CLAUDE_*_ENABLED=0` and `GROK_CURSOR_*_ENABLED=0` leave out what the CLI imports from Claude Code and Cursor (MCP servers, skills, hooks, rules, agents). Set `isolate_settings` to `false` to keep them.
+
+The system prompt goes in `--rules`, the model in `--model` (the entry "default" leaves it to the CLI), a session to continue in `--resume`, and the thinking level in `--reasoning-effort`, passed only when `--help` lists that flag. Readiness comes from `grok --version` and `grok whoami --format json`, of which only the signed-in flag is read (the rest of that output names the account and is dropped); the model list is `grok models`. "Not installed" and "not signed in" each say the step to take, which for the second is to run `grok login` in a terminal.
+
+Limits that come from the CLI: the CLI reaches MCP tools through two tools of its own, `search_tool` and `use_tool`, so the reply stream shows the model asking for them; the parser hides the first and reports the second as the tool that was called. The user's own `~/.agents` skills and `~/.grok` hooks are still loaded and sent with each chat (no switch turns them off for one run). Images cannot be sent. The CLI does not report what a turn cost, only token counts.
+
 ### Anthropic (`anthropic`)
 
 Calls the Messages API with streaming (`POST /v1/messages`, API version `2026-10-21`). The default model is `claude-opus-5-5`; the model list comes from `GET /v1/models`. Requests use adaptive thinking with summaries, cache the system prompt and the tools, and allow up to 64,000 output tokens. Tools the model asks for in one step run at the same time and are answered in a single message, images included. A turn stops after 30 rounds of tool calls.
@@ -153,15 +169,15 @@ Where a model cannot be sent images, an image in a message or a tool result is r
 | `model` | all | The model to use when a request names none. |
 | `base_url` | API providers | The server address to use in place of the usual one. Anthropic's is given without `/v1`, the others with it. |
 | `binary` | subscription providers | Where the CLI is, when it should not be looked up. |
-| `isolate_settings` | `claude-code`, `codex` | Run without the user's own configuration for the agent. On by default. |
+| `isolate_settings` | `claude-code`, `codex`, `grok-build` | Run without the user's own configuration for the agent (for `grok-build`, without what it imports from Claude Code and Cursor). On by default. |
 | `allow_file_reads` | `cursor-agent` | Let the agent read files. Off by default. |
-| `effort` | `anthropic`, `claude-code` | The thinking level: `low`, `medium`, `high`, `xhigh` or `max`. Absent sends nothing. `anthropic` sends it for the models with adaptive thinking; `claude-code` passes `--effort <level>` only when its help lists that flag (read once per installed copy of the CLI). |
+| `effort` | `anthropic`, `claude-code`, `grok-build` | The thinking level: `low`, `medium`, `high`, `xhigh` or `max`. Absent sends nothing. `anthropic` sends it for the models with adaptive thinking; `claude-code` passes `--effort <level>` and `grok-build` passes `--reasoning-effort <level>`, each only when its help lists that flag (read once per installed copy of the CLI). |
 | `max_tokens` | `anthropic` | The most the model may write in one request. |
 | `max_tool_rounds` | API providers | How many rounds of tool calls one turn may take. |
 | `images` | OpenAI-compatible | Whether the model in use can be sent images, when the preset's answer is wrong for it. |
 | `stream_usage` | OpenAI-compatible | Ask for token counts in the stream. On by default. |
 
-`favorite_models` is the list of models the user starred in the chat (at most 20, oldest dropped first; `model` is left out for a provider's own default). `offers_effort(status, model)` says whether a thinking level can be offered at all: only for `claude-code` when `Readiness::effort` is set, and for `anthropic` when the model takes one.
+`favorite_models` is the list of models the user starred in the chat (at most 20, oldest dropped first; `model` is left out for a provider's own default). `offers_effort(status, model)` says whether a thinking level can be offered at all: only for `claude-code` and `grok-build` when `Readiness::effort` is set, and for `anthropic` when the model takes one.
 
 A file with fields this version does not know still loads. A file that is not valid JSON is reported and left untouched, so the user can repair it.
 
@@ -200,6 +216,7 @@ Stated plainly, because "it compiles and the tests pass" is not the same as "it 
 
 - **Claude Code**, CLI 2.1.325: readiness, a text reply, a resumed session, an unknown model, a signed-out run, and one turn that attached a local MCP server, read an attached image, called the server's tool and answered. The parser's fixtures in `tests/fixtures/claude-code` are recordings of that CLI with identifiers removed.
 - **Cursor Agent**, CLI 2026.08.11, signed out: finding the binary, reading its version and sign-in state, the model list fallback, the command-line flags (the CLI accepts them), and the "not signed in" failure. **A whole turn has never been run**, because no signed-in Cursor account was available. Its stream fixture is built from Cursor's published format, not recorded.
+- **Grok Build**, CLI 2.0.13, signed in: finding the binary, its version, sign-in state and model list, and whole turns that attached a local MCP server, called the server's tool and answered (one run by hand with the provider's flags and recorded as the parser's fixture in `tests/fixtures/grok-build`, one through the provider by the ignored live test). **Not run:** `grok login` itself, resuming a session, the thinking level, a signed-out turn and an unknown model; the failure shapes in the tests are built from the CLI's documentation.
 - **The OS keychain**, on macOS: storing, replacing, reading and removing an entry.
 
 **Run against a stand-in only**
@@ -243,13 +260,15 @@ cargo test -p moshionly-ai
 
 runs everything that needs no account: the parsers against their fixtures, whole turns against stand-in CLIs and a stand-in HTTP server, cancellation, settings, the registry and the key store in memory.
 
-Three tests are ignored by default because they touch the real world:
+Four test files are ignored by default because they touch the real world:
 
 ```bash
 # Runs the real claude CLI; spends a little of the subscription.
 cargo test -p moshionly-ai --test claude_code_live -- --ignored --nocapture
 # Runs the real cursor-agent CLI; the tool-call test needs it signed in.
 cargo test -p moshionly-ai --test cursor_agent_live -- --ignored --nocapture
+# Runs the real grok CLI; the tool-call test spends a little of the subscription.
+cargo test -p moshionly-ai --test grok_build_live -- --ignored --nocapture
 # Stores and removes a made-up value in the real OS keychain.
 cargo test -p moshionly-ai --test keychain_live -- --ignored --nocapture
 ```
@@ -273,5 +292,6 @@ cargo test -p moshionly-ai --test keychain_live -- --ignored --nocapture
 - Cursor Agent has not completed a turn against the real CLI; Codex and Gemini CLI have never been run; the API providers have not met a real service. See above.
 - There is one `custom` server. A user with two self-hosted endpoints has to switch its address.
 - Only Claude Code states what a turn cost. Every other provider reports token counts without a cost.
-- Cursor Agent and Gemini CLI cannot be sent images, and both take the prompt as a command-line argument.
+- Grok Build has never been asked to resume a session or to think at a chosen level against the real CLI, and the user's own `~/.agents` skills and `~/.grok` hooks still load in it.
+- Cursor Agent, Gemini CLI and Grok Build cannot be sent images. Cursor Agent and Gemini CLI take the prompt as a command-line argument; Grok Build reads it from standard input.
 - Windows is untested. The process runner stops a whole process group on Unix; on Windows it stops the CLI itself.
