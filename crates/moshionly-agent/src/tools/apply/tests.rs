@@ -117,6 +117,26 @@ fn the_guides_example_of_moving_one_anchor_does_what_it_says() {
         "the fill rule was not in the patch and stays"
     );
     assert_eq!(field(&tools, &arch, "width"), 200);
+
+    // A curved anchor, as the guide writes it: its handles are "in" and "out",
+    // and the names a model might guess from the Rust fields are refused.
+    let mut peak = guide_example("a smooth peak is ");
+    assert_eq!(peak["out"], json!([0.7, 0]), "{peak}");
+    peak["point"] = json!([0.5, 0.1]);
+    let curve = |anchor: &Value| {
+        json!([{ "op": "update", "id": arch, "set": { "path": { "subpaths": [{
+            "anchors": [{ "point": [0, 1] }, anchor, { "point": [1, 1] }] }] } } }])
+    };
+    let result = apply(&tools, curve(&peak));
+    assert_eq!(result["applied"], 1, "{result}");
+    let anchor = &field(&tools, &arch, "path")["subpaths"][0]["anchors"][1];
+    assert_eq!(anchor["in"], json!([0.3, 0]), "{anchor}");
+    assert_eq!(anchor["out"], json!([0.7, 0]), "{anchor}");
+    let error = refused(
+        &tools,
+        curve(&json!({ "point": [0.5, 0], "handle_out": [0.7, 0] })),
+    );
+    assert!(error.to_string().contains("handle_out"), "{error}");
 }
 
 #[test]

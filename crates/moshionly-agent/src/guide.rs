@@ -67,7 +67,8 @@ Lottie draws them as small shapes.
 - To move one point of a path that exists, send update with the layer's whole \"subpaths\" list \
 (a list is replaced, not merged; fill_rule and the other fields stay): read it with get_node, \
 change the anchor, and send it back. Each anchor is {\"point\":[x,y]} with optional \
-\"handle_in\" and \"handle_out\" (the curve's handles, as positions, not offsets), all fractions \
+\"in\" and \"out\" (the curve's handles, as positions, not offsets; a smooth peak is \
+{\"point\":[0.5,0],\"in\":[0.3,0],\"out\":[0.7,0]}), all fractions \
 of the layer's box, so lifting the middle point of the three-point arch \"arch\" to the top is \
 {\"op\":\"update\",\"id\":\"arch\",\"set\":{\"path\":{\"subpaths\":[{\"anchors\":[{\"point\":[0,1]},\
 {\"point\":[0.5,0]},{\"point\":[1,1]}]}]}}}. Set \"closed\":true on a subpath to close it. Keep \
@@ -309,7 +310,7 @@ mod tests {
             "directional_blur",
             "end_style",
             "triangle_arrow",
-            "handle_out",
+            "\"in\" and \"out\"",
             "Convert to path",
             "repeat_gap",
             "alternate",
