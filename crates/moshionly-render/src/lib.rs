@@ -64,6 +64,7 @@ pub mod fonts;
 pub mod frame;
 pub mod hit;
 pub mod options;
+pub mod outlines;
 pub mod renderer;
 mod sample;
 mod text;
@@ -75,6 +76,7 @@ pub use fonts::{FontError, FontFace, FontFamily, FontLibrary};
 pub use frame::Frame;
 pub use hit::{HIT_TOLERANCE, LayerBounds};
 pub use options::{Background, RenderOptions};
+pub use outlines::{Outlined, outline_of, path_data};
 pub use renderer::Renderer;
 pub use video::{VideoFrames, VideoRequest};
 
