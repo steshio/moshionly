@@ -23,7 +23,8 @@ if let Some(sentence) = imported.left_out.message() {
 ```
 
 The SVG is read with [`usvg`](https://crates.io/crates/usvg) (MIT or
-Apache-2.0), which resolves styles, `use`, transforms and units. Nothing
+Apache-2.0), which resolves styles, `use`, transforms and units, and reads a
+compressed `.svgz` as well. Nothing
 here touches a document: the result is a list of nodes for
 `moshionly_core::import::insert`, so adding it is one undo step.
 
