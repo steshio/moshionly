@@ -145,7 +145,7 @@ impl Converted {
 }
 
 /// Whether a layer of this type can be converted.
-fn convertible(kind: NodeType) -> bool {
+pub(super) fn convertible(kind: NodeType) -> bool {
     matches!(
         kind,
         NodeType::Rect | NodeType::Ellipse | NodeType::Star | NodeType::Text

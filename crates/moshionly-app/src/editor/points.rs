@@ -32,6 +32,7 @@ use moshionly_core::{Affine, Document, Edit, EditError, NodeId, Point};
 use serde_json::Value;
 
 use super::Editor;
+use super::convert::convertible;
 use super::drag::{SNAP_DISTANCE, snaps};
 use super::path_ops::{self as ops, PointRef, Pt, SegmentHit, Side, anchor_at, handle, points_of};
 use super::selection::{Pick, is_held, is_hidden};
@@ -356,7 +357,12 @@ impl Editor {
             return Err("Select one path to edit its points.");
         };
         let NodeData::Path(layer) = &node.data else {
-            return Err("Only a path has points. Use Convert to path to make this one.");
+            // Only point to Convert to path where it can run.
+            return Err(if convertible(node.node_type()) {
+                "Only a path has points. Use Convert to path to make this one."
+            } else {
+                "Only a path has points."
+            });
         };
         if is_hidden(&self.document, id) {
             return Err("Show the path to edit its points.");
@@ -1146,6 +1152,9 @@ mod tests {
                 .unwrap_err()
                 .contains("Convert to path")
         );
+        // A group cannot be converted, so it is not sent there.
+        editor.selection.select(id("pack"));
+        assert_eq!(editor.points_target(), Err("Only a path has points."));
     }
 
     #[test]
