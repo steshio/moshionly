@@ -87,14 +87,16 @@ pub struct ProviderSettings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub binary: Option<PathBuf>,
     /// Run the agent without the user's own configuration for it. On by
-    /// default. `claude-code` and `codex`.
+    /// default. `claude-code`, `codex` and `grok-build`, which leaves out what
+    /// it imports from Claude Code and Cursor.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub isolate_settings: Option<bool>,
     /// Let the agent read files. Off by default. `cursor-agent`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub allow_file_reads: Option<bool>,
     /// How much the model thinks: the thinking level. `anthropic`, for the
-    /// models that take one, and `claude-code`, when its CLI lists the flag.
+    /// models that take one, and `claude-code` and `grok-build`, when their
+    /// CLI lists the flag.
     /// Absent means the AI's own default: nothing is sent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub effort: Option<Effort>,
