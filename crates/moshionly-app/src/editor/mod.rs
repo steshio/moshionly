@@ -26,6 +26,8 @@
 //! - [`playback`]: the playhead tied to a clock while playing.
 //! - [`create`], [`pen`], [`line`] and [`text`]: making layers with the
 //!   tools, straight lines and arrows, and typing text on the canvas.
+//! - [`points`] and [`path_ops`]: editing the points of a path layer, and
+//!   the operations on a path's anchors that it uses.
 //! - [`media`]: bringing video and sound files in as video layers and
 //!   audio items.
 //! - [`svg`]: placing an imported SVG on an artboard as one group.
@@ -64,8 +66,10 @@ pub mod inspect;
 pub mod line;
 pub mod media;
 pub mod motion;
+pub mod path_ops;
 pub mod pen;
 pub mod playback;
+pub mod points;
 pub mod selection;
 pub mod settle;
 pub mod snap;
@@ -140,6 +144,8 @@ pub struct Editor {
     animating: bool,
     /// The active tool.
     pub tool: Tool,
+    /// The path layer whose points are being edited, and which are selected.
+    points: Option<points::PointEdit>,
     /// Whether guides are showing. Hidden guides are not snapped to. On
     /// unless the window turns it off.
     pub guides_shown: bool,
@@ -187,6 +193,7 @@ impl Editor {
             playhead: 0.0,
             animating: false,
             tool: Tool::default(),
+            points: None,
             guides_shown: true,
             renderer,
             scenes: HashMap::new(),
@@ -303,6 +310,7 @@ impl Editor {
         }
         self.versions = versions;
         self.selection.retain_existing(&self.document);
+        self.check_point_edit();
         let document = Arc::clone(&self.document);
         self.actions
             .retain(|id| document.get(id).is_some_and(|node| node.is_animation()));
