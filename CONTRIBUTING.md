@@ -20,7 +20,7 @@ scripts/check.sh --app    # on a Mac, also build Moshionly.app and check it
 scripts/check.sh --post   # also record the result on GitHub, on the commit
 ```
 
-GitHub checks each pull request on Linux only, because its Macs are slow to start. So a change is checked on a Mac with this script, and `--post` shows the result on the pull request as "Mac checks (run locally)". The "Mac checks" workflow can still be started by hand on GitHub (Actions > Mac checks > Run workflow).
+GitHub checks each pull request on one of its Macs with the "Mac checks" workflow (format, build, tests, clippy and the Figma plugin's tests), so the script is optional: run it to find problems before you push, and `--post` shows its result on the pull request as "Mac checks (run locally)". The app and its .dmg are built on GitHub only for pushes to main and when the workflow is started by hand (Actions > Mac checks > Run workflow); `scripts/check.sh --app` builds them here. GitHub's Linux checks (`.github/workflows/ci.yml`) are switched off.
 
 macOS needs the Xcode command line tools. Linux needs development packages for fontconfig, freetype, xkbcommon, wayland, GTK 3 and ALSA (sound output); the list is in `.github/workflows/ci.yml`.
 

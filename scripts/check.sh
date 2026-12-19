@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 #
-# Runs Moshionly's checks on this computer: what GitHub runs for every pull
-# request, plus clippy. GitHub runs them on Linux only, so this is how a
-# change is checked on a Mac.
+# Runs Moshionly's checks on this computer: what GitHub's "Mac checks"
+# workflow runs for every pull request, so problems show up before a push.
 #
 #   scripts/check.sh           format, build, tests, clippy
 #   scripts/check.sh --app     on a Mac, also build the app and check it
