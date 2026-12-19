@@ -211,6 +211,12 @@ commands! {
     InsertInstance: Edit, "Insert instance", Some(icons::DIAMOND), None;
     GoToMainComponent: Edit, "Go to main component", Some(icons::ARROW_SQUARE_OUT), None;
     DetachInstance: Edit, "Detach instance", Some(icons::LINK_SIMPLE_BREAK), cmd_alt(Key::B);
+    // Enter, as Escape is Deselect: on the one selected path it goes in to the
+    // points, and Enter or Escape comes out. Its name says which it does now.
+    EditPoints: Edit, "Edit points", Some(icons::BEZIER_CURVE), key(Key::Enter);
+    // Only while points are edited.
+    ClosePath: Edit, "Close path", None, None;
+    OpenPath: Edit, "Open path", None, None;
     // Enabled only while the project uses fonts this computer lacks.
     ReplaceFonts: Edit, "Replace fonts…", Some(icons::TEXT_AA), None;
 

@@ -18,6 +18,7 @@ use crate::{
         inspect::{artboard_of, text_of},
         motion::MoveDrag,
         pen::{Pen, PenPress},
+        points::{Deleted, PointDrag},
         selection,
         view::union_of,
     },
@@ -52,6 +53,9 @@ pub(super) enum CanvasDrag {
     PenHandles,
     /// Making or moving a guide.
     Guide(GuideDrag),
+    /// Moving points or a handle of the path whose points are edited, or
+    /// drawing a box that selects points.
+    Points(PointDrag),
 }
 
 /// The part of the canvas the rulers mark: the box around the selection,
@@ -272,8 +276,8 @@ impl Shell {
     }
 
     /// What is drawn over the artboards: the selection with its handles,
-    /// the hover outline, a marquee, snapping guides, a path being drawn
-    /// and the box of text being edited.
+    /// the hover outline, a marquee, snapping guides, a path being drawn,
+    /// the points of a path being edited and the box of text being edited.
     fn overlays(&mut self) -> Overlays {
         let mut overlays = Overlays {
             show_size: true,
@@ -286,6 +290,22 @@ impl Shell {
         }
         if let Some(pen) = &self.pen {
             overlays.pen = Some(pen.overlay(self.pointer, self.camera.zoom));
+            return overlays;
+        }
+        if self.editor.point_edit().is_some() {
+            // Only the path's points and what they snap to: no box, no
+            // hover outline of other layers.
+            let zoom = self.camera.zoom;
+            let hover = self
+                .pointer
+                .filter(|_| self.drag.is_none())
+                .and_then(|world| self.editor.point_hit(world, zoom));
+            overlays.points = self.editor.points_overlay(hover);
+            if let Some(CanvasDrag::Points(drag)) = &self.drag {
+                overlays.marquee = drag.marquee();
+            }
+            overlays.guides.clone_from(&self.guides);
+            overlays.show_size = false;
             return overlays;
         }
         let ids: Vec<_> = self
@@ -396,6 +416,9 @@ impl Shell {
             return;
         }
         match self.editor.tool {
+            Tool::Select | Tool::Image if self.editor.point_edit().is_some() => {
+                self.points_event(event, zoom);
+            }
             Tool::Select | Tool::Image => self.select_event(event, zoom),
             Tool::Pen => self.pen_event(event, zoom),
             tool => self.draw_event(tool, event, zoom),
@@ -409,7 +432,11 @@ impl Shell {
                 self.editor.click(world, modifiers, zoom);
             }
             ViewportEvent::DoubleClicked { world, .. } => {
-                if let Some(text) = self.editor.double_click(world, zoom) {
+                // A path that is the one selected layer goes on to its
+                // points, as text goes on to its words.
+                if self.editor.path_to_edit(world, zoom).is_some() {
+                    self.start_point_edit();
+                } else if let Some(text) = self.editor.double_click(world, zoom) {
                     self.text_edit = self.editor.begin_text_edit(&text, false);
                 }
             }
@@ -460,6 +487,97 @@ impl Shell {
             | ViewportEvent::GuideDragged { .. }
             | ViewportEvent::GuideDragStopped { .. }
             | ViewportEvent::GuideClicked { .. } => {}
+        }
+    }
+
+    /// Starts editing the points of the selected path layer, and says why it
+    /// could not. The select tool is the one that edits points.
+    pub(super) fn start_point_edit(&mut self) {
+        if let Err(reason) = self.editor.points_target() {
+            self.toasts.push(Toast::info(reason));
+            return;
+        }
+        self.editor.tool = Tool::Select;
+        self.editor.begin_point_edit();
+    }
+
+    /// Edit points as a command: starts editing the points of the selected
+    /// path, or finishes when they are being edited.
+    pub(super) fn toggle_point_edit(&mut self) {
+        if self.editor.point_edit().is_some() {
+            self.editor.end_point_edit();
+        } else {
+            self.start_point_edit();
+        }
+    }
+
+    /// Close path and Open path as commands, on the points that are selected.
+    pub(super) fn close_or_open_path(&mut self, close: bool) {
+        let result = if close {
+            self.editor.close_path()
+        } else {
+            self.editor.open_path()
+        };
+        if let Err(error) = result {
+            self.toasts.push(Toast::error(error.problem.message));
+        }
+    }
+
+    /// Delete while points are edited: the selected points go, and the points
+    /// either side are joined (Shift cuts the path there instead). When every
+    /// point is selected the layer goes, as it would be left with no path.
+    pub(super) fn delete_points(&mut self, cut: bool) {
+        match self.editor.delete_points(!cut) {
+            Ok(Deleted::WholePath) => {
+                self.editor.end_point_edit();
+                self.delete_selection();
+            }
+            Ok(_) => {}
+            Err(error) => self.toasts.push(Toast::error(error.problem.message)),
+        }
+    }
+
+    /// The select tool while the points of a path are edited: points are
+    /// selected, moved and added; everything else the tool does waits until
+    /// the mode is left.
+    fn points_event(&mut self, event: ViewportEvent, zoom: f32) {
+        let result = match event {
+            ViewportEvent::Clicked { world, modifiers } => {
+                self.editor.click_points(world, modifiers, zoom)
+            }
+            ViewportEvent::DoubleClicked { world, .. } => {
+                self.editor.double_click_point(world, zoom)
+            }
+            ViewportEvent::DragStarted { world, modifiers }
+            | ViewportEvent::HandleDragStarted {
+                world, modifiers, ..
+            } => {
+                self.drag = self
+                    .editor
+                    .begin_point_drag(world, modifiers, zoom)
+                    .map(CanvasDrag::Points);
+                Ok(())
+            }
+            ViewportEvent::Dragged { world, modifiers }
+            | ViewportEvent::HandleDragged {
+                world, modifiers, ..
+            } => {
+                self.continue_drag(world, modifiers, zoom);
+                Ok(())
+            }
+            ViewportEvent::DragStopped { .. } | ViewportEvent::HandleDragStopped { .. } => {
+                self.stop_drag();
+                Ok(())
+            }
+            // The menu of layers is for the layers, not for points.
+            ViewportEvent::SecondaryClicked { .. } => Ok(()),
+            other => {
+                self.select_event(other, zoom);
+                Ok(())
+            }
+        };
+        if let Err(error) = result {
+            self.toasts.push(Toast::error(error.problem.message));
         }
     }
 
@@ -1037,6 +1155,17 @@ impl Shell {
                 self.editor.selection.set(base);
                 self.editor.selection.extend(hits);
             }
+            Some(CanvasDrag::Points(drag)) => {
+                match self.editor.drag_points(drag, world, modifiers, zoom) {
+                    Ok(guides) => self.guides = guides,
+                    Err(error) => {
+                        self.toasts.push(Toast::error(error.problem.message));
+                        let _ = self.editor.cancel_gesture();
+                        self.drag = None;
+                        self.guides.clear();
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -1061,6 +1190,7 @@ impl Shell {
                 self.editor.tool = Tool::Select;
             }
             Some(CanvasDrag::Guide(drag)) => self.finish_guide_drag(drag),
+            Some(CanvasDrag::Points(drag)) => self.editor.end_point_drag(&drag),
             Some(CanvasDrag::Marquee { .. }) | None => {}
             Some(pen @ CanvasDrag::PenHandles) => self.drag = Some(pen),
         }
@@ -1073,6 +1203,7 @@ impl Shell {
             Some(CanvasDrag::Selection(_)) => self.editor.end_drag(),
             Some(CanvasDrag::Gradient(_)) => self.editor.end_gradient_drag(),
             Some(CanvasDrag::Animate(drag)) => self.editor.end_animate_move(&drag),
+            Some(CanvasDrag::Points(drag)) => self.editor.end_point_drag(&drag),
             _ => {}
         }
         self.guides.clear();
