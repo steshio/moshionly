@@ -21,7 +21,7 @@ use moshionly_core::{Affine, Node, NodeData, NodeId};
 use crate::frame::{Similarity, affine, place, tidy, unit};
 use crate::paint::Frame;
 use crate::shape::{self, Recognised, Sub};
-use crate::{LeftOut, MAX_LAYERS};
+use crate::{LeftOut, MAX_DEPTH, MAX_LAYERS};
 
 /// What a walk of the tree collects.
 pub(crate) struct Converter {
@@ -34,6 +34,10 @@ pub(crate) struct Converter {
     pub luminance: bool,
     /// Set when the limit on layers was reached.
     pub too_many: bool,
+    /// How many groups and masks deep the walk is.
+    depth: usize,
+    /// Set when groups were nested deeper than [`MAX_DEPTH`].
+    pub too_deep: bool,
     /// Whether all text is drawn as outlines.
     pub outline_text: bool,
 }
@@ -45,6 +49,8 @@ impl Converter {
             left_out: LeftOut::default(),
             luminance: false,
             too_many: false,
+            depth: 0,
+            too_deep: false,
             outline_text,
         }
     }
@@ -64,10 +70,18 @@ impl Converter {
 
     /// Makes the layers for `nodes`, the children of a group.
     pub(crate) fn children(&mut self, parent: &NodeId, nodes: &[usvg::Node], to_local: &Affine) {
+        // Every group, clip path and mask goes through here, and each is a
+        // few calls deep: past the limit the thread's stack would run out,
+        // which ends the whole program.
+        if self.depth >= MAX_DEPTH {
+            self.too_deep = true;
+            return;
+        }
+        self.depth += 1;
         for node in nodes {
             if self.nodes.len() >= MAX_LAYERS {
                 self.too_many = true;
-                return;
+                break;
             }
             match node {
                 usvg::Node::Group(group) => self.group(parent, group, to_local),
@@ -78,6 +92,7 @@ impl Converter {
                 usvg::Node::Text(text) => self.text(parent, text, to_local),
             }
         }
+        self.depth -= 1;
     }
 
     fn group(&mut self, parent: &NodeId, group: &usvg::Group, to_local: &Affine) {

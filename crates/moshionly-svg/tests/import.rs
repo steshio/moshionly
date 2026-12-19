@@ -528,3 +528,42 @@ fn a_drawing_with_more_shapes_than_can_be_edited_is_refused() {
     let svg = busy_drawing(moshionly_svg::MAX_LAYERS + 1);
     assert_eq!(read_text(&svg).unwrap_err(), Error::TooMany);
 }
+
+/// A rectangle inside `levels` groups, each of which is kept by `usvg`.
+fn nested_groups(levels: usize) -> String {
+    format!(
+        "<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'>{}<rect width='10' height='10'/>{}</svg>",
+        "<g opacity='0.99'>".repeat(levels),
+        "</g>".repeat(levels)
+    )
+}
+
+/// Reads on a thread with the stack the app's import thread has (2 MB). An
+/// overflow does not fail a test, it aborts the whole test program.
+fn read_on_a_small_stack(svg: String) -> Result<Import, Error> {
+    std::thread::Builder::new()
+        .stack_size(2 * 1024 * 1024)
+        .spawn(move || read_text(&svg))
+        .unwrap()
+        .join()
+        .unwrap()
+}
+
+#[test]
+fn groups_inside_groups_a_few_hundred_deep_are_refused_not_a_crash() {
+    for levels in [400, 1000] {
+        assert_eq!(
+            read_on_a_small_stack(nested_groups(levels)).unwrap_err(),
+            Error::TooDeep,
+            "{levels} levels"
+        );
+    }
+}
+
+#[test]
+fn groups_nested_as_deep_as_allowed_are_brought_in() {
+    // The view box's own group and the root take two levels.
+    let levels = moshionly_svg::MAX_DEPTH - 1;
+    let import = read_on_a_small_stack(nested_groups(levels)).unwrap();
+    assert_eq!(import.layer_count(), levels + 2);
+}

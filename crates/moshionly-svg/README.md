@@ -61,9 +61,11 @@ Also not carried over, and not counted: a radial gradient's focal point and
 its spread (padding is always used), and in a luminance mask a black shape
 over a lighter one, which should cut a hole but does nothing.
 
-Files are limited to `MAX_BYTES` (64 MB) and drawings to `MAX_LAYERS`
-(100,000 layers); larger ones are refused with an error. Thousands of
-shapes are read in about a second.
+Files are limited to `MAX_BYTES` (64 MB), drawings to `MAX_LAYERS`
+(100,000 layers) and groups inside groups (clip paths and masks count too)
+to `MAX_DEPTH` (200 levels, which the import's small thread stack can take);
+larger ones are refused with an error. Thousands of shapes are read in about
+a second.
 
 ## Tests
 

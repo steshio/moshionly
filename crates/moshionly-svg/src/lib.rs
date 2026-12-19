@@ -49,6 +49,11 @@ pub const MAX_BYTES: usize = 64 * 1024 * 1024;
 /// something to animate shape by shape.
 pub const MAX_LAYERS: usize = 100_000;
 
+/// How many groups (clip paths and masks count too) may be inside one
+/// another. The import runs on a thread with a small stack, and every level
+/// uses some of it. Real drawings nest a dozen or two.
+pub const MAX_DEPTH: usize = 200;
+
 pub use usvg::fontdb;
 
 /// How to read an SVG.
@@ -181,6 +186,8 @@ pub enum Error {
     TooBig,
     /// The SVG would make more than [`MAX_LAYERS`] layers.
     TooMany,
+    /// The SVG has groups inside groups more than [`MAX_DEPTH`] deep.
+    TooDeep,
 }
 
 impl fmt::Display for Error {
@@ -196,6 +203,10 @@ impl fmt::Display for Error {
             Error::TooMany => write!(
                 f,
                 "this SVG has more than {MAX_LAYERS} shapes, which is more than can be brought in"
+            ),
+            Error::TooDeep => write!(
+                f,
+                "this SVG has groups more than {MAX_DEPTH} levels deep, which is more than can be brought in"
             ),
         }
     }
@@ -272,6 +283,9 @@ pub fn import(data: &[u8], options: &Options) -> Result<Import, Error> {
     converter.children(&root, inside.children(), &to_local);
     if converter.too_many {
         return Err(Error::TooMany);
+    }
+    if converter.too_deep {
+        return Err(Error::TooDeep);
     }
     if converter.nodes.len() < 2 {
         return Err(Error::Empty);
