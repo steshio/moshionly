@@ -345,6 +345,10 @@ fn swap(
     // A text's box is what its layout made of it, not what the file says.
     layer.width = shown.width;
     layer.height = shown.height;
+    // An unnamed text is listed by its words; keep that, or it becomes "Path".
+    if matches!(node.data, NodeData::Text(_)) && layer.name.trim().is_empty() {
+        layer.name = display_name(node);
+    }
     Some(Node {
         id,
         parent: node.parent.clone(),
@@ -372,7 +376,8 @@ mod tests {
     /// rectangle, a group at twice the size with a rectangle in it, and a
     /// mask group whose mask is a rectangle.
     fn editor() -> Editor {
-        let json = r##"{"format":"moshionly","version":5,"name":"Test","nodes":[
+        editor_from(
+            r##"{"format":"moshionly","version":5,"name":"Test","nodes":[
             {"id":"ab","parent":null,"index":"a0","type":"artboard","width":400,"height":300,"fill":"#FFFFFF"},
             {"id":"card","parent":"ab","index":"a0","type":"rect","name":"Card","x":50,"y":50,"width":120,"height":70,
              "rotation":10,"scale":1.2,"opacity":80,"blur":1,"corner_radius":16,"fill":"#3366FF",
@@ -393,7 +398,11 @@ mod tests {
             {"id":"slide","parent":"ab","index":"a0","type":"move","target":"card","start":0,"end":500,"to":{"x":50}},
             {"id":"round","parent":"ab","index":"a1","type":"corner_radius","target":"card","start":0,"end":500,"to":0},
             {"id":"typein","parent":"ab","index":"a2","type":"text_in","target":"title","start":0,"end":800}
-            ]}"##;
+            ]}"##,
+        )
+    }
+
+    fn editor_from(json: &str) -> Editor {
         let document = io::parse(json).expect("the project parses");
         Editor::new(
             SessionHandle::new(Session::new(document)),
@@ -536,6 +545,22 @@ mod tests {
         }
         let (moved, pixels) = changed_by_converting(&["card", "disc", "badge", "title"]);
         assert!(moved * 1000 < pixels, "all together: {moved} of {pixels}");
+    }
+
+    #[test]
+    fn a_text_nobody_named_keeps_the_words_the_layer_list_showed() {
+        let mut editor = editor_from(
+            r##"{"format":"moshionly","version":5,"name":"Test","nodes":[
+            {"id":"ab","parent":null,"index":"a0","type":"artboard","width":400,"height":300,"fill":"#FFFFFF"},
+            {"id":"hello","parent":"ab","index":"a0","type":"text","x":20,"y":20,"content":"Welcome\nback","font_size":40,"fill":"#000000"},
+            {"id":"named","parent":"ab","index":"a1","type":"text","name":"Title","x":20,"y":100,"content":"Sign in","font_size":40,"fill":"#000000"}
+            ]}"##,
+        );
+        select(&mut editor, &["hello", "named"]);
+        let done = editor.convert_to_path().unwrap();
+        let name = |old: &str| display_name(editor.document().get(&new_id(&done, old)).unwrap());
+        assert_eq!(name("hello"), "Welcome");
+        assert_eq!(name("named"), "Title");
     }
 
     #[test]
