@@ -187,6 +187,7 @@ fn mark(id: &str, name: &str) -> (char, Tone) {
         "codex" => ('X', Tone::Teal),
         "gemini-cli" => ('G', Tone::Sky),
         "cursor-agent" => ('U', Tone::Neutral),
+        "grok-build" => ('K', Tone::Neutral),
         _ => (
             name.chars()
                 .next()
@@ -1853,6 +1854,25 @@ mod tests {
 
     use super::*;
     use crate::chat::testing::{ScriptedProvider, ScriptedSource, offering_effort, statuses};
+
+    /// Each AI that runs on the person's computer gets a tile of its own:
+    /// no two share a letter, and Grok Build is not mistaken for Gemini CLI.
+    #[test]
+    fn every_subscription_ai_has_its_own_letter_on_its_tile() {
+        let all = [
+            ("claude-code", "Claude Code"),
+            ("cursor-agent", "Cursor Agent"),
+            ("codex", "Codex"),
+            ("gemini-cli", "Gemini CLI"),
+            ("grok-build", "Grok Build"),
+        ];
+        let letters: Vec<char> = all.iter().map(|(id, name)| mark(id, name).0).collect();
+        let mut distinct = letters.clone();
+        distinct.sort_unstable();
+        distinct.dedup();
+        assert_eq!(distinct.len(), letters.len(), "{letters:?}");
+        assert_eq!(mark("grok-build", "Grok Build").0, 'K');
+    }
 
     fn controller() -> Controller {
         controller_with(AiSettings::default())

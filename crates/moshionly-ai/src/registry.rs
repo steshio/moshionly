@@ -26,6 +26,7 @@ use crate::cli::claude_code::{CLAUDE_CODE_ID, ClaudeCode, ClaudeCodeOptions};
 use crate::cli::codex::{CODEX_ID, Codex, CodexOptions};
 use crate::cli::cursor_agent::{CURSOR_AGENT_ID, CursorAgent, CursorAgentOptions};
 use crate::cli::gemini::{GEMINI_CLI_ID, GeminiCli, GeminiCliOptions};
+use crate::cli::grok_build::{GROK_BUILD_ID, GrokBuild, GrokBuildOptions};
 use crate::error::AiError;
 use crate::event::EventSender;
 use crate::keys::{KeyStore, KeyStoreError, KeychainStore};
@@ -36,7 +37,13 @@ use crate::redact::{ApiKey, scrub};
 use crate::settings::{AiSettings, ProviderSettings, SettingsError};
 
 /// The subscription providers, in the order a settings screen lists them.
-const SUBSCRIPTION_IDS: [&str; 4] = [CLAUDE_CODE_ID, CURSOR_AGENT_ID, CODEX_ID, GEMINI_CLI_ID];
+const SUBSCRIPTION_IDS: [&str; 5] = [
+    CLAUDE_CODE_ID,
+    CURSOR_AGENT_ID,
+    CODEX_ID,
+    GEMINI_CLI_ID,
+    GROK_BUILD_ID,
+];
 
 /// Where the user can create an Anthropic API key.
 const ANTHROPIC_KEY_URL: &str = "https://platform.claude.com";
@@ -121,7 +128,7 @@ pub fn offers_effort(status: &ProviderStatus, model: Option<&str>) -> bool {
     status.readiness.effort
         && match status.info.id.as_str() {
             ANTHROPIC_ID => model_takes_effort(model),
-            CLAUDE_CODE_ID => true,
+            CLAUDE_CODE_ID | GROK_BUILD_ID => true,
             _ => false,
         }
 }
@@ -467,6 +474,7 @@ fn build(
             }))
         }
         GEMINI_CLI_ID => Box::new(GeminiCli::with_options(GeminiCliOptions { binary })),
+        GROK_BUILD_ID => Box::new(GrokBuild::with_options(grok_build_options(settings))),
         ANTHROPIC_ID => Box::new(Anthropic::with_options(key, anthropic_options(settings))),
         other => {
             let preset = openai_preset(other)?;
@@ -494,6 +502,19 @@ fn build(
 fn claude_code_options(settings: &ProviderSettings) -> ClaudeCodeOptions {
     let defaults = ClaudeCodeOptions::default();
     ClaudeCodeOptions {
+        binary: settings.binary().map(Path::to_path_buf),
+        isolate_settings: settings
+            .isolate_settings
+            .unwrap_or(defaults.isolate_settings),
+        effort: settings.effort,
+    }
+}
+
+/// What the user's settings say about how Grok Build is run, including the
+/// thinking level.
+fn grok_build_options(settings: &ProviderSettings) -> GrokBuildOptions {
+    let defaults = GrokBuildOptions::default();
+    GrokBuildOptions {
         binary: settings.binary().map(Path::to_path_buf),
         isolate_settings: settings
             .isolate_settings
@@ -630,6 +651,7 @@ mod tests {
                 "cursor-agent",
                 "codex",
                 "gemini-cli",
+                "grok-build",
                 "anthropic",
                 "openai",
                 "openrouter",
@@ -889,10 +911,12 @@ mod tests {
             claude_code_options(&saved).effort,
             Some(crate::Effort::High)
         );
+        assert_eq!(grok_build_options(&saved).effort, Some(crate::Effort::High));
         assert_eq!(anthropic_options(&saved).effort, Some(crate::Effort::High));
         // Default: nothing is chosen, and each keeps what it does without.
         let nothing = ProviderSettings::default();
         assert_eq!(claude_code_options(&nothing).effort, None);
+        assert_eq!(grok_build_options(&nothing).effort, None);
         assert_eq!(
             anthropic_options(&nothing).effort,
             AnthropicOptions::default().effort
@@ -936,6 +960,62 @@ mod tests {
         let provider = turn(None).provider("claude-code").await.unwrap();
         collect_events(provider.as_ref(), ChatRequest::from_prompt("hi")).await;
         assert!(!args().contains("--effort"), "{}", args());
+    }
+
+    /// From the saved settings through the registry to the command that
+    /// runs Grok Build: the saved level and the choice to leave out what the
+    /// CLI imports from other tools both arrive.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_saved_settings_are_passed_to_grok_build_through_the_registry() {
+        use crate::cli::test_support::{fake_agent, fixture_path};
+
+        let dir = tempfile::tempdir().unwrap();
+        let script = format!(
+            "case \"$1\" in\n\
+             --version) echo 'grok 2.0.13 (x) [unified]';;\n\
+             whoami) echo '{{\"isAuthenticated\": true}}';;\n\
+             --help) printf 'Grok Build TUI\\n  --reasoning-effort <EFFORT>\\n';;\n\
+             *) cat > /dev/null; printf '%s\\n' \"$@\" > \"$0.args\"; env | grep '^GROK_' > \"$0.env\"; cat {};;\n\
+             esac",
+            fixture_path("grok-build/tool_call.jsonl")
+        );
+        let binary = fake_agent(dir.path(), "grok", &script);
+        let turn = |effort: Option<crate::Effort>, isolate: Option<bool>| {
+            let mut settings = AiSettings::default();
+            let saved = settings.provider_mut("grok-build");
+            saved.binary = Some(binary.clone());
+            saved.effort = effort;
+            saved.isolate_settings = isolate;
+            registry(settings, MemoryKeyStore::new())
+        };
+        let read = |extension: &str| {
+            std::fs::read_to_string(format!("{}.{extension}", binary.display())).unwrap()
+        };
+
+        let provider = turn(Some(crate::Effort::XHigh), None)
+            .provider("grok-build")
+            .await
+            .unwrap();
+        collect_events(provider.as_ref(), ChatRequest::from_prompt("hi")).await;
+        assert!(
+            read("args").contains("--reasoning-effort\nxhigh"),
+            "{}",
+            read("args")
+        );
+        assert!(read("env").contains("GROK_CLAUDE_MCPS_ENABLED=0"));
+
+        let provider = turn(None, Some(false))
+            .provider("grok-build")
+            .await
+            .unwrap();
+        collect_events(provider.as_ref(), ChatRequest::from_prompt("hi")).await;
+        assert!(
+            !read("args").contains("--reasoning-effort"),
+            "{}",
+            read("args")
+        );
+        assert!(!read("env").contains("GROK_CLAUDE"), "{}", read("env"));
     }
 
     #[tokio::test]
@@ -1010,6 +1090,7 @@ mod tests {
         };
         assert_eq!(state("claude-code"), ReadyState::NotInstalled);
         assert_eq!(state("gemini-cli"), ReadyState::NotInstalled);
+        assert_eq!(state("grok-build"), ReadyState::NotInstalled);
         assert_eq!(state("anthropic"), ReadyState::MissingKey);
         assert_eq!(state("openrouter"), ReadyState::MissingKey);
         assert_eq!(state("ollama"), ReadyState::Unreachable);
@@ -1127,10 +1208,13 @@ mod tests {
             status.readiness = Readiness::ready("test").with_effort(effort);
             status
         };
-        // Claude Code, when its help listed the flag.
+        // Claude Code and Grok Build, when their help listed the flag.
         assert!(offers_effort(&ready("claude-code", true), None));
         assert!(offers_effort(&ready("claude-code", true), Some("sonnet")));
         assert!(!offers_effort(&ready("claude-code", false), None));
+        assert!(offers_effort(&ready("grok-build", true), None));
+        assert!(offers_effort(&ready("grok-build", true), Some("grok-4.7")));
+        assert!(!offers_effort(&ready("grok-build", false), None));
         // The Anthropic API, for the models that take a level.
         let api = ready("anthropic", true);
         assert!(offers_effort(&api, None));
