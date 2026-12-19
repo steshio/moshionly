@@ -17,6 +17,7 @@ use crate::{
     editor::{
         Editor, actions as action_rules, assets,
         clipboard::{self, ActionsClipboard, Kind, Pasted},
+        convert::convert_reason,
         describe::display_name,
         tree::is_mask,
     },
@@ -91,6 +92,7 @@ impl Shell {
             CommandId::UseAsMask => self.use_as_mask(),
             CommandId::RemoveMask => self.remove_mask(),
             CommandId::EditPoints => self.toggle_point_edit(),
+            CommandId::ConvertToPath => self.convert_to_path(),
             CommandId::ClosePath => self.close_or_open_path(true),
             CommandId::OpenPath => self.close_or_open_path(false),
             CommandId::BringToFront => self.reorder(Reorder::ToFront),
@@ -100,6 +102,22 @@ impl Shell {
             _ => return false,
         }
         true
+    }
+
+    /// Turns the selected shapes and text into paths, as one undo step, and
+    /// says what it could not do or had to take away.
+    fn convert_to_path(&mut self) {
+        match self.editor.convert_to_path() {
+            Ok(converted) => {
+                let document = std::sync::Arc::clone(self.editor.document());
+                // What was left alone is named from the document as it was
+                // asked about: the same layers are still there.
+                for message in converted.messages(&document) {
+                    self.toasts.push(Toast::info(message));
+                }
+            }
+            Err(error) => self.toasts.push(Toast::error(error.problem.message)),
+        }
     }
 
     /// Puts the selected layers on the clipboard as Moshionly's JSON.
@@ -998,7 +1016,17 @@ pub(super) fn enable_edit_commands(registry: &mut CommandRegistry, editor: &Edit
         !mask_groups(document, ids).is_empty(),
     );
     enable_point_commands(registry, editor);
+    let convert = convert_reason(document, ids);
+    registry.set_enabled(CommandId::ConvertToPath, convert.is_ok());
+    registry.set_disabled_reason(
+        CommandId::ConvertToPath,
+        Some(convert.err().unwrap_or(CONVERT_NEEDS_A_SHAPE).to_owned()),
+    );
 }
+
+/// Why Convert to path cannot run when nothing says better.
+const CONVERT_NEEDS_A_SHAPE: &str =
+    "Select a rectangle, ellipse, star or text to turn it into a path.";
 
 /// Enables the commands for the points of a path: Edit points when one path
 /// is selected (it leaves again while points are edited, and is named so),
@@ -1116,6 +1144,7 @@ pub(super) fn explain_edit_commands(registry: &mut CommandRegistry) {
         (CommandId::ToggleLocked, "Select a layer to lock or unlock."),
         (CommandId::RenameLayer, "Select one layer to rename."),
         (CommandId::EditPoints, SELECT_A_PATH),
+        (CommandId::ConvertToPath, CONVERT_NEEDS_A_SHAPE),
         (
             CommandId::ClosePath,
             "Edit the points of a path to close it.",

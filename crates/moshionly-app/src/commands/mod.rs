@@ -214,6 +214,9 @@ commands! {
     // Enter, as Escape is Deselect: on the one selected path it goes in to the
     // points, and Enter or Escape comes out. Its name says which it does now.
     EditPoints: Edit, "Edit points", Some(icons::BEZIER_CURVE), key(Key::Enter);
+    // A rectangle, ellipse, star or text becomes a path, to edit its points.
+    // No shortcut: the shortcuts are settled together.
+    ConvertToPath: Edit, "Convert to path", Some(icons::PATH), None;
     // Only while points are edited.
     ClosePath: Edit, "Close path", None, None;
     OpenPath: Edit, "Open path", None, None;

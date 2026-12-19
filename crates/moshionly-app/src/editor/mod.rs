@@ -28,6 +28,8 @@
 //!   tools, straight lines and arrows, and typing text on the canvas.
 //! - [`points`] and [`path_ops`]: editing the points of a path layer, and
 //!   the operations on a path's anchors that it uses.
+//! - [`convert`]: Convert to path, turning rectangles, ellipses, stars and
+//!   text into paths.
 //! - [`media`]: bringing video and sound files in as video layers and
 //!   audio items.
 //! - [`svg`]: placing an imported SVG on an artboard as one group.
@@ -55,6 +57,7 @@ pub mod assets;
 pub mod clipboard;
 pub mod clips;
 pub mod components;
+pub mod convert;
 pub mod create;
 pub mod describe;
 pub mod drag;

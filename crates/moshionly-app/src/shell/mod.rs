@@ -2328,6 +2328,7 @@ fn ends_a_canvas_drag(id: CommandId) -> bool {
             | CommandId::DistributeVertical
             | CommandId::TidyUp
             | CommandId::EditPoints
+            | CommandId::ConvertToPath
             | CommandId::ClosePath
             | CommandId::OpenPath
             | CommandId::NewProject
