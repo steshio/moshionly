@@ -23,6 +23,10 @@ const SLOW: Duration = Duration::from_millis(400);
 /// How often to look again while an SVG is being read.
 const LOOK_AGAIN: Duration = Duration::from_millis(60);
 
+/// How far each file of several added together is moved from the one before,
+/// as images are, so none hides another.
+const FAN: f32 = 24.0;
+
 /// What the group of pasted SVG code is called.
 pub(super) const PASTED_NAME: &str = "Pasted SVG";
 
@@ -32,10 +36,15 @@ pub(super) struct SvgJob {
     name: String,
     /// Where on the canvas the person put it, if they did.
     at: Option<Pos2>,
+    /// Which of the files added together this is, from 0.
+    place: usize,
     started: Instant,
     /// Whether the person was told it takes a while.
     told: bool,
     done: Receiver<Result<Import, String>>,
+    /// What the thread answered, kept until the jobs before this one have
+    /// been added.
+    answer: Option<Result<Import, String>>,
 }
 
 impl SvgJob {
@@ -47,9 +56,18 @@ impl SvgJob {
 
 impl Shell {
     /// Reads SVG files and places each as a group of layers, centred on `at`
-    /// (the canvas point they were dropped on) or on the current artboard.
-    pub(super) fn import_svgs(&mut self, ctx: &Context, paths: &[&Path], at: Option<Pos2>) {
-        for path in paths {
+    /// (the canvas point they were dropped on) or on the current artboard,
+    /// each a little further along than the one before. `first` is how many
+    /// pictures were placed from that spot already, so that they do not hide
+    /// these.
+    pub(super) fn import_svgs(
+        &mut self,
+        ctx: &Context,
+        paths: &[&Path],
+        at: Option<Pos2>,
+        first: usize,
+    ) {
+        for (n, path) in paths.iter().enumerate() {
             let name = path.file_name().map_or_else(
                 || path.display().to_string(),
                 |name| name.to_string_lossy().into_owned(),
@@ -60,7 +78,7 @@ impl Shell {
                 ..Options::default()
             };
             let path: PathBuf = (*path).to_owned();
-            self.start_svg(ctx, name, at, move || {
+            self.start_svg(ctx, name, at, first + n, move || {
                 std::fs::read(&path)
                     .map_err(|error| error.to_string())
                     .and_then(|data| read_svg(&data, &options))
@@ -76,7 +94,7 @@ impl Shell {
             name: PASTED_NAME.to_owned(),
             ..Options::default()
         };
-        self.start_svg(ctx, PASTED_NAME.to_owned(), at, move || {
+        self.start_svg(ctx, PASTED_NAME.to_owned(), at, 0, move || {
             read_svg(text.as_bytes(), &options)
         });
     }
@@ -88,6 +106,7 @@ impl Shell {
         ctx: &Context,
         name: String,
         at: Option<Pos2>,
+        place: usize,
         read: impl FnOnce() -> Result<Import, String> + Send + 'static,
     ) {
         let (send, done) = mpsc::channel();
@@ -100,9 +119,11 @@ impl Shell {
         self.svg_jobs.push(SvgJob {
             name,
             at,
+            place,
             started: Instant::now(),
             told: false,
             done,
+            answer: None,
         });
         ctx.request_repaint_after(LOOK_AGAIN);
     }
@@ -113,24 +134,38 @@ impl Shell {
         if self.svg_jobs.is_empty() {
             return;
         }
-        let mut waiting = Vec::new();
+        let mut waiting: Vec<SvgJob> = Vec::new();
         for mut job in std::mem::take(&mut self.svg_jobs) {
-            let answer = match job.done.try_recv() {
-                Ok(answer) => answer,
-                Err(TryRecvError::Empty) => {
-                    if !job.told && job.started.elapsed() >= SLOW {
-                        job.told = true;
-                        self.toasts.push(Toast {
-                            duration: f64::INFINITY,
-                            ..Toast::info(job.working_message())
-                        });
+            if job.answer.is_none() {
+                match job.done.try_recv() {
+                    Ok(answer) => job.answer = Some(answer),
+                    Err(TryRecvError::Empty) => {
+                        if !job.told && job.started.elapsed() >= SLOW {
+                            job.told = true;
+                            self.toasts.push(Toast {
+                                duration: f64::INFINITY,
+                                ..Toast::info(job.working_message())
+                            });
+                        }
                     }
+                    Err(TryRecvError::Disconnected) => {
+                        job.answer = Some(Err("it could not be read".to_owned()));
+                    }
+                }
+                if job.answer.is_some() {
+                    self.toasts.dismiss(&job.working_message());
+                }
+            }
+            // Files are added in the order they were given, whichever is
+            // read first, so that the last one is on top and selected.
+            let answer = match job.answer.take() {
+                Some(answer) if waiting.is_empty() => answer,
+                other => {
+                    job.answer = other;
                     waiting.push(job);
                     continue;
                 }
-                Err(TryRecvError::Disconnected) => Err("it could not be read".to_owned()),
             };
-            self.toasts.dismiss(&job.working_message());
             match answer.and_then(|svg| self.add_svg(&job, svg)) {
                 Ok(()) => {}
                 Err(problem) => self.toasts.push(Toast::error(format!(
@@ -153,7 +188,8 @@ impl Shell {
     /// Puts what a job read on the canvas, and says what was left out.
     fn add_svg(&mut self, job: &SvgJob, svg: Import) -> Result<(), String> {
         let left_out = svg.left_out.message();
-        self.editor.add_svg(svg, job.at)?;
+        let offset = egui::Vec2::splat(FAN) * job.place as f32;
+        self.editor.add_svg(svg, job.at, offset)?;
         if let Some(sentence) = left_out {
             self.toasts
                 .push(Toast::info(format!("{}: {sentence}", job.name)));
@@ -188,7 +224,7 @@ mod tests {
         let ctx = Context::default();
         let renderer = Renderer::new(FontLibrary::bundled(), AssetLoader::default());
         let mut shell = Shell::headless(Settings::default(), untitled_session(), renderer);
-        shell.start_svg(&ctx, "slow.svg".to_owned(), None, || {
+        shell.start_svg(&ctx, "slow.svg".to_owned(), None, 0, || {
             std::thread::sleep(SLOW * 3);
             Err("it took long".to_owned())
         });
@@ -223,7 +259,7 @@ mod tests {
         let ctx = Context::default();
         let renderer = Renderer::new(FontLibrary::bundled(), AssetLoader::default());
         let mut shell = Shell::headless(Settings::default(), untitled_session(), renderer);
-        shell.start_svg(&ctx, "odd.svg".to_owned(), None, || panic!("on purpose"));
+        shell.start_svg(&ctx, "odd.svg".to_owned(), None, 0, || panic!("on purpose"));
         let deadline = Instant::now() + Duration::from_secs(10);
         while shell.is_reading_svg() {
             assert!(Instant::now() < deadline, "it never finished");
@@ -233,6 +269,40 @@ mod tests {
         assert_eq!(
             texts(&shell),
             ["Could not use odd.svg: it could not be read"]
+        );
+    }
+
+    #[test]
+    fn files_are_added_in_the_order_they_were_given_whichever_is_read_first() {
+        let ctx = Context::default();
+        let renderer = Renderer::new(FontLibrary::bundled(), AssetLoader::default());
+        let mut shell = Shell::headless(Settings::default(), untitled_session(), renderer);
+        shell.start_svg(&ctx, "first.svg".to_owned(), None, 0, || {
+            std::thread::sleep(Duration::from_millis(300));
+            Err("one".to_owned())
+        });
+        shell.start_svg(&ctx, "second.svg".to_owned(), None, 1, || {
+            Err("two".to_owned())
+        });
+
+        // The second is read at once, and waits for the first.
+        std::thread::sleep(Duration::from_millis(100));
+        shell.receive_svgs(&ctx);
+        assert!(shell.is_reading_svg());
+        assert!(texts(&shell).is_empty());
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while shell.is_reading_svg() {
+            assert!(Instant::now() < deadline, "it never finished");
+            std::thread::sleep(Duration::from_millis(10));
+            shell.receive_svgs(&ctx);
+        }
+        assert_eq!(
+            texts(&shell),
+            [
+                "Could not use first.svg: one",
+                "Could not use second.svg: two"
+            ]
         );
     }
 }

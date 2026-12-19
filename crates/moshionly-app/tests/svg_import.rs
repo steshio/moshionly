@@ -387,3 +387,55 @@ fn a_drawing_bigger_than_the_scene_is_scaled_down_to_fit_it() {
     );
     assert!(scale < 1.0);
 }
+
+/// The middle of a layer in its artboard.
+fn middle_of(harness: &Harness<'_, Shell>, id: &NodeId) -> Pos2 {
+    let (x, y, w, h, _) = layer_box(harness, id);
+    pos2((x + w / 2.0) as f32, (y + h / 2.0) as f32)
+}
+
+#[test]
+fn several_svgs_dropped_together_do_not_land_on_top_of_one_another() {
+    let folder = scratch("several");
+    let files: Vec<PathBuf> = ["a", "b", "c"]
+        .iter()
+        .map(|name| {
+            let file = folder.join(format!("{name}.svg"));
+            std::fs::write(&file, BADGE).unwrap();
+            file
+        })
+        .collect();
+    let mut harness = harness();
+    harness.event(egui::Event::PointerGone);
+    for file in &files {
+        harness
+            .input_mut()
+            .dropped_files
+            .push(std::sync::Arc::new(Dropped(file.clone())));
+    }
+    harness.step();
+    wait_until_read(&mut harness);
+
+    let document = harness.state().editor().document().clone();
+    let mut found: Vec<(String, Pos2)> = groups(&harness)
+        .iter()
+        .map(|id| (name_of(&harness, id), middle_of(&harness, id)))
+        .collect();
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    let names: Vec<&str> = found.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["a.svg", "b.svg", "c.svg"]);
+    // Each is 24 further along than the one before, in the order given.
+    let (a, b, c) = (found[0].1, found[1].1, found[2].1);
+    assert!(((b - a) - vec2(24.0, 24.0)).length() < 0.01, "{a:?} {b:?}");
+    assert!(((c - b) - vec2(24.0, 24.0)).length() < 0.01, "{b:?} {c:?}");
+    // The last one given is on top and selected.
+    let artboard = harness.state().editor().artboard().cloned().unwrap();
+    let order: Vec<String> = document
+        .children(&artboard, moshionly_core::Family::Layer)
+        .iter()
+        .map(|id| name_of(&harness, id))
+        .collect();
+    assert_eq!(order, ["a.svg", "b.svg", "c.svg"]);
+    assert_eq!(name_of(&harness, &imported(&harness)), "c.svg");
+    let _ = std::fs::remove_dir_all(&folder);
+}

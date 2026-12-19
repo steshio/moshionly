@@ -1005,7 +1005,7 @@ impl Shell {
             self.import_images(&images, at);
         }
         if !svgs.is_empty() {
-            self.import_svgs(ctx, &svgs, at);
+            self.import_svgs(ctx, &svgs, at, images.len());
         }
         let media: Vec<&std::path::Path> = dropped
             .iter()
@@ -1176,7 +1176,7 @@ impl Shell {
             self.import_images(&images, None);
         }
         if !svgs.is_empty() {
-            self.import_svgs(ctx, &svgs, None);
+            self.import_svgs(ctx, &svgs, None, images.len());
         }
     }
 
