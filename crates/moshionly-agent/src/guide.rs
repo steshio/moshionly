@@ -55,7 +55,7 @@ prores exports, and reading video and sound needs ffmpeg on the person's machine
 as the SVG, holding rectangles, ellipses, paths, text and pictures, with gradients kept and clip \
 paths and masks made into mask_group layers. Choose the scene with \"parent\" and the place with \
 \"x\" and \"y\". It is one undo step, lists the layers it made, and says what it left out \
-(filters, pattern fills, and dashes, which are drawn solid).
+(filters, pattern fills, mask cut-outs, and dashes, which are drawn solid).
 - A line or an arrow is a path layer of two anchors with no fill. The anchors are fractions of \
 the layer's box, so a flat arrow 300 px long is add {\"type\":\"path\",\"x\":100,\"y\":200,\"width\":300,\
 \"height\":1,\"path\":{\"subpaths\":[{\"anchors\":[{\"point\":[0,0]},{\"point\":[1,0]}]}]},\

@@ -123,6 +123,10 @@ pub struct LeftOut {
     pub svg_images: usize,
     /// Pictures that are stretched or leaning, which a picture cannot be.
     pub pictures: usize,
+    /// Shapes in a luminance mask that are darker than what they are drawn
+    /// over, so they cut a hole in it. An alpha mask can only add, so the
+    /// hole is not cut.
+    pub mask_holes: usize,
 }
 
 impl LeftOut {
@@ -141,6 +145,7 @@ impl LeftOut {
                 (self.patterns, "pattern fill", "pattern fills"),
                 (self.svg_images, "SVG picture", "SVG pictures"),
                 (self.pictures, "skewed picture", "skewed pictures"),
+                (self.mask_holes, "mask cut-out", "mask cut-outs"),
             ],
             "was left out",
             "were left out",

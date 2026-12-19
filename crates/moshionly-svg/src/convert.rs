@@ -40,6 +40,9 @@ pub(crate) struct Converter {
     pub too_deep: bool,
     /// Whether all text is drawn as outlines.
     pub outline_text: bool,
+    /// The shapes of the luminance mask being made so far: where each is, and
+    /// the most it lets through.
+    pub mask_shapes: Vec<(usvg::Rect, f64)>,
 }
 
 impl Converter {
@@ -52,6 +55,7 @@ impl Converter {
             depth: 0,
             too_deep: false,
             outline_text,
+            mask_shapes: Vec::new(),
         }
     }
 
@@ -214,11 +218,13 @@ impl Converter {
             },
         );
         let before = std::mem::replace(&mut self.luminance, luminance);
+        let shapes = std::mem::take(&mut self.mask_shapes);
         self.children(
             &holder,
             root.children(),
             &(*inside * to_user * affine(root.transform())),
         );
+        self.mask_shapes = shapes;
         self.luminance = before;
     }
 
@@ -230,6 +236,7 @@ impl Converter {
         if subs.is_empty() {
             return;
         }
+        self.note_mask_shape(path);
         let label = name(path.id(), "");
         let hidden = !path.is_visible();
         let units = unit(to_local);

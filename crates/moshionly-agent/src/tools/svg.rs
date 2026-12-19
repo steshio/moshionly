@@ -26,7 +26,7 @@ pub(crate) static IMPORT_SVG: ToolDef = ToolDef {
         masks as layers inside it (rectangles and ellipses where the SVG draws them, text layers \
         for plain text, path layers for the rest). Give a file path, a \"data:image/svg+xml\" URI \
         or the SVG code itself. Returns the group's id, its size and the layers made. Filters, \
-        pattern fills and dashes cannot be brought in, and the result says how many were left \
+        pattern fills, mask cut-outs and dashes cannot be brought in, and the result says how many were left \
         out. Pictures inside the SVG become image layers. Web addresses are not fetched; \
         download the file first.",
     read_only: false,

@@ -56,10 +56,13 @@ one sentence ("3 filters were left out.").
 - Pattern fills: the shape is not filled.
 - Pictures that are SVGs, and pictures that are skewed.
 - Dashes: the stroke is drawn solid, and counted.
+- In a luminance mask, a shape that is darker than a shape it is drawn over
+  (a black dot over a white square, which should cut a hole): the mask only
+  adds, so the hole is not cut, and it is counted as a mask cut-out. Where
+  shapes overlap is judged by their boxes.
 
 Also not carried over, and not counted: a radial gradient's focal point and
-its spread (padding is always used), and in a luminance mask a black shape
-over a lighter one, which should cut a hole but does nothing.
+its spread (padding is always used).
 
 Files are limited to `MAX_BYTES` (64 MB), drawings to `MAX_LAYERS`
 (100,000 layers) and groups inside groups (clip paths and masks count too)

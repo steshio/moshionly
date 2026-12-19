@@ -245,6 +245,61 @@ fn a_luminance_mask_lets_through_as_much_as_it_is_bright() {
     assert_eq!(ramp.stops[1].color.a, 0);
 }
 
+/// A red square seen through a mask with `content`.
+fn masked_by(content: &str, units: &str) -> LeftOut {
+    read_text(&format!(
+        "<svg xmlns='http://www.w3.org/2000/svg' width='200' height='200'>\
+         <mask id='m' maskContentUnits='{units}'>{content}</mask>\
+         <rect width='200' height='200' fill='red' mask='url(#m)'/></svg>"
+    ))
+    .unwrap()
+    .left_out
+}
+
+#[test]
+fn a_dark_shape_cutting_a_hole_in_a_light_one_in_a_luminance_mask_is_counted() {
+    let cut_out = "<rect width='200' height='200' fill='white'/>\
+                   <rect x='50' y='50' width='100' height='100' fill='black'/>";
+    let counted = LeftOut {
+        mask_holes: 1,
+        ..LeftOut::default()
+    };
+    assert_eq!(masked_by(cut_out, "userSpaceOnUse"), counted);
+    let relative = "<rect width='1' height='1' fill='white'/>\
+                    <rect x='.25' y='.25' width='.5' height='.5' fill='black'/>";
+    assert_eq!(masked_by(relative, "objectBoundingBox"), counted);
+    assert_eq!(counted.message().unwrap(), "1 mask cut-out was left out.");
+    // A grey cuts less than black does, and a fade out cuts too.
+    let grey = cut_out.replace("black", "#808080");
+    assert_eq!(masked_by(&grey, "userSpaceOnUse"), counted);
+    let fade = "<linearGradient id='g'><stop stop-color='white'/><stop offset='1' stop-color='black'/></linearGradient>\
+                <rect width='200' height='200' fill='white'/>\
+                <rect width='200' height='200' fill='url(#g)'/>";
+    assert_eq!(masked_by(fade, "userSpaceOnUse"), counted);
+}
+
+#[test]
+fn a_luminance_mask_that_only_adds_light_has_nothing_to_count() {
+    for content in [
+        // The dark shape comes first and the light one covers it.
+        "<rect x='50' y='50' width='100' height='100' fill='black'/>\
+         <rect width='200' height='200' fill='white'/>",
+        // The dark shape is somewhere else.
+        "<rect width='100' height='200' fill='white'/>\
+         <rect x='120' width='60' height='60' fill='black'/>",
+        // Light on light, and a faint light.
+        "<rect width='200' height='200' fill='white'/>\
+         <rect x='50' y='50' width='100' height='100' fill='white' fill-opacity='.5'/>",
+        // A dark shape that is not drawn.
+        "<rect width='200' height='200' fill='white'/>\
+         <rect x='50' y='50' width='100' height='100' fill='black' fill-opacity='0'/>",
+        // A mask of one shape.
+        "<rect width='200' height='200' fill='#808080'/>",
+    ] {
+        assert!(masked_by(content, "userSpaceOnUse").is_empty(), "{content}");
+    }
+}
+
 #[test]
 fn text_with_one_style_becomes_a_text_layer_and_the_rest_outlines() {
     let svg = |extra: &str| {

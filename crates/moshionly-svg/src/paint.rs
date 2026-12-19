@@ -26,6 +26,37 @@ fn brightness(color: Color) -> f64 {
         / 255.0
 }
 
+/// The colours a paint draws, with the opacity each is drawn at, leaving out
+/// the ones that are not seen.
+fn shown(paint: &usvg::Paint, opacity: f32) -> Vec<(Color, f64)> {
+    let stops = match paint {
+        usvg::Paint::Color(color) => {
+            return if opacity > 0.0 {
+                vec![(opaque(*color), f64::from(opacity))]
+            } else {
+                Vec::new()
+            };
+        }
+        usvg::Paint::LinearGradient(gradient) => gradient.stops(),
+        usvg::Paint::RadialGradient(gradient) => gradient.stops(),
+        usvg::Paint::Pattern(_) => return Vec::new(),
+    };
+    stops
+        .iter()
+        .map(|stop| {
+            (
+                opaque(stop.color()),
+                f64::from(stop.opacity().get() * opacity),
+            )
+        })
+        .filter(|(_, alpha)| *alpha > 0.0)
+        .collect()
+}
+
+fn opaque(color: usvg::Color) -> Color {
+    Color::rgb(color.red, color.green, color.blue)
+}
+
 fn opacity_byte(opacity: f32) -> u8 {
     (opacity.clamp(0.0, 1.0) * 255.0).round() as u8
 }
@@ -40,6 +71,50 @@ impl Converter {
         } else {
             colour
         }
+    }
+
+    /// Counts `path` when, in a luminance mask, it is darker than a shape it
+    /// is drawn over. In the mask the converted layers make (colour turned
+    /// into alpha, which only adds), that shape cannot cut its hole.
+    pub(crate) fn note_mask_shape(&mut self, path: &usvg::Path) {
+        if !self.luminance || !path.is_visible() {
+            return;
+        }
+        let paints = [
+            path.fill().map(|fill| (fill.paint(), fill.opacity().get())),
+            path.stroke()
+                .map(|stroke| (stroke.paint(), stroke.opacity().get())),
+        ];
+        let colours: Vec<(Color, f64)> = paints
+            .into_iter()
+            .flatten()
+            .flat_map(|(paint, opacity)| shown(paint, opacity))
+            .collect();
+        let Some(bounds) = path.abs_stroke_bounding_box() else {
+            return;
+        };
+        if colours.is_empty() {
+            return;
+        }
+        let darkest = colours
+            .iter()
+            .map(|(colour, _)| brightness(*colour))
+            .fold(f64::INFINITY, f64::min);
+        let most = colours
+            .iter()
+            .map(|(colour, alpha)| brightness(*colour) * alpha)
+            .fold(0.0, f64::max);
+        let cuts = self.mask_shapes.iter().any(|(under, through)| {
+            let overlap = bounds.left() < under.right()
+                && under.left() < bounds.right()
+                && bounds.top() < under.bottom()
+                && under.top() < bounds.bottom();
+            overlap && darkest + 0.02 < *through
+        });
+        if cuts {
+            self.left_out.mask_holes += 1;
+        }
+        self.mask_shapes.push((bounds, most));
     }
 
     /// The paint for `paint` drawn at `opacity` on a layer with this `frame`.
