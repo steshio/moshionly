@@ -40,6 +40,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     time,
                     plan,
                     skip: None,
+                    focus: None,
                 };
                 let [evaluate, render, texture] = measure(&renderer, &document, artboard, &key)?;
                 let ms = |d: Duration| d.as_secs_f64() * 1000.0;

@@ -83,6 +83,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 time: Some(time),
                 plan: plan(size, visible, zoom * factor, ppp, previous.as_ref()),
                 skip: None,
+                focus: None,
             };
             canvas.request(&artboard, &document, key);
             next += TICK;

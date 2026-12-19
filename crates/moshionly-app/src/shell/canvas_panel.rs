@@ -232,6 +232,8 @@ impl Shell {
         let document = std::sync::Arc::clone(self.editor.document());
         let time = self.editor.view_time();
         let skip = self.text_edit.as_ref().map(|editing| editing.id.clone());
+        // While a path's points are edited the rest of the canvas is dimmed.
+        let focus = self.editor.point_edit().map(|edit| edit.layer.clone());
         for id in document.artboards() {
             let Some(rect) = self.editor.artboard_rect(id) else {
                 continue;
@@ -262,6 +264,8 @@ impl Shell {
                 skip: skip
                     .clone()
                     .filter(|layer| document.artboard_of(layer).is_some_and(|a| a.id == *id)),
+                // Every scene, so that the others dim as well.
+                focus: focus.clone(),
             };
             self.pictures.request(id, &document, key);
         }
