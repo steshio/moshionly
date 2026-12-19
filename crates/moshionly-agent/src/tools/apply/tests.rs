@@ -90,6 +90,36 @@ fn an_arrow_is_a_path_of_two_anchors_with_an_end_style_as_the_guide_shows() {
 }
 
 #[test]
+fn the_guides_example_of_moving_one_anchor_does_what_it_says() {
+    let tools = demo_tools();
+    let result = apply(
+        &tools,
+        json!([{ "op": "add", "temp_id": "arch", "parent": "scene", "node": {
+            "type": "path", "x": 100, "y": 100, "width": 200, "height": 100,
+            "stroke": { "width": 4 },
+            "path": { "subpaths": [{ "anchors": [
+                { "point": [0, 1] }, { "point": [0.5, 0.5] }, { "point": [1, 1] }
+            ] }], "fill_rule": "even_odd" } } }]),
+    );
+    let arch = created_id(&result, "arch");
+    // The operation as the guide writes it, for the layer that was made.
+    let mut operation =
+        guide_example("lifting the middle point of the three-point arch \"arch\" to the top is ");
+    assert_eq!(operation["op"], "update", "{operation}");
+    operation["id"] = json!(arch);
+    let result = apply(&tools, json!([operation]));
+    assert_eq!(result["applied"], 1, "{result}");
+    let path = field(&tools, &arch, "path");
+    let peak = &path["subpaths"][0]["anchors"][1]["point"];
+    assert_eq!([peak[0].as_f64(), peak[1].as_f64()], [Some(0.5), Some(0.0)]);
+    assert_eq!(
+        path["fill_rule"], "even_odd",
+        "the fill rule was not in the patch and stays"
+    );
+    assert_eq!(field(&tools, &arch, "width"), 200);
+}
+
+#[test]
 fn a_layer_and_its_animation_are_added_through_a_temp_id() {
     let tools = demo_tools();
     let result = apply(
