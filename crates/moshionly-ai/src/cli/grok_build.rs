@@ -419,13 +419,26 @@ fn help_lists_effort(help: &str) -> bool {
 /// the account details in the same output are ignored.
 async fn signed_in(binary: &Path) -> Option<bool> {
     let command = command_for(binary).args(["whoami", "--format", "json"]);
-    let (_, stdout, _) = run_to_string(command, PROBE_TIMEOUT).await.ok()?;
-    parse_signed_in(&stdout)
+    let (_, stdout, stderr) = run_to_string(command, PROBE_TIMEOUT).await.ok()?;
+    parse_signed_in(&stdout, &stderr)
 }
 
-fn parse_signed_in(whoami_output: &str) -> Option<bool> {
-    let value: Value = serde_json::from_str(whoami_output.trim()).ok()?;
-    value.get("isAuthenticated").and_then(Value::as_bool)
+/// Reads the answer of `whoami --format json`. Signed in or out, it is JSON
+/// with an `isAuthenticated` flag. A CLI that cannot sign in may instead say
+/// so in words on either stream, as `Not logged in: <reason>` or
+/// `Error: Not signed in. ...` with a failing exit code; that counts as signed
+/// out. Anything else says nothing.
+fn parse_signed_in(stdout: &str, stderr: &str) -> Option<bool> {
+    let flag = serde_json::from_str::<Value>(stdout.trim())
+        .ok()
+        .and_then(|value| value.get("isAuthenticated").and_then(Value::as_bool));
+    flag.or_else(|| {
+        let said = format!("{stdout}\n{stderr}").to_lowercase();
+        ["not signed in", "not logged in"]
+            .iter()
+            .any(|words| said.contains(words))
+            .then_some(false)
+    })
 }
 
 /// What `grok models` printed.
@@ -875,16 +888,37 @@ mod tests {
     fn sign_in_state_is_read_from_whoami_and_nothing_else() {
         let signed_in = r#"{ "status": "authenticated", "isAuthenticated": true,
             "hasAccessToken": true, "userInfo": { "email": "x@example.com" } }"#;
-        assert_eq!(parse_signed_in(signed_in), Some(true));
+        assert_eq!(parse_signed_in(signed_in, ""), Some(true));
         let signed_out =
             r#"{"status":"unauthenticated","isAuthenticated":false,"message":"Not logged in"}"#;
-        assert_eq!(parse_signed_in(signed_out), Some(false));
-        assert_eq!(parse_signed_in("Not logged in"), None);
+        assert_eq!(parse_signed_in(signed_out, ""), Some(false));
+        // The flag wins over any words around it.
         assert_eq!(
-            parse_signed_in("error: unrecognized subcommand 'whoami'"),
+            parse_signed_in(signed_in, "Not logged in: an old token"),
+            Some(true)
+        );
+        assert_eq!(parse_signed_in("{}", ""), None);
+    }
+
+    #[test]
+    fn a_not_signed_in_message_on_either_stream_means_signed_out() {
+        // Nothing on stdout, the message on stderr (and the exit code failing).
+        let error = "Error: Not signed in. To authenticate without a browser, run: \
+                     grok login --device-code";
+        assert_eq!(parse_signed_in("", error), Some(false));
+        // The plain-text form, and the form that names a reason.
+        assert_eq!(parse_signed_in("Not logged in\n", ""), Some(false));
+        assert_eq!(
+            parse_signed_in("", "Not logged in: the token has expired"),
+            Some(false)
+        );
+        // Anything else says nothing about it.
+        assert_eq!(parse_signed_in("", ""), None);
+        assert_eq!(
+            parse_signed_in("", "error: unrecognized subcommand 'whoami'"),
             None
         );
-        assert_eq!(parse_signed_in("{}"), None);
+        assert_eq!(parse_signed_in("Something went wrong", "timed out"), None);
     }
 
     #[test]
@@ -943,10 +977,16 @@ mod tests {
         /// with the listing, and for a turn records what it was given, one
         /// argument to a line, and plays back the recorded stream.
         fn stand_in_with(dir: &Path, help: &str, whoami: &str) -> PathBuf {
+            stand_in_running(dir, help, &format!("cat <<'WHOAMI'\n{whoami}\nWHOAMI\n"))
+        }
+
+        /// The same stand-in with the shell commands `whoami_script` for
+        /// `whoami`, for answers that are not plain output and exit 0.
+        fn stand_in_running(dir: &Path, help: &str, whoami_script: &str) -> PathBuf {
             let script = format!(
                 "case \"$1\" in\n\
                  --version) echo 'grok 2.0.13 (c886b8920efa, public 1.0.104) [unified]';;\n\
-                 whoami) cat <<'WHOAMI'\n{whoami}\nWHOAMI\n;;\n\
+                 whoami) {whoami_script};;\n\
                  models) cat <<'MODELS'\n{MODELS}\nMODELS\n;;\n\
                  --help) echo x >> \"$0.helps\"; cat <<'HELP'\n{help}\nHELP\n;;\n\
                  *) cat > \"$0.stdin\"; printf '%s\\n' \"$@\" > \"$0.args\"; pwd > \"$0.cwd\"; \
@@ -1007,6 +1047,26 @@ mod tests {
                 readiness.message
             );
             assert!(!readiness.effort);
+        }
+
+        #[tokio::test]
+        async fn a_cli_that_fails_with_a_not_signed_in_error_is_not_signed_in() {
+            let dir = tempfile::tempdir().unwrap();
+            // Nothing on stdout, the error on stderr, and a failing exit.
+            let binary = stand_in_running(
+                dir.path(),
+                HELP,
+                "echo 'Error: Not signed in. To authenticate without a browser, run: \
+                 grok login --device-code' >&2; exit 1",
+            );
+            let readiness = provider(&binary).check_ready().await;
+            assert_eq!(readiness.state, ReadyState::NotSignedIn, "{readiness:?}");
+            assert!(
+                readiness.message.contains("`grok login`"),
+                "{}",
+                readiness.message
+            );
+            assert!(!readiness.is_ready());
         }
 
         #[tokio::test]
