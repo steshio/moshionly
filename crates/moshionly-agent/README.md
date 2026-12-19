@@ -17,6 +17,7 @@ It depends on `moshionly-core` only. Rendering, export, the list of fonts and re
 | `evaluate` | Property values of layers at chosen times, to check motion as numbers |
 | `list_fonts` | The font families the host can draw, and those the file uses |
 | `import_image` | Copies an image into the project's `assets` folder and returns the `source` to use |
+| `import_svg` | Draws an SVG (a file, a `data:` URI or the code) as one group of layers inside a scene, as one undo step, and returns the group, the layers it made and what was left out (filters, pattern fills, dashes drawn solid); the reading is done by `moshionly-svg` |
 | `import_media` | Copies a video or sound file into the project's `assets` folder and returns the `source`, its duration, picture size and whether it has sound, with a `video` layer or an `audio` item ready to add; needs the host's `MediaProbe` (the app reads media with `ffmpeg`) |
 | `export` | Writes an artboard to a file in the project's `exports` folder through the host's exporter; `sound` puts the artboard's sound in mp4, webm and prores, and other formats say they hold none; the result's `warnings` say what was left out, such as sound that could not be read |
 | `undo_last_agent_change` | Undoes the last agent change, never the person's own work |

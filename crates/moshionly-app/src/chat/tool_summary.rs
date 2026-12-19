@@ -22,6 +22,7 @@ pub fn title(name: &str) -> String {
         "get_schema" => "Read the format",
         "list_fonts" => "Fonts",
         "import_image" => "Import image",
+        "import_svg" => "Import SVG",
         "import_media" => "Import video or sound",
         "export" => "Export",
         "undo_last_agent_change" => "Undo",
@@ -55,6 +56,16 @@ pub fn describe_with(name: &str, input: &Value, name_of: NameOf<'_>) -> String {
         "import_image" | "import_media" => {
             string(input, "source").map(file_name).unwrap_or_default()
         }
+        // The SVG may be given as its code, which says nothing as a title.
+        "import_svg" => string(input, "source")
+            .map(|source| {
+                if moshionly_svg::looks_like_svg(source) || source.starts_with("data:") {
+                    "SVG code".to_owned()
+                } else {
+                    file_name(source)
+                }
+            })
+            .unwrap_or_default(),
         "export" => export(input, name_of),
         "get_overview" | "undo_last_agent_change" => String::new(),
         _ => generic(input),
@@ -426,6 +437,18 @@ mod tests {
             ),
             "beach.mov"
         );
+        assert_eq!(
+            describe("import_svg", &json!({ "source": "/Users/me/Art/logo.svg" })),
+            "logo.svg"
+        );
+        assert_eq!(
+            describe(
+                "import_svg",
+                &json!({ "source": "<svg viewBox='0 0 1 1'/>" })
+            ),
+            "SVG code"
+        );
+        assert_eq!(title("import_svg"), "Import SVG");
         assert_eq!(
             describe("export", &json!({ "format": "mp4", "artboard": "Launch" })),
             "MP4 of “Launch”"

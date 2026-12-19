@@ -2644,6 +2644,7 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "moshionly-core",
+ "moshionly-svg",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
