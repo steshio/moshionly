@@ -24,6 +24,7 @@ mod overview;
 mod query;
 mod schema;
 mod screenshot;
+mod svg;
 #[cfg(test)]
 pub(crate) mod testing;
 mod undo;
@@ -100,6 +101,7 @@ const TOOLS: &[&ToolDef] = &[
     &evaluate::EVALUATE,
     &fonts::LIST_FONTS,
     &image::IMPORT_IMAGE,
+    &svg::IMPORT_SVG,
     &media::IMPORT_MEDIA,
     &export::EXPORT,
     &undo::UNDO_LAST_AGENT_CHANGE,

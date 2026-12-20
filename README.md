@@ -33,6 +33,7 @@ There is nothing to keyframe and nothing breaks when you change the design later
 - **Timeline** where each row is an action you can drag and stretch.
 - **Export** to MP4, GIF, PNG sequence, transparent video and Lottie, with sound in the video formats.
 - **Figma import** through a plugin that keeps layers editable and lets you re-import a changed design without losing its animations.
+- **SVG import**: open an SVG file, drop one on the canvas or paste SVG code, and it becomes editable layers: groups, shapes, paths, text, gradients, clip paths and masks. What cannot come along (filters, pattern fills) is told in one message.
 - **AI chat with the provider you choose**: use a subscription you already have through its command-line agent (Claude Code and others), or an API key for Anthropic, OpenAI or any OpenAI-compatible endpoint, including local models.
 - **Agent-ready**: a built-in MCP server gives any agent the same tools the built-in chat uses: read the file, apply edits atomically, take a screenshot, export.
 
@@ -107,6 +108,7 @@ In the editor:
 - **Export** with the Export button or ⌘E: PNG, PNG sequence, GIF, MP4, WebM, ProRes or Lottie.
 - **Chat** in the Vibe tab, the third tab of the right panel next to Design and Animate. ⌘J (Ctrl+J on Linux and Windows) shows it, and pressing it again goes back to the tab you were on. Its settings let you pick a subscription you already have (Claude Code and other command-line agents) or an API key. With no AI ready, the tab lists the AIs it knows about, each with what it still needs (sign in, install, add a key), and a Set up AI button below the list; the settings open only when you press a button.
 - **Connect an agent** from the Actions panel (⌘P, under Tools). It shows the exact setup for Claude Code, Cursor, VS Code and other MCP clients, which then work in the open file while you watch, and every change they make can be undone.
+- **Bring an SVG in** with File, Import image or SVG… (⇧⌘I), by dropping an `.svg` file on the canvas, or by pasting SVG code (⌘V). It becomes one group named after the file ("Pasted SVG" for code), as big as the SVG's view box and in the middle of the scene, or under the pointer when dropped, with the shapes, paths, text, gradients, clip paths and masks inside as layers you can edit and animate. Rectangles and circles stay rectangles and circles. A group that is turned or scaled evenly keeps that as the layer's rotation and scale; one that is stretched or leaned has the change applied to what is inside. Each file is one undo step, and a big drawing is read in the background with a message while it takes long. Filters, pattern fills, pictures that are SVGs, pictures that are skewed and the holes a dark shape cuts in a light one inside a luminance mask are left out, and dashed strokes are drawn solid; one message says how many. Agents do the same with `import_svg`. The reading is [`moshionly-svg`](crates/moshionly-svg/README.md).
 - **Bring a design in from Figma** with the plugin, loaded in Figma's desktop app as [plugins/figma/README.md](plugins/figma/README.md) explains. A design sent from Figma, or pasted after the plugin's Copy button, is added at once as one step you can undo; sending it again later updates it and keeps its animations.
 
 The same `moshionly` command also works without a window:
@@ -190,6 +192,7 @@ crates/
   moshionly-core     document model, edits, undo, easing, evaluation at a time
   moshionly-render   draws a scene with Skia
   moshionly-export   PNG, GIF, video, Lottie
+  moshionly-svg      reads an SVG and makes layers of it
   moshionly-agent    tools for AI agents and the MCP server
   moshionly-ai       chat providers: subscriptions and API keys
   moshionly-app      the desktop editor
@@ -226,6 +229,7 @@ Done:
 - [x] Export: PNG, PNG sequence, GIF, MP4, WebM and ProRes (with ffmpeg), and Lottie
 - [x] Chat (the Vibe tab) and AI settings in the editor
 - [x] Connect an agent to the open file, take in designs from Figma, and the `moshionly export` and `moshionly mcp` commands
+- [x] SVG import: by dialog, drop and paste, and the agents' `import_svg`
 - [x] The Mac app: `Moshionly.app` and a `.dmg` from one command, which can also sign, notarize and staple them
 
 Next:

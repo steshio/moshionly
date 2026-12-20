@@ -50,6 +50,12 @@ outside its clip. An audio item is a timeline row with the same fields and no ta
 with \"parent\" set to the artboard. Bring a file in with import_media, which gives its \
 duration; keep end - start within the duration minus trim_start. Sound goes into mp4, webm and \
 prores exports, and reading video and sound needs ffmpeg on the person's machine.
+- An SVG is drawn as layers with import_svg, never as an image: give it a file path, a \
+\"data:image/svg+xml\" URI or the SVG code, and it adds one group named after the file and as big \
+as the SVG, holding rectangles, ellipses, paths, text and pictures, with gradients kept and clip \
+paths and masks made into mask_group layers. Choose the scene with \"parent\" and the place with \
+\"x\" and \"y\". It is one undo step, lists the layers it made, and says what it left out \
+(filters, pattern fills, mask cut-outs, and dashes, which are drawn solid).
 - A line or an arrow is a path layer of two anchors with no fill. The anchors are fractions of \
 the layer's box, so a flat arrow 300 px long is add {\"type\":\"path\",\"x\":100,\"y\":200,\"width\":300,\
 \"height\":1,\"path\":{\"subpaths\":[{\"anchors\":[{\"point\":[0,0]},{\"point\":[1,0]}]}]},\
@@ -284,6 +290,7 @@ mod tests {
             "use align and distribute",
             "horizontal_center",
             "import_media",
+            "import_svg",
             "trim_start",
             "ffmpeg",
             "glow",

@@ -16,8 +16,9 @@ pub(crate) static IMPORT_IMAGE: ToolDef = ToolDef {
     title: "Import an image",
     description: "Copies a PNG, JPEG, GIF or WebP image from a file path or a \"data:\" URI into \
         the project's assets folder and returns the \"source\" to give an image layer, with the \
-        image's size in pixels and a ready-made node to add with apply_edits. Web addresses are \
-        not fetched; download the image first.",
+        image's size in pixels and a ready-made node to add with apply_edits. SVGs are not \
+        images here: import_svg draws them as layers. Web addresses are not fetched; download \
+        the image first.",
     read_only: false,
     destructive: false,
     schema: || {
@@ -64,7 +65,7 @@ fn run(context: &Context<'_>, args: &Args) -> Result<ToolOutput, ToolError> {
         ToolError::argument(
             "source",
             "This is not a PNG, JPEG, GIF or WebP image, which are the kinds an image layer can \
-             show. Convert it first; an SVG can be redrawn with path layers.",
+             show. An SVG is drawn as layers with import_svg instead.",
         )
     })?;
 
@@ -400,6 +401,20 @@ mod tests {
         );
         assert!(error.contains("cannot be read"), "{error}");
         assert!(!dir.path().join(ASSETS_FOLDER).exists());
+    }
+
+    #[test]
+    fn an_svg_is_pointed_to_import_svg() {
+        let dir = TempDir::new("import-svg-pointer");
+        let tools = saved_tools(&dir);
+        let svg = dir.path().join("logo.svg");
+        std::fs::write(
+            &svg,
+            "<svg xmlns='http://www.w3.org/2000/svg' width='1' height='1'/>",
+        )
+        .unwrap();
+        let error = call_error(&tools, "import_image", json!({ "source": svg }));
+        assert!(error.contains("import_svg"), "{error}");
     }
 
     #[test]

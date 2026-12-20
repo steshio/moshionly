@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="160" viewBox="0 0 240 160">
+  <defs>
+    <clipPath id="round"><circle cx="50" cy="50" r="30"/></clipPath>
+    <linearGradient id="ramp" x1="90" y1="0" x2="230" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#000000"/>
+    </linearGradient>
+    <mask id="fade"><rect x="90" y="10" width="140" height="60" fill="url(#ramp)"/></mask>
+  </defs>
+  <rect id="Floor" width="240" height="160" fill="#F4F5F7"/>
+  <g id="Turned" transform="translate(40 20) rotate(20) scale(1.5)">
+    <rect id="Card" width="60" height="40" fill="#0D99FF"/>
+    <circle id="Pin" cx="10" cy="10" r="4" fill="#FFFFFF"/>
+  </g>
+  <g id="Stretched" transform="translate(130 90) scale(2 0.5)">
+    <rect id="Wide" width="30" height="30" fill="#E17055"/>
+    <circle id="Squashed" cx="15" cy="15" r="8" fill="#FFFFFF"/>
+  </g>
+  <g id="Clipped" clip-path="url(#round)">
+    <rect x="10" y="10" width="80" height="80" fill="#00B894"/>
+    <rect x="10" y="50" width="80" height="40" fill="#00CEC9"/>
+  </g>
+  <g id="Masked" mask="url(#fade)">
+    <rect x="90" y="10" width="140" height="60" fill="#6C5CE7"/>
+  </g>
+</svg>

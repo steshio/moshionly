@@ -6,9 +6,10 @@
 //! door as the editor itself: batches of edits that are validated as a whole
 //! and can be undone.
 //!
-//! The crate depends on `moshionly-core` only. Rendering and export belong
-//! to the host, which hands them in through traits, so the tools run just as
-//! well in a test or on a server without a window.
+//! The crate depends on `moshionly-core` and `moshionly-svg` (which reads SVG
+//! files for `import_svg`). Rendering and export belong to the host, which
+//! hands them in through traits, so the tools run just as well in a test or
+//! on a server without a window.
 //!
 //! # Where things are
 //!

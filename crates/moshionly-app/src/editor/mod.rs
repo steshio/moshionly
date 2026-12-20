@@ -28,6 +28,7 @@
 //!   tools, straight lines and arrows, and typing text on the canvas.
 //! - [`media`]: bringing video and sound files in as video layers and
 //!   audio items.
+//! - [`svg`]: placing an imported SVG on an artboard as one group.
 //! - [`clipboard`]: copying and pasting layers, actions and easing as
 //!   Moshionly's JSON.
 //! - [`components`]: main components, where new instances of them go, and
@@ -68,6 +69,7 @@ pub mod playback;
 pub mod selection;
 pub mod settle;
 pub mod snap;
+pub mod svg;
 pub mod text;
 pub mod timeline;
 pub mod transform;

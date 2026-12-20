@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="200" height="120" viewBox="0 0 200 120">
+  <defs>
+    <linearGradient id="sun" x1="0" y1="0" x2="200" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#6C5CE7"/>
+      <stop offset="1" stop-color="#00CEC9"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="60" cy="60" r="40" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.9"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <g id="Badge" opacity="0.9">
+    <rect id="Plate" x="10" y="10" width="180" height="100" rx="16" fill="url(#sun)"/>
+    <circle id="Glow" cx="60" cy="60" r="40" fill="url(#glow)"/>
+    <path id="Ring" fill="#FFFFFF" fill-rule="evenodd" d="M120 30a30 30 0 1 0 0 60a30 30 0 1 0 0-60zM120 45a15 15 0 1 1 0 30a15 15 0 1 1 0-30z"/>
+    <ellipse id="Spark" cx="160" cy="30" rx="12" ry="6" fill="#FDCB6E" stroke="#E17055" stroke-width="2"/>
+  </g>
+</svg>

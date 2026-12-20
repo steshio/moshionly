@@ -23,6 +23,7 @@ pub mod layout;
 mod missing_fonts;
 mod parts;
 mod projects;
+mod svg_import;
 mod tool_bar;
 mod top_bar;
 
@@ -62,7 +63,7 @@ use crate::{
     canvas::{CanvasRenderer, Quality},
     commands::{CommandId, CommandRegistry, Keyboard},
     connect::AgentServer,
-    dialogs::{Dialogs, NoDialogs, is_image, is_media, is_project},
+    dialogs::{Dialogs, NoDialogs, is_image, is_media, is_project, is_svg},
     editor::{
         Editor,
         actions::{ActionError, targets_of, with_emptied_folders},
@@ -241,6 +242,8 @@ pub struct Shell {
     /// When the designs sent from Figma in the last minute were added, and
     /// how many bytes each was.
     recent_imports: VecDeque<(Instant, usize)>,
+    /// SVG files and pasted code being read on other threads.
+    svg_jobs: Vec<svg_import::SvgJob>,
     /// The Export dialog, while it is open.
     export: Option<export_dialog::ExportDialog>,
     /// The Replace fonts dialog, while it is open.
@@ -436,6 +439,7 @@ impl Shell {
             agent_port: None,
             connect_open: false,
             recent_imports: VecDeque::new(),
+            svg_jobs: Vec::new(),
             export: None,
             replace_fonts: None,
             fonts_notice_hidden: Vec::new(),
@@ -714,6 +718,7 @@ impl Shell {
         self.editor.set_animating(animate);
         self.follow_selection();
         self.dropped_files(&ctx);
+        self.receive_svgs(&ctx);
         self.pen_keys(&ctx);
 
         // The canvas first, so the panels' edges are drawn over it.
@@ -973,7 +978,7 @@ impl Shell {
             .is_some_and(|editing| editing.created)
     }
 
-    /// Images, videos and sound dropped on the window are placed where
+    /// Images, SVG files, videos and sound dropped on the window are placed where
     /// they were dropped, when that is known (see
     /// [`drop_point`](Self::drop_point)), and in the middle of the scene
     /// otherwise.
@@ -990,9 +995,17 @@ impl Shell {
             .map(std::path::PathBuf::as_path)
             .filter(|path| is_image(path))
             .collect();
+        let svgs: Vec<&std::path::Path> = dropped
+            .iter()
+            .map(std::path::PathBuf::as_path)
+            .filter(|path| is_svg(path))
+            .collect();
         let at = self.drop_point(ctx);
         if !images.is_empty() {
             self.import_images(&images, at);
+        }
+        if !svgs.is_empty() {
+            self.import_svgs(ctx, &svgs, at, images.len());
         }
         let media: Vec<&std::path::Path> = dropped
             .iter()
@@ -1026,14 +1039,15 @@ impl Shell {
             .map(|at| self.camera.screen_to_world(canvas, at))
     }
 
-    /// Asks for images and places them on the current artboard.
-    fn import_image_dialog(&mut self) {
+    /// Asks for images and SVG files and places them on the current
+    /// artboard.
+    fn import_image_dialog(&mut self, ctx: &Context) {
         self.editor.tool = Tool::Select;
-        match self.dialogs.import_images_answer() {
+        match self.dialogs.import_images_or_svg_answer() {
             crate::dialogs::DialogAnswer::Chosen(paths) => {
                 let paths: Vec<&std::path::Path> =
                     paths.iter().map(std::path::PathBuf::as_path).collect();
-                self.import_images(&paths, None);
+                self.import_images_or_svgs(ctx, &paths);
             }
             crate::dialogs::DialogAnswer::Cancelled => {}
             crate::dialogs::DialogAnswer::Unavailable => {
@@ -1150,6 +1164,19 @@ impl Shell {
         };
         if let Err(problem) = self.editor.replace_image(&images, &path) {
             self.toasts.push(Toast::error(problem));
+        }
+    }
+
+    /// Places what was chosen to import: SVG files are drawn as layers, the
+    /// rest is placed as images.
+    fn import_images_or_svgs(&mut self, ctx: &Context, paths: &[&std::path::Path]) {
+        let (svgs, images): (Vec<&std::path::Path>, Vec<&std::path::Path>) =
+            paths.iter().partition(|path| is_svg(path));
+        if !images.is_empty() {
+            self.import_images(&images, None);
+        }
+        if !svgs.is_empty() {
+            self.import_svgs(ctx, &svgs, None, images.len());
         }
     }
 
@@ -1940,7 +1967,7 @@ impl Shell {
             CommandId::RecoverUnsaved => self.ask_recovery_again(),
             CommandId::ReplaceFonts => self.open_replace_fonts(),
             CommandId::Export => self.open_export_dialog(),
-            CommandId::ImportImage => self.import_image_dialog(),
+            CommandId::ImportImage => self.import_image_dialog(ctx),
             CommandId::ImportMedia => self.import_media_dialog(),
             other if self.component_command(other) => {}
             other if self.edit_command(ctx, other) => {}
@@ -1956,7 +1983,7 @@ impl Shell {
                 self.save_as();
             }
             other => match Tool::from_command(other) {
-                Some(tool) => self.choose_tool(tool),
+                Some(tool) => self.choose_tool(ctx, tool),
                 None => return false,
             },
         }
@@ -1965,7 +1992,7 @@ impl Shell {
 
     /// Switches to `tool`, finishing a path or text in progress first. The
     /// image tool asks for an image straight away.
-    fn choose_tool(&mut self, tool: Tool) {
+    fn choose_tool(&mut self, ctx: &Context, tool: Tool) {
         if self.pen.is_some() && tool != Tool::Pen {
             self.finish_pen(false);
         }
@@ -1976,7 +2003,7 @@ impl Shell {
             self.shape = tool;
         }
         if tool == Tool::Image {
-            self.import_image_dialog();
+            self.import_image_dialog(ctx);
         } else {
             self.editor.tool = tool;
         }

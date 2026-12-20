@@ -175,7 +175,7 @@ commands! {
     // Asks again about work kept after a crash, once the question was closed.
     RecoverUnsaved: File, "Recover unsaved changes…", Some(icons::ARROW_COUNTER_CLOCKWISE), None;
     RenameProject: File, "Rename…", Some(icons::PENCIL_SIMPLE), None;
-    ImportImage: File, "Import image…", Some(icons::IMAGE), cmd_shift(Key::I);
+    ImportImage: File, "Import image or SVG…", Some(icons::IMAGE), cmd_shift(Key::I);
     ImportMedia: File, "Import video or sound…", Some(icons::FILM_STRIP), cmd_alt(Key::I);
     Export: File, "Export…", Some(icons::EXPORT), cmd(Key::E);
 

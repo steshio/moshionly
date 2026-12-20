@@ -715,7 +715,7 @@ struct ErrorCard<'a> {
 fn changes_the_file(name: &str) -> bool {
     matches!(
         name.rsplit("__").next().unwrap_or(name),
-        "apply_edits" | "import_image" | "import_media" | "undo_last_agent_change"
+        "apply_edits" | "import_image" | "import_svg" | "import_media" | "undo_last_agent_change"
     )
 }
 
@@ -1275,6 +1275,7 @@ mod tests {
             "mcp__moshionly__import_image",
             ToolState::Succeeded
         )]));
+        assert!(began(vec![call("import_svg", ToolState::Succeeded)]));
     }
 
     #[test]
