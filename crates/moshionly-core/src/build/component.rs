@@ -16,8 +16,8 @@ use crate::edit::{Edit, patched};
 use crate::geometry::Point;
 use crate::id::NodeId;
 use crate::model::{
-    AutoSize, CornerRadius, Family, FrameLayer, Group, Instance, LayerProps, Node, NodeData,
-    NodeType, Offset, SizeChange,
+    AutoSize, CornerRadius, Family, FrameLayer, Group, Instance, LayerOverride, LayerProps, Node,
+    NodeData, NodeType, Offset, SizeChange,
 };
 use crate::validate::StaleOverrides;
 
@@ -390,6 +390,34 @@ fn detach_with(
     // The instance's own animations go over to the group, then it goes.
     for animation in document.animations_targeting(instance_id) {
         edits.push(Edit::set(&animation.id, "target", json!(group_id)));
+    }
+    // An instance of the component this one is inside, that hid it or made
+    // it see-through, does that to the group that takes its place.
+    let mut hiding: Vec<(&NodeId, LayerOverride)> = document
+        .nodes_unordered()
+        .filter_map(|other| {
+            let change = other.data.overrides()?.get(instance_id)?;
+            Some((
+                &other.id,
+                LayerOverride {
+                    hidden: change.hidden,
+                    opacity: change.opacity,
+                    ..LayerOverride::default()
+                },
+            ))
+        })
+        .collect();
+    hiding.sort_by(|a, b| a.0.cmp(b.0));
+    for (other, change) in hiding {
+        edits.push(clear_overrides(other, std::slice::from_ref(instance_id)));
+        if !change.is_empty() {
+            let mut set = Map::new();
+            set.insert(
+                group_id.to_string(),
+                serde_json::to_value(&change).unwrap_or(Value::Null),
+            );
+            edits.push(Edit::set(other, "overrides", Value::Object(set)));
+        }
     }
     edits.push(Edit::remove(instance_id));
     Ok((group_id, edits))

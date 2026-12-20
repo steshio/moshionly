@@ -222,7 +222,7 @@ is set to the centre of the layer's box, as Moshionly does).
 | Frame | Like a group that clips (a frame inside a frame is cut to its own box, inside the one above it), or like a plain group when Clip content is off; its fill and stroke are drawn behind what it holds |
 | Mask group | A track matte: the mask over a precomposition of the rest |
 | Component | Like a group, where it is placed |
-| Instance | Like a group holding copies of its component's layers and of their animations, later by its time offset (a negative offset cannot start them before 0 ms; see Warnings): the export detaches every instance on a copy of the document first |
+| Instance | Like a group holding copies of its component's layers and of their animations, later by its time offset (a negative offset cannot start them before 0 ms; see Warnings): the export detaches every instance on a copy of the document first, so what a copy overrides (text, fill, stroke, opacity, visibility, an image's source) is exported as the group's own values |
 | Text | Outlines of the letters, made with the renderer's own fonts, so it looks the same everywhere without font files |
 | Text animations | One animated group per letter, word or line |
 | Counter | Each value shown for its stretch of time, its letters placed from compositions drawn once per letter shape |

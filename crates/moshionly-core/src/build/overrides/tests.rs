@@ -639,3 +639,82 @@ fn dissolving_a_frame_takes_the_overrides_on_the_frame_but_not_on_what_was_in_it
     assert!(overrides_of(&result, "one").contains_key(&id("dot")));
     assert!(result.stale_overrides().is_empty());
 }
+
+/// "sample" with a component "badge" that holds a copy "inner" of the card,
+/// and a copy "outer" of the badge that hides the card's copy.
+fn nested() -> Document {
+    let mut document = changed();
+    document
+        .apply(&[
+            add(
+                json!({ "id": "badge", "parent": "ab", "index": "a8", "type": "component",
+                        "y": 400, "width": 200, "height": 100 }),
+            ),
+            add(
+                json!({ "id": "inner", "parent": "badge", "index": "a0", "type": "instance",
+                        "component": "card", "width": 200, "height": 100 }),
+            ),
+            add(
+                json!({ "id": "outer", "parent": "ab", "index": "a9", "type": "instance",
+                        "component": "badge", "x": 300, "y": 400, "width": 200, "height": 100,
+                        "overrides": { "inner": { "hidden": true, "opacity": 50 } } }),
+            ),
+        ])
+        .unwrap();
+    document
+}
+
+#[test]
+fn a_copy_inside_a_main_can_be_hidden_by_the_copies_of_the_main() {
+    let document = nested();
+    assert_eq!(texts(&document, "badge"), ["Buy"]);
+    assert!(texts(&document, "outer").is_empty(), "hidden in this copy");
+}
+
+#[test]
+fn detaching_a_copy_inside_a_main_moves_what_copies_of_the_main_did_to_it_to_its_group() {
+    let document = nested();
+    let (group, edits) = detach(&document, &id("inner")).unwrap();
+    let result = applied(&document, &edits);
+    assert!(result.stale_overrides().is_empty());
+    assert_eq!(
+        written(&result, "outer"),
+        json!({ group.to_string(): { "hidden": true, "opacity": 50.0 } })
+    );
+    assert!(texts(&result, "outer").is_empty(), "still hidden");
+    assert_eq!(texts(&result, "badge"), ["Buy"]);
+}
+
+/// Every text the artboard draws, in drawing order.
+fn all_texts(document: &Document) -> Vec<String> {
+    fn walk(node: &SceneNode, found: &mut Vec<String>) {
+        if let Content::Text(text) = &node.content {
+            found.push(text.text.clone());
+        }
+        for child in node.children() {
+            walk(child, found);
+        }
+    }
+    let scene = evaluate(document, &id("ab"), 0.0, &MonospaceMeasurer::default()).unwrap();
+    let mut found = Vec::new();
+    for node in &scene.nodes {
+        walk(node, &mut found);
+    }
+    found
+}
+
+#[test]
+fn a_document_without_instances_draws_what_the_overrides_showed() {
+    let document = nested();
+    let (flat, _) = crate::build::without_instances(&document);
+    assert!(
+        flat.nodes()
+            .all(|node| node.node_type() != crate::model::NodeType::Instance)
+    );
+    assert_eq!(all_texts(&flat), all_texts(&document));
+    // "one" says Sell, the card and the badge's copy of it and "two" say Buy,
+    // and the copy of the badge hides its copy of the card.
+    let mut said = all_texts(&flat);
+    said.sort();
+    assert_eq!(said, ["Buy", "Buy", "Buy", "Sell"]);
+}
