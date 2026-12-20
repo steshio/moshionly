@@ -414,9 +414,10 @@ fn frame_selection_wraps_layers_in_a_frame_in_one_undo_step() {
     assert_eq!(type_of(&harness, &wrapper), NodeType::Frame);
     assert_eq!(parent_of(&harness, &wrapper).as_deref(), Some("outer"));
     assert_eq!(parent_of(&harness, "badge"), Some(wrapper.clone()));
-    // It clips and has no fill of its own, so nothing looks different.
+    // It does not clip and has no fill of its own, so nothing looks
+    // different, not even a shadow that reaches past the badge's box.
     let node = document(&harness).get(&id(&wrapper)).unwrap().clone();
-    assert_eq!(node.data.clips(), Some(true));
+    assert_eq!(node.data.clips(), Some(false));
     assert_eq!(node.to_value().get("fill"), None);
 
     harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);

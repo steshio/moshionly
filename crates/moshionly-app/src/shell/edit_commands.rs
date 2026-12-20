@@ -450,8 +450,9 @@ impl Shell {
     }
 
     /// Puts the selected layers in a new frame and selects it. The frame has
-    /// no fill and clips what it holds, so what is drawn looks as it did,
-    /// except where a layer reached outside the box that now holds it.
+    /// no fill and does not clip, so what is drawn looks exactly as it did,
+    /// even a shadow or an outline that reaches past a layer's box; Clip
+    /// content in the Design tab turns clipping on.
     fn frame_selection(&mut self) {
         let ids = self.editor.selection.ids().to_vec();
         self.make_group(&ids, GroupKind::Frame, "Frame selection");

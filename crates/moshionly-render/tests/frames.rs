@@ -5,6 +5,7 @@
 //! level differently from what it did before, or from what its group did in a
 //! file from before frames existed.
 
+use moshionly_core::build::{self, GroupKind};
 use moshionly_core::{Document, NodeId, NodeType, evaluate, io};
 use moshionly_render::{AssetLoader, FontLibrary, Frame, RenderOptions, Renderer};
 
@@ -165,4 +166,37 @@ fn a_frame_with_round_corners_cuts_what_is_inside_it_to_the_corners() {
     let frame = render(&io::parse(round).unwrap());
     assert_eq!(colour(&frame, 50, 50), GREEN, "the middle");
     assert_eq!(colour(&frame, 12, 12), WHITE, "the corner is cut round");
+}
+
+/// Layers whose look reaches past their own box: a drop shadow and a thick
+/// outline.
+const REACHING_OUT: &str = r##"{
+  "format": "moshionly",
+  "version": 6,
+  "name": "Reaching out",
+  "nodes": [
+    {"id":"scene","parent":null,"index":"a0","type":"artboard","width":200,"height":200,"fill":"#FFFFFF"},
+    {"id":"card","parent":"scene","index":"a0","type":"rect","x":40,"y":40,"width":60,"height":60,"fill":"#FFFFFF","shadow":{"color":"#000000CC","y":10,"blur":20}},
+    {"id":"ring","parent":"scene","index":"a1","type":"rect","x":120,"y":40,"width":40,"height":40,"stroke":{"paint":"#FF0000","width":12}}
+  ]
+}"##;
+
+#[test]
+fn wrapping_layers_in_a_frame_does_not_change_the_picture() {
+    // Frame selection must not cut off a shadow or the outer half of an
+    // outline: the frame it makes does not clip until it is switched on.
+    let before = io::parse(REACHING_OUT).unwrap();
+    let layers = [NodeId::from("card"), NodeId::from("ring")];
+    let (frame, edits) = build::group(&before, &layers, GroupKind::Frame).unwrap();
+    let mut after = before.clone();
+    after.apply(&edits).unwrap();
+    assert_eq!(after.get(&frame).unwrap().data.clips(), Some(false));
+    let (old, new) = (render(&before), render(&after));
+    assert!(
+        old.premultiplied() == new.premultiplied(),
+        "the pictures differ pixel for pixel"
+    );
+    // The shadow and the outline are there to be lost.
+    assert_ne!(colour(&new, 70, 112), WHITE, "the shadow under the card");
+    assert_eq!(colour(&new, 118, 60), RED, "the outline outside the box");
 }

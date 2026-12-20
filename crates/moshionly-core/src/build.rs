@@ -181,7 +181,9 @@ pub enum Reorder {
 pub enum GroupKind {
     /// A plain `group`.
     Group,
-    /// A `frame`: a box with a look of its own that clips what is inside it.
+    /// A `frame`: a box with a look of its own. It does not clip what is
+    /// inside it, so that wrapping layers in it leaves a shadow or an outline
+    /// that reaches past their boxes showing; Clip content turns clipping on.
     Frame,
     /// A `mask_group`: the backmost of the grouped layers masks the others.
     Mask,
@@ -995,7 +997,14 @@ pub fn group(
 
     let (name, data): (&str, NodeData) = match kind {
         GroupKind::Group => ("Group", Group::default().into()),
-        GroupKind::Frame => ("Frame", FrameLayer::default().into()),
+        GroupKind::Frame => (
+            "Frame",
+            FrameLayer {
+                clip: false,
+                ..FrameLayer::default()
+            }
+            .into(),
+        ),
         GroupKind::Mask => ("Mask group", MaskGroup::default().into()),
         GroupKind::Component => ("Component", Component::default().into()),
     };
@@ -1985,7 +1994,7 @@ mod tests {
     }
 
     #[test]
-    fn a_frame_wraps_layers_like_a_group_does_and_clips_them() {
+    fn a_frame_wraps_layers_like_a_group_does_without_clipping_them() {
         let document = sample();
         let world =
             |document: &Document, layer: &str| document.world_transform(&id(layer)).unwrap();
@@ -1995,7 +2004,11 @@ mod tests {
         let frame = framed.get(&frame_id).unwrap();
         assert_eq!(frame.node_type(), NodeType::Frame);
         assert_eq!(frame.name(), "Frame");
-        assert_eq!(frame.data.clips(), Some(true));
+        assert_eq!(
+            frame.data.clips(),
+            Some(false),
+            "a shadow or an outline past a layer's box still shows"
+        );
         assert!(
             frame.data.fill().is_none(),
             "the look of the layers is not covered"
