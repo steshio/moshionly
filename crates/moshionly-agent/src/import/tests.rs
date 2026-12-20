@@ -110,6 +110,34 @@ fn images_must_carry_their_pixels() {
 }
 
 #[test]
+fn a_copy_may_not_show_a_picture_from_a_file_either() {
+    let copy = |source: &str| {
+        let mut nodes = design("#000000");
+        nodes.as_array_mut().unwrap().extend([
+            json!({ "id": "1:3", "parent": "1:1", "type": "component", "width": 100, "height": 50 }),
+            json!({ "id": "1:4", "parent": "1:3", "type": "image", "source": PLACEHOLDER_IMAGE,
+                    "width": 100, "height": 50 }),
+            json!({ "id": "1:5", "parent": "1:1", "type": "instance", "component": "1:3",
+                    "x": 200, "width": 100, "height": 50,
+                    "overrides": { "1:4": { "source": source, "opacity": 50 } } }),
+        ]);
+        envelope(nodes)
+    };
+    assert!(read(&copy(PLACEHOLDER_IMAGE)).is_ok());
+    for source in [
+        "/Users/someone/.ssh/id_rsa",
+        "file:///etc/hosts",
+        "assets/a.png",
+    ] {
+        let error = read(&copy(source)).unwrap_err();
+        assert!(
+            matches!(error, EnvelopeError::ImageNotEmbedded(_)),
+            "{source}: {error}"
+        );
+    }
+}
+
+#[test]
 fn video_and_sound_are_refused() {
     for media in [
         json!({ "id": "1:3", "parent": "1:1", "type": "video", "source": "/Users/someone/clip.mp4",

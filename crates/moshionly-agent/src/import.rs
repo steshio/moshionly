@@ -217,12 +217,23 @@ pub fn read_envelope(body: &[u8]) -> Result<PendingImport, EnvelopeError> {
         if matches!(node.data, NodeData::Video(_) | NodeData::Audio(_)) {
             return Err(EnvelopeError::Media(node.label()));
         }
-        if let NodeData::Image(image) = &node.data
-            && !image
-                .source
+        let embedded = |source: &str| {
+            source
                 .trim_start()
                 .get(..5)
                 .is_some_and(|scheme| scheme.eq_ignore_ascii_case("data:"))
+        };
+        if let NodeData::Image(image) = &node.data
+            && !embedded(&image.source)
+        {
+            return Err(EnvelopeError::ImageNotEmbedded(node.label()));
+        }
+        // The picture a copy of a component shows in place of its main's
+        // refers to a file just the same.
+        if node
+            .data
+            .override_sources()
+            .any(|(_, source)| !embedded(source))
         {
             return Err(EnvelopeError::ImageNotEmbedded(node.label()));
         }
