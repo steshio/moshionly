@@ -232,8 +232,9 @@ fn follow(source: &str, from: Option<&Path>, to: &Path) -> Result<Option<String>
 /// What following a project to a new place needs.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Gathered {
-    /// The edits that point image and video layers and audio items at
-    /// their copies.
+    /// The edits that point image and video layers, audio items and the
+    /// pictures copies of components show instead (overrides) at their
+    /// copies.
     pub edits: Vec<Edit>,
     /// A message for each file that could not be copied. Its nodes keep
     /// their source.
@@ -248,43 +249,64 @@ pub struct Gathered {
 ///
 /// Files already in that folder, or a folder in it, are only named
 /// relative to it; every other file goes into its `assets` folder, wherever
-/// it was before. Embedded images (`data:` URIs) stay as they are.
+/// it was before. Embedded images (`data:` URIs) stay as they are. The
+/// picture a copy of a component shows in place of the main's is a file of
+/// the project like any other.
 pub fn gather_files(document: &Document, from: Option<&Path>, to: &Path) -> Gathered {
     let mut gathered = Gathered::default();
     let mut followed: HashMap<&str, Option<String>> = HashMap::new();
+    let mut next_for = |gathered: &mut Gathered, source| {
+        let next: &Option<String> =
+            followed
+                .entry(source)
+                .or_insert_with(|| match follow(source, from, to) {
+                    Ok(next) => next,
+                    Err(problem) => {
+                        gathered.problems.push(problem);
+                        None
+                    }
+                });
+        next.clone().filter(|next| next != source)
+    };
     for node in document.nodes() {
-        let Some(source) = node.data.source() else {
-            continue;
-        };
-        let next = followed
-            .entry(source)
-            .or_insert_with(|| match follow(source, from, to) {
-                Ok(next) => next,
-                Err(problem) => {
-                    gathered.problems.push(problem);
-                    None
-                }
-            });
-        if let Some(next) = next
-            && next != source
+        if let Some(source) = node.data.source()
+            && let Some(next) = next_for(&mut gathered, source)
         {
             gathered
                 .edits
-                .push(Edit::set(node.id.clone(), "source", next.clone()));
+                .push(Edit::set(node.id.clone(), "source", next));
+        }
+        for (layer, source) in node.data.override_sources() {
+            if let Some(next) = next_for(&mut gathered, source) {
+                // A merge patch: what else the copy changes on the layer
+                // stays.
+                gathered.edits.push(Edit::set(
+                    node.id.clone(),
+                    "overrides",
+                    serde_json::json!({ layer.to_string(): { "source": next } }),
+                ));
+            }
         }
     }
     gathered
 }
 
 /// Makes the sources of the image and video layers and audio items among
-/// `nodes`, copied from a project saved as `project_file`, absolute, so
-/// that they can be found from anywhere: for the clipboard.
+/// `nodes`, and the pictures their copies of components show, copied from
+/// a project saved as `project_file`, absolute, so that they can be found
+/// from anywhere: for the clipboard.
 pub fn absolute_sources(nodes: &mut [Node], project_file: Option<&Path>) {
-    for node in nodes {
-        if let Some(source) = node.data.source_mut()
-            && let Some(file) = asset_file(source, project_file)
-        {
+    let absolute = |source: &mut String| {
+        if let Some(file) = asset_file(source, project_file) {
             *source = file.to_string_lossy().into_owned();
+        }
+    };
+    for node in nodes {
+        if let Some(source) = node.data.source_mut() {
+            absolute(source);
+        }
+        for (_, source) in node.data.override_sources_mut() {
+            absolute(source);
         }
     }
 }
@@ -308,28 +330,41 @@ fn missing(ty: NodeType, file: &Path) -> String {
 pub fn adopt_files(nodes: &mut [Node], project_file: Option<&Path>) -> Vec<String> {
     let mut problems = Vec::new();
     for node in nodes {
+        // The pictures a copy of a component shows are images.
         let ty = node.node_type();
-        let Some(source) = node.data.source_mut() else {
-            continue;
-        };
-        let Some(file) = asset_file(source, None) else {
-            continue;
-        };
-        if !file.exists() {
-            problems.push(missing(ty, &file));
-            continue;
+        if let Some(source) = node.data.source_mut() {
+            adopt(ty, source, project_file, &mut problems);
         }
-        let Some(project) = project_file else {
-            *source = file.to_string_lossy().into_owned();
-            continue;
-        };
-        match follow(&file.to_string_lossy(), None, project) {
-            Ok(Some(next)) => *source = next,
-            Ok(None) => {}
-            Err(problem) => problems.push(problem),
+        for (_, source) in node.data.override_sources_mut() {
+            adopt(NodeType::Image, source, project_file, &mut problems);
         }
     }
     problems
+}
+
+/// [`adopt_files`] for the one source of a node of type `ty`.
+fn adopt(
+    ty: NodeType,
+    source: &mut String,
+    project_file: Option<&Path>,
+    problems: &mut Vec<String>,
+) {
+    let Some(file) = asset_file(source, None) else {
+        return;
+    };
+    if !file.exists() {
+        problems.push(missing(ty, &file));
+        return;
+    }
+    let Some(project) = project_file else {
+        *source = file.to_string_lossy().into_owned();
+        return;
+    };
+    match follow(&file.to_string_lossy(), None, project) {
+        Ok(Some(next)) => *source = next,
+        Ok(None) => {}
+        Err(problem) => problems.push(problem),
+    }
 }
 
 #[cfg(test)]
@@ -587,6 +622,140 @@ mod tests {
             ["The sound gone.wav is missing, so it is not heard."]
         );
         assert!(root.join("c/assets/song.mp3").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A card (component) whose picture "pic" shows `main`, and a copy of
+    /// it that shows `shown` in its place, and keeps its own opacity of the
+    /// picture.
+    fn a_copy_with_its_own_picture(main: &str, shown: &str) -> Document {
+        io::parse(
+            &serde_json::json!({
+                "format": "moshionly", "version": 6, "name": "Copies", "nodes": [
+                    {"id": "ab", "parent": null, "index": "a0", "type": "artboard"},
+                    {"id": "card", "parent": "ab", "index": "a0", "type": "component",
+                     "width": 100, "height": 50},
+                    {"id": "pic", "parent": "card", "index": "a0", "type": "image",
+                     "width": 100, "height": 50, "source": main},
+                    {"id": "copy", "parent": "ab", "index": "a1", "type": "instance",
+                     "component": "card", "x": 200, "width": 100, "height": 50,
+                     "overrides": {"pic": {"source": shown, "opacity": 50}}}
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap()
+    }
+
+    fn shown_by_the_copy(document: &Document) -> String {
+        document
+            .get(&NodeId::from("copy"))
+            .unwrap()
+            .data
+            .override_sources()
+            .next()
+            .unwrap()
+            .1
+            .to_owned()
+    }
+
+    #[test]
+    fn the_picture_a_copy_shows_goes_with_the_project_to_another_folder() {
+        let root = scratch("copy-picture");
+        let (a, b) = (root.join("a"), root.join("b"));
+        write(&a.join("assets/main.png"), b"main");
+        write(&a.join("other.png"), b"other");
+        let doc = a_copy_with_its_own_picture("assets/main.png", "other.png");
+        let gathered = gather_files(&doc, Some(&a.join("p.moshi")), &b.join("q.moshi"));
+        assert!(gathered.problems.is_empty(), "{:?}", gathered.problems);
+        // The picture of the main and the one of the copy are both copied.
+        assert_eq!(gathered.edits.len(), 1, "only the copy's one is new");
+        let mut saved = doc.clone();
+        saved.apply(&gathered.edits).unwrap();
+        saved.validate().unwrap();
+        assert_eq!(shown_by_the_copy(&saved), "assets/other.png");
+        assert_eq!(
+            saved
+                .get(&NodeId::from("copy"))
+                .unwrap()
+                .data
+                .overrides()
+                .unwrap()[&NodeId::from("pic")]
+                .opacity,
+            Some(50.0),
+            "what else the copy changes stays"
+        );
+        assert_eq!(std::fs::read(b.join("assets/other.png")).unwrap(), b"other");
+        assert_eq!(std::fs::read(b.join("assets/main.png")).unwrap(), b"main");
+        // Doing it again finds the same copies and changes nothing more.
+        let again = gather_files(&saved, Some(&b.join("q.moshi")), &b.join("r.moshi"));
+        assert_eq!(again, Gathered::default());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_picture_only_a_copy_shows_is_copied_on_a_first_save_and_reported_when_missing() {
+        let root = scratch("copy-picture-first");
+        let photo = root.join("downloads/photo.png");
+        write(&photo, b"photo");
+        let doc =
+            a_copy_with_its_own_picture("data:image/png;base64,AAAA", photo.to_str().unwrap());
+        let gathered = gather_files(&doc, None, &root.join("work/teaser.moshi"));
+        assert!(gathered.problems.is_empty(), "{:?}", gathered.problems);
+        let mut saved = doc.clone();
+        saved.apply(&gathered.edits).unwrap();
+        assert_eq!(shown_by_the_copy(&saved), "assets/photo.png");
+        assert!(root.join("work/assets/photo.png").exists());
+
+        let gone = a_copy_with_its_own_picture("data:image/png;base64,AAAA", "assets/gone.png");
+        let gathered = gather_files(
+            &gone,
+            Some(&root.join("a/p.moshi")),
+            &root.join("b/q.moshi"),
+        );
+        assert!(gathered.edits.is_empty());
+        assert_eq!(gathered.problems.len(), 1);
+        assert!(gathered.problems[0].contains("gone.png"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_copy_pasted_into_another_project_brings_the_picture_it_shows() {
+        let root = scratch("copy-picture-paste");
+        write(&root.join("a/assets/hero.png"), b"hero");
+        let doc = a_copy_with_its_own_picture("data:image/png;base64,AAAA", "assets/hero.png");
+        let mut nodes = vec![doc.get(&NodeId::from("copy")).unwrap().clone()];
+        absolute_sources(&mut nodes, Some(&root.join("a/p.moshi")));
+        let shown = |nodes: &[Node]| {
+            nodes[0]
+                .data
+                .override_sources()
+                .next()
+                .unwrap()
+                .1
+                .to_owned()
+        };
+        assert!(Path::new(&shown(&nodes)).is_absolute());
+
+        // Into a project never saved: the full path stays.
+        let mut unsaved = nodes.clone();
+        assert!(adopt_files(&mut unsaved, None).is_empty());
+        assert_eq!(shown(&unsaved), shown(&nodes));
+
+        // Into a saved project elsewhere: copied into its assets.
+        let mut saved = nodes.clone();
+        assert!(adopt_files(&mut saved, Some(&root.join("b/q.moshi"))).is_empty());
+        assert_eq!(shown(&saved), "assets/hero.png");
+        assert!(root.join("b/assets/hero.png").exists());
+
+        // A picture that is not there is said.
+        std::fs::remove_file(root.join("a/assets/hero.png")).unwrap();
+        let mut gone = nodes.clone();
+        let problems = adopt_files(&mut gone, Some(&root.join("c/r.moshi")));
+        assert_eq!(
+            problems,
+            ["The image hero.png is missing, so its layer shows nothing."]
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
