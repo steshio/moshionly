@@ -208,13 +208,14 @@ pub const PLACEHOLDER_COMPONENT: &str = "COMPONENT_ID";
 /// a video at that path the layer draws a placeholder.
 pub const PLACEHOLDER_VIDEO: &str = "assets/video.mp4";
 
-/// Fill of a new shape: a neutral grey.
+/// Fill of a new shape or frame: a neutral grey.
 const SHAPE_FILL: Color = Color::rgb(0xD9, 0xD9, 0xD9);
 
 /// A layer of the given type with sensible starting properties: shapes are
 /// 100 by 100 and grey, text says "Text" in black, an artboard is 1080 by
-/// 1080 and white, a frame is 100 by 100 and white and clips what is in it, a path is a triangle, an image shows a transparent pixel,
-/// a component is an empty box, an instance points at
+/// 1080 and white, a frame is 100 by 100 and grey like a shape (so it shows
+/// on a white scene) and clips what is in it, a path is a triangle, an image
+/// shows a transparent pixel, a component is an empty box, an instance points at
 /// [`PLACEHOLDER_COMPONENT`], and a 320 by 180 video plays
 /// [`PLACEHOLDER_VIDEO`] for the first 4 seconds.
 ///
@@ -230,7 +231,7 @@ pub fn default_layer(ty: NodeType) -> Option<NodeData> {
         }
         .into(),
         NodeType::Frame => FrameLayer {
-            fill: Some(Paint::Solid(Color::WHITE)),
+            fill,
             ..FrameLayer::default()
         }
         .into(),
@@ -1444,6 +1445,18 @@ mod tests {
             .iter()
             .map(NodeId::to_string)
             .collect()
+    }
+
+    #[test]
+    fn a_new_frame_shows_on_a_new_white_scene() {
+        // A white frame on a white scene looks like nothing was drawn.
+        let scene = default_layer(NodeType::Artboard).unwrap();
+        let frame = default_layer(NodeType::Frame).unwrap();
+        let (Some(scene), Some(frame)) = (scene.fill(), frame.fill()) else {
+            panic!("a new scene and a new frame both have a fill");
+        };
+        assert_ne!(scene, frame);
+        assert_eq!(frame.as_solid(), Some(SHAPE_FILL));
     }
 
     #[test]

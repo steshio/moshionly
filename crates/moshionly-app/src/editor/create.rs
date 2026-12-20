@@ -1070,6 +1070,9 @@ mod tests {
         assert_eq!(node.node_type(), NodeType::Frame);
         assert_eq!(node.name(), "Frame 1");
         assert_eq!(node.parent.as_ref().unwrap(), &NodeId::from("ab"));
+        // It shows on the white scene: a white frame there looks like nothing.
+        let fill = node.data.fill().and_then(|fill| fill.as_solid());
+        assert!(fill.is_some_and(|fill| fill != moshionly_core::Color::WHITE));
         let l = layer(&editor, &id);
         assert_eq!((l.x, l.y, l.width, l.height), (550.0, 150.0, 100.0, 100.0));
         assert_eq!(editor.undo_label().as_deref(), Some("Undo Add frame"));
