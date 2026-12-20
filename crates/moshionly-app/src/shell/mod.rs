@@ -279,6 +279,10 @@ pub struct Shell {
     /// The number key that set an opacity last, and when: a second one
     /// right after it is the second digit of the same percentage.
     opacity_key: Option<(u8, f64)>,
+    /// The panels, the timeline and the tool bar are hidden, so that the
+    /// canvas has the window (⌘\). Not remembered: a window that opens with
+    /// no panels would look broken.
+    interface_hidden: bool,
 }
 
 /// What [`Shell::show`] hands back to the app.
@@ -466,6 +470,7 @@ impl Shell {
             paste_at: None,
             held_off_in_a_copy: Vec::new(),
             opacity_key: None,
+            interface_hidden: false,
         }
     }
 
@@ -684,12 +689,18 @@ impl Shell {
         let theme = Theme::of(ui);
         let c = &theme.color;
         let window = ctx.content_rect();
-        let layout = ShellLayout::arrange(
-            window,
-            &self.settings.panels,
-            &theme.size,
-            self.settings.layout,
-        );
+        // With the interface hidden only the top bar and the canvas are left.
+        let hidden = self.interface_hidden;
+        let layout = if hidden {
+            ShellLayout::bare(window, &theme.size)
+        } else {
+            ShellLayout::arrange(
+                window,
+                &self.settings.panels,
+                &theme.size,
+                self.settings.layout,
+            )
+        };
         let floating = self.settings.layout == LayoutStyle::Floating;
         if floating {
             ui.painter().rect_filled(window, 0.0, c.canvas);
@@ -782,98 +793,109 @@ impl Shell {
             ctx.send_viewport_cmd(ViewportCommand::Maximized(!maximized));
         }
 
-        let reveal = self.reveal_row.take();
-        let layers = paint_side(ui, floating, "layers", layout.left, |ui| {
-            layers_panel::layers_panel(
-                ui,
-                &mut layers_panel::LayersPanel {
-                    editor: &mut self.editor,
-                    tree: &mut self.tree,
-                    query: &mut self.layer_query,
-                    registry: &self.commands,
-                    reveal: reveal.as_ref(),
-                    renaming: &mut self.renaming,
-                    dragging: &mut self.list_drag,
-                    tab: &mut self.layers_tab,
-                    component_drag: &mut self.component_drag,
-                },
-            )
-        });
-        if !floating {
-            edge_line(ui, layout.left, Edge::Right);
-        }
-        requested.extend(layers.commands);
-        if let Some(message) = layers.error {
-            self.toasts.push(Toast::error(message));
-        }
-        if let Some((main, at)) = layers.place {
-            self.end_canvas_drag();
-            self.end_timeline_drag();
-            match at {
-                None => self.place_instance(&main, None),
-                // Let go over the canvas: placed there. Anywhere else, the
-                // drag was taken back.
-                Some(screen) => {
-                    if let Some(canvas) = self.canvas.filter(|canvas| canvas.contains(screen)) {
-                        let world = self.camera.screen_to_world(canvas, screen);
-                        self.place_instance(&main, Some(world));
+        if !hidden {
+            let reveal = self.reveal_row.take();
+            let layers = paint_side(ui, floating, "layers", layout.left, |ui| {
+                layers_panel::layers_panel(
+                    ui,
+                    &mut layers_panel::LayersPanel {
+                        editor: &mut self.editor,
+                        tree: &mut self.tree,
+                        query: &mut self.layer_query,
+                        registry: &self.commands,
+                        reveal: reveal.as_ref(),
+                        renaming: &mut self.renaming,
+                        dragging: &mut self.list_drag,
+                        tab: &mut self.layers_tab,
+                        component_drag: &mut self.component_drag,
+                    },
+                )
+            });
+            if !floating {
+                edge_line(ui, layout.left, Edge::Right);
+            }
+            requested.extend(layers.commands);
+            if let Some(message) = layers.error {
+                self.toasts.push(Toast::error(message));
+            }
+            if let Some((main, at)) = layers.place {
+                self.end_canvas_drag();
+                self.end_timeline_drag();
+                match at {
+                    None => self.place_instance(&main, None),
+                    // Let go over the canvas: placed there. Anywhere else, the
+                    // drag was taken back.
+                    Some(screen) => {
+                        if let Some(canvas) = self.canvas.filter(|canvas| canvas.contains(screen)) {
+                            let world = self.camera.screen_to_world(canvas, screen);
+                            self.place_instance(&main, Some(world));
+                        }
                     }
                 }
             }
-        }
-        if let Some(main) = layers.show {
-            self.show_main(main);
+            if let Some(main) = layers.show {
+                self.show_main(main);
+            }
         }
 
-        let canvas_gesture = self.canvas_gesture();
-        let right = paint_side(ui, floating, "inspector", layout.right, |ui| {
-            self.right_panel(ui, canvas_gesture)
-        });
-        if !floating {
-            edge_line(ui, layout.right, Edge::Left);
-        }
-        let inspected = right.inspected;
-        if let Some(message) = inspected.error {
-            self.toasts.push(Toast::error(message));
-        }
-        if let Some(message) = inspected.info {
-            self.toasts.push(Toast::info(message));
-        }
-        if let Some(family) = &inspected.chose_font
-            && self.settings.remember_font(family)
-        {
-            self.inspector
-                .set_recent_fonts(self.settings.recent_fonts.clone());
-            self.settings_changed = true;
-        }
-        if inspected.replace_image {
-            self.replace_image_dialog();
-        }
-        if let Some(ids) = inspected.replace_media {
-            self.replace_media_dialog(&ids);
-        }
-        requested.extend(inspected.commands);
-        match right.chat {
-            // The chat was drawn. Its close button goes back to the last
-            // Design or Animate tab.
-            Some(chat) => {
-                if chat.close {
-                    self.show_inspector();
-                }
-                // No file chooser could open: the picture's path is typed
-                // instead, as for the editor's own images.
-                if chat.attach_by_path {
-                    self.ask_for_path(files::PathJob::AttachToChat, String::new());
-                }
+        // The right panel is not drawn while the interface is hidden: an
+        // answer the chat is working on goes on.
+        if hidden {
+            self.poll_hidden_chat(&ctx);
+        } else {
+            let canvas_gesture = self.canvas_gesture();
+            let right = paint_side(ui, floating, "inspector", layout.right, |ui| {
+                self.right_panel(ui, canvas_gesture)
+            });
+            if !floating {
+                edge_line(ui, layout.right, Edge::Left);
             }
-            // Not showing: an answer in progress goes on.
-            None => self.poll_hidden_chat(&ctx),
+            let inspected = right.inspected;
+            if let Some(message) = inspected.error {
+                self.toasts.push(Toast::error(message));
+            }
+            if let Some(message) = inspected.info {
+                self.toasts.push(Toast::info(message));
+            }
+            if let Some(family) = &inspected.chose_font
+                && self.settings.remember_font(family)
+            {
+                self.inspector
+                    .set_recent_fonts(self.settings.recent_fonts.clone());
+                self.settings_changed = true;
+            }
+            if inspected.replace_image {
+                self.replace_image_dialog();
+            }
+            if let Some(ids) = inspected.replace_media {
+                self.replace_media_dialog(&ids);
+            }
+            requested.extend(inspected.commands);
+            match right.chat {
+                // The chat was drawn. Its close button goes back to the last
+                // Design or Animate tab.
+                Some(chat) => {
+                    if chat.close {
+                        self.show_inspector();
+                    }
+                    // No file chooser could open: the picture's path is typed
+                    // instead, as for the editor's own images.
+                    if chat.attach_by_path {
+                        self.ask_for_path(files::PathJob::AttachToChat, String::new());
+                    }
+                }
+                // Not showing: an answer in progress goes on.
+                None => self.poll_hidden_chat(&ctx),
+            }
         }
 
         self.advance_playback(&ctx);
-        requested.extend(self.timeline_panel(ui, &layout));
-
-        self.splitters(ui, window, &layout);
+        if hidden {
+            self.timeline_layout = None;
+        } else {
+            requested.extend(self.timeline_panel(ui, &layout));
+            self.splitters(ui, window, &layout);
+        }
 
         // Toasts stack upwards from just above the tool bar, or above the
         // missing fonts notice when that sits there. Messages from the
@@ -1696,6 +1718,17 @@ impl Shell {
                 .to_owned(),
             ),
         );
+        self.commands.set_label(
+            CommandId::ToggleInterface,
+            Some(
+                if self.interface_hidden {
+                    "Show interface"
+                } else {
+                    "Hide interface"
+                }
+                .to_owned(),
+            ),
+        );
         self.commands
             .set_enabled(CommandId::RecoverUnsaved, self.recovery_offers() > 0);
         self.commands.set_enabled(CommandId::Undo, undo.is_some());
@@ -1837,6 +1870,26 @@ impl Shell {
         }
     }
 
+    /// Whether the panels, the timeline and the tool bar are hidden (see
+    /// [`CommandId::ToggleInterface`]).
+    pub fn is_interface_hidden(&self) -> bool {
+        self.interface_hidden
+    }
+
+    /// Hides the panels, the timeline and the tool bar, or brings them
+    /// back. What a panel was in the middle of ends with it: a rename in
+    /// the layers list, a drag of a row, and a value being typed in the
+    /// Design tab, which closes as one undo step.
+    fn toggle_interface(&mut self) {
+        self.interface_hidden = !self.interface_hidden;
+        if self.interface_hidden {
+            self.renaming = None;
+            self.list_drag = None;
+            self.component_drag = None;
+            inspector::finish_edit(&mut self.inspector, &mut self.editor);
+        }
+    }
+
     /// Whether the right panel shows Vibe, the chat, instead of the
     /// inspector. The canvas and the timeline go on behaving as in the
     /// last Design or Animate tab meanwhile.
@@ -1955,6 +2008,7 @@ impl Shell {
             self.end_timeline_drag();
         }
         match id {
+            CommandId::ToggleInterface => self.toggle_interface(),
             CommandId::ToggleChat => {
                 if self.settings.panels.chat_open {
                     self.show_inspector();

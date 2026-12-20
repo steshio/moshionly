@@ -354,6 +354,25 @@ impl ShellLayout {
         }
     }
 
+    /// The window with the interface hidden: the top bar, and the canvas
+    /// over everything under it, all of it clear. The panels and the
+    /// timeline have no room (their rectangles are empty, at the edges
+    /// they are on when shown).
+    pub fn bare(window: Rect, size: &Size) -> Self {
+        let top = size.top_bar.min(window.height());
+        let top_bar = Rect::from_min_max(window.min, pos2(window.right(), window.top() + top));
+        let body = Rect::from_min_max(pos2(window.left(), top_bar.bottom()), window.max);
+        let empty = |at| Rect::from_min_size(at, Vec2::ZERO);
+        Self {
+            top_bar,
+            left: empty(body.left_top()),
+            canvas: body,
+            right: empty(body.right_top()),
+            timeline: empty(body.left_bottom()),
+            clear: body,
+        }
+    }
+
     /// How far each splitter may be dragged in `window`, given the other
     /// panels at their current sizes. A panel can grow until the canvas is
     /// down to [`CANVAS_MIN`] (docked) or the clear part of it is down to
@@ -469,6 +488,24 @@ mod tests {
     /// Whether two rectangles share any area.
     fn overlap(a: Rect, b: Rect) -> bool {
         a.intersect(b).is_positive()
+    }
+
+    #[test]
+    fn with_the_interface_hidden_the_canvas_takes_everything_under_the_top_bar() {
+        let w = window(1440.0, 900.0);
+        let docked = docked(w, &PanelSizes::default());
+        let bare = ShellLayout::bare(w, size());
+        assert_eq!(bare.top_bar, docked.top_bar);
+        let body = Rect::from_min_max(pos2(0.0, bare.top_bar.bottom()), w.max);
+        assert_eq!(bare.canvas, body);
+        assert_eq!(bare.clear, body);
+        for panel in [bare.left, bare.right, bare.timeline] {
+            assert!(!panel.is_positive(), "{panel:?} has no room");
+            assert!(body.contains_rect(panel), "{panel:?} is inside the window");
+        }
+        // Even a window with no room at all gives nothing negative.
+        let tiny = ShellLayout::bare(window(10.0, 10.0), size());
+        assert!(tiny.canvas.width() >= 0.0 && tiny.canvas.height() >= 0.0);
     }
 
     #[test]

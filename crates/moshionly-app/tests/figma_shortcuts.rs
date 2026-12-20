@@ -269,3 +269,110 @@ fn the_number_keys_in_the_animate_tab_set_the_opacity_at_rest() {
     harness.run();
     assert_eq!(card_opacity(&harness), 30.0);
 }
+
+/// Whether anything of the panels, the timeline or the tool bar is drawn.
+fn interface_shown(harness: &Harness<'_, Shell>) -> bool {
+    // The timeline's loop button, the tool bar's Actions tile.
+    let timeline = harness.query_by_label("Loop playback").is_some();
+    let tool_bar = harness.query_by_label("Actions").is_some();
+    assert_eq!(
+        timeline, tool_bar,
+        "the timeline and the tool bar go together"
+    );
+    timeline
+}
+
+#[test]
+fn command_backslash_hides_the_panels_and_the_tool_bar_together_and_brings_them_back() {
+    let mut harness = harness();
+    assert!(interface_shown(&harness));
+    let panels = harness.state().canvas_rect().unwrap();
+    let zoom = harness.state().camera().zoom;
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Backslash);
+    harness.run();
+    assert!(harness.state().is_interface_hidden());
+    assert!(!interface_shown(&harness));
+    // The canvas has the window under the top bar, and keeps its zoom.
+    let hidden = harness.state().canvas_rect().unwrap();
+    assert!(hidden.width() > panels.width() && hidden.height() > panels.height());
+    assert_eq!(hidden.right(), 1440.0);
+    assert_eq!(hidden.bottom(), 900.0);
+    assert_eq!(harness.state().camera().zoom, zoom);
+    // Its name says what it does now.
+    assert_eq!(
+        harness
+            .state_mut()
+            .commands_mut()
+            .label(moshionly_app::commands::CommandId::ToggleInterface),
+        "Show interface"
+    );
+
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Backslash);
+    harness.run();
+    assert!(!harness.state().is_interface_hidden());
+    assert!(interface_shown(&harness));
+    assert_eq!(harness.state().canvas_rect().unwrap(), panels);
+}
+
+#[test]
+fn with_the_interface_hidden_the_keys_and_the_canvas_still_work() {
+    let mut harness = harness();
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Backslash);
+    harness.run();
+    // A tool key picks the tool, a click selects, and the number keys set
+    // the opacity of what is selected.
+    harness.key_press(Key::R);
+    harness.run();
+    assert_eq!(
+        harness.state().tool(),
+        moshionly_app::shell::Tool::Rectangle
+    );
+    harness.key_press(Key::V);
+    harness.run();
+    select_the_card(&mut harness);
+    harness.key_press(Key::Num4);
+    harness.run();
+    assert_eq!(card_opacity(&harness), 40.0);
+    // The Actions panel opens with ⌘P, finds the command by its name, which
+    // says what it does now, and choosing it brings the interface back.
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::P);
+    harness.run();
+    assert!(harness.state_mut().actions_mut().is_open());
+    harness
+        .get_by_label("Search actions…")
+        .type_text("interface");
+    harness.run();
+    harness.get_by_label("Show interface").click();
+    harness.run();
+    assert!(!harness.state().is_interface_hidden());
+    assert!(interface_shown(&harness));
+}
+
+#[test]
+fn hiding_the_interface_ends_a_rename_in_the_layers_list() {
+    let mut harness = harness();
+    select_the_card(&mut harness);
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::R);
+    harness.run();
+    assert!(harness.query_by_label("Layer name").is_some());
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Backslash);
+    harness.run();
+    // The field went with the panel, and Escape deselects as it does with
+    // nothing open.
+    harness.key_press(Key::Escape);
+    harness.run();
+    assert!(harness.state().editor().selection.is_empty());
+}
+
+#[test]
+fn a_rename_brings_the_interface_back_to_show_the_field() {
+    let mut harness = harness();
+    select_the_card(&mut harness);
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Backslash);
+    harness.run();
+    assert!(harness.state().is_interface_hidden());
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::R);
+    harness.run();
+    assert!(!harness.state().is_interface_hidden());
+    assert!(harness.query_by_label("Layer name").is_some());
+}

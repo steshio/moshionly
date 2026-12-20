@@ -268,6 +268,9 @@ commands! {
     LayoutFloating: View, "Layout: floating panels", Some(icons::LAYOUT), None;
     // ⌘P as in Figma; ⌘K, which people know from it too, is an alternate.
     Actions: View, "Actions", Some(icons::COMMAND), cmd(Key::P);
+    // Hides the panels, the timeline and the tool bar; the canvas and the top
+    // bar stay. Its name says which it does now: "Hide interface".
+    ToggleInterface: View, "Show or hide interface", Some(icons::SIDEBAR_SIMPLE), cmd(Key::Backslash);
     SwitchMode: View, "Switch between Design and Animate", Some(icons::SWAP), key(Key::M);
 
     PlayPause: Playback, "Play or pause", Some(icons::PLAY), key(Key::Space);
@@ -1065,6 +1068,16 @@ mod tests {
         for key in [Key::Num0, Key::Num1, Key::Num5, Key::Num9] {
             assert!(typing(&ctx, &mut registry, press(Modifiers::NONE, key)).is_empty());
         }
+        // Hiding the interface is the app's own, so it works from a field:
+        // it is how to get the panels back.
+        assert_eq!(
+            typing(
+                &ctx,
+                &mut registry,
+                press(Modifiers::COMMAND, Key::Backslash)
+            ),
+            [CommandId::ToggleInterface]
+        );
         // ⌘R, ⇧⌘H, ⇧⌘L and ⌥⌘G belong to the text as the other Edit commands do.
         for (modifiers, key) in [
             (Modifiers::COMMAND, Key::R),
@@ -1372,6 +1385,12 @@ mod tests {
             Modifiers::COMMAND | Modifiers::ALT,
             Key::G,
             &[CommandId::FrameSelection],
+        );
+        // Hide or show the interface.
+        expect(
+            Modifiers::COMMAND,
+            Key::Backslash,
+            &[CommandId::ToggleInterface],
         );
         // Group and Ungroup are as they were, and Enter still edits the
         // points of a path.
