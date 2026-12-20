@@ -523,3 +523,43 @@ fn taking_the_fill_off_inside_a_copy_is_a_change_of_that_copy_with_its_own_reset
     assert_eq!(overrides_of(&harness, &copy), json!({}));
     assert!(harness.query_by_label("Reset fill").is_none());
 }
+
+#[test]
+fn deleting_a_layer_of_the_main_that_a_copy_changed_says_so_and_undo_brings_the_change_back() {
+    let mut harness = harness();
+    let copy = card_and_a_copy(&mut harness);
+    go_into(&mut harness, &copy, BAR);
+    harness.get_by_label("Visible").click();
+    harness.run();
+    assert_eq!(
+        overrides_of(&harness, &copy),
+        json!({ "accent": { "hidden": true } })
+    );
+
+    // In the main, the same layer is selected: delete it.
+    press_button(&mut harness, "Go to main");
+    assert_eq!(selection(&harness), [id("accent")]);
+    harness.key_press(Key::Backspace);
+    harness.run();
+    assert!(
+        harness
+            .query_by_label("1 copy had changed what was deleted. Its changes are gone.")
+            .is_some()
+    );
+    assert_eq!(overrides_of(&harness, &copy), json!({}));
+    assert!(
+        harness
+            .state()
+            .editor()
+            .document()
+            .get(&id("accent"))
+            .is_none()
+    );
+
+    // One undo brings back the layer and what the copy had done to it.
+    harness.state_mut().editor_mut().undo().unwrap();
+    assert_eq!(
+        overrides_of(&harness, &copy),
+        json!({ "accent": { "hidden": true } })
+    );
+}

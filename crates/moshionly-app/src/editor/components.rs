@@ -204,6 +204,20 @@ pub fn detach_message(document: &Document, ids: &[NodeId]) -> Option<String> {
     }
 }
 
+/// What deleting `ids` does to what copies changed in the layers that go:
+/// the changes go with the layers. Returns the message that says so, such
+/// as "2 copies had changed what was deleted. Their changes are gone.", or
+/// `None` when no copy changed any of them.
+pub fn overrides_message(document: &Document, ids: &[NodeId]) -> Option<String> {
+    match build::overrides_lost_by_removing(document, ids).len() {
+        0 => None,
+        1 => Some("1 copy had changed what was deleted. Its changes are gone.".to_owned()),
+        copies => Some(format!(
+            "{copies} copies had changed what was deleted. Their changes are gone."
+        )),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use moshionly_core::io;
@@ -339,5 +353,41 @@ mod tests {
             Some("Detached 3 instances of 2 components")
         );
         assert_eq!(detach_message(&doc, &[id("dot"), id("one")]), None);
+    }
+
+    #[test]
+    fn deleting_a_layer_that_copies_changed_says_so() {
+        let mut doc = document();
+        assert_eq!(
+            overrides_message(&doc, &[id("dot")]),
+            None,
+            "nothing changed"
+        );
+        doc.apply(&[
+            Edit::set(
+                "one",
+                "overrides",
+                serde_json::json!({ "dot": { "hidden": true } }),
+            ),
+            Edit::set(
+                "two",
+                "overrides",
+                serde_json::json!({ "dot": { "opacity": 50 } }),
+            ),
+        ])
+        .unwrap();
+        assert_eq!(
+            overrides_message(&doc, &[id("dot")]).as_deref(),
+            Some("2 copies had changed what was deleted. Their changes are gone.")
+        );
+        doc.apply(&[Edit::set("two", "overrides", serde_json::Value::Null)])
+            .unwrap();
+        assert_eq!(
+            overrides_message(&doc, &[id("dot")]).as_deref(),
+            Some("1 copy had changed what was deleted. Its changes are gone.")
+        );
+        // The copy goes too, or the whole main does: nobody is left to tell.
+        assert_eq!(overrides_message(&doc, &[id("dot"), id("one")]), None);
+        assert_eq!(overrides_message(&doc, &[id("card")]), None);
     }
 }

@@ -2110,6 +2110,7 @@ impl Shell {
         }
         let document = std::sync::Arc::clone(self.editor.document());
         let detached = crate::editor::components::detach_message(&document, &ids);
+        let unchanged = crate::editor::components::overrides_message(&document, &ids);
         let edits = match with_emptied_folders(&document, build::remove(&document, &ids)) {
             Ok(edits) => edits,
             Err(error) => {
@@ -2124,7 +2125,7 @@ impl Shell {
         };
         if self.apply_or_toast(summary, &edits) {
             self.editor.selection.clear();
-            if let Some(message) = detached {
+            for message in [detached, unchanged].into_iter().flatten() {
                 self.toasts.push(Toast::info(message));
             }
         }
