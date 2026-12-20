@@ -195,6 +195,12 @@ fn describe_layer(document: &Document, host: &Host, node: &Node, result: &mut Va
 fn describe_component_links(document: &Document, node: &Node, result: &mut Value) {
     if let Some(main) = node.component().and_then(|id| document.get(id)) {
         result["shows_component"] = brief(main);
+        result["overrides_note"] = json!(
+            "This copy can change text, font, fill, stroke, opacity, hidden and an image's source \
+             on layers inside its component without changing the component or other copies: \
+             update it with {\"overrides\":{<id of a layer inside the component>:{...}}}. \
+             What it overrides is in \"overrides\"."
+        );
     }
     if node.node_type() == NodeType::Component {
         let instances = document.instances_of(&node.id);

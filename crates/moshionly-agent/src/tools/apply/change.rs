@@ -96,6 +96,17 @@ fn resizes(document: &Document, edit: &Edit) -> bool {
 pub(super) fn remove(batch: &mut Batch, args: &Args) -> Result<(), ToolError> {
     let ids = batch.targets(args, "the id of the node to remove, or \"ids\" for several")?;
     let before = batch.scratch.len();
+    // Copies that changed a layer that goes forget the change.
+    let forgotten = build::overrides_lost_by_removing(&batch.scratch, &ids);
+    let forgotten: Vec<(String, usize)> = forgotten
+        .iter()
+        .filter_map(|lost| {
+            Some((
+                batch.scratch.get(&lost.instance)?.label(),
+                lost.layers.len(),
+            ))
+        })
+        .collect();
     // The instances of a component that goes are detached first, which
     // adds the groups that take their place.
     let (edits, losses) = build::remove_with_losses(&batch.scratch, &ids);
@@ -111,6 +122,20 @@ pub(super) fn remove(batch: &mut Batch, args: &Args) -> Result<(), ToolError> {
         .filter_map(|(id, lost)| Some((batch.scratch.get(&id)?.label(), lost)))
         .collect();
     batch.commit(edits, Owner::Operation)?;
+    if !forgotten.is_empty() {
+        let names: Vec<String> = forgotten
+            .iter()
+            .map(|(name, layers)| match layers {
+                1 => format!("{name} (1 layer)"),
+                layers => format!("{name} ({layers} layers)"),
+            })
+            .collect();
+        batch.warnings.push(format!(
+            "A removed layer was changed in copies of its component (overrides), which no longer \
+             have anything to change there: {}.",
+            names.join(", ")
+        ));
+    }
     // A detached instance is counted as detached, not as removed.
     batch.removed += (before + added)
         .saturating_sub(batch.scratch.len())
