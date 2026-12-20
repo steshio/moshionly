@@ -1,8 +1,9 @@
 //! The keys that match Figma's, used the way a person uses them on the demo
 //! project: hide, lock, rename and frame the selected layer, set its opacity
-//! with the number keys, hide the interface, open the list of shortcuts, and
-//! turn snapping off with ⌘ while dragging. The table of keys itself is
-//! checked in `commands/mod.rs`; this is that they do what they say.
+//! with the number keys, hide the interface and open the list of shortcuts.
+//! The table of keys itself is checked in `commands/mod.rs`, and ⌘ turning
+//! snapping off while dragging in `editor/drag.rs`; this is that the keys
+//! do what they say.
 
 use egui::{Key, Modifiers, vec2};
 use egui_kittest::{
