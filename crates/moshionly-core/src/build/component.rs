@@ -592,8 +592,16 @@ pub(super) fn forget_overrides_moving(
     id: &NodeId,
     parent: &NodeId,
 ) -> Vec<Edit> {
-    let main = |id: &NodeId| document.enclosing_component(id).map(|main| main.id.clone());
-    if main(id).is_none() || main(id) == main(parent) {
+    // The place a layer lands in is in the component when it is the
+    // component itself (a layer at the top of the main) or anything inside.
+    let Some(from) = document.enclosing_component(id).map(|main| &main.id) else {
+        return Vec::new();
+    };
+    let into = match document.get(parent) {
+        Some(node) if node.node_type() == NodeType::Component => Some(&node.id),
+        _ => document.enclosing_component(parent).map(|main| &main.id),
+    };
+    if into == Some(from) {
         return Vec::new();
     }
     overrides_lost_by_removing(document, std::slice::from_ref(id))

@@ -625,6 +625,59 @@ fn moving_a_layer_inside_the_main_keeps_the_overrides_on_it() {
 }
 
 #[test]
+fn putting_a_top_level_layer_of_the_main_before_or_after_another_keeps_the_overrides() {
+    let document = changed();
+    for place in [
+        Place::Before(id("pic")),
+        Place::After(id("box")),
+        Place::First,
+    ] {
+        let edits = move_node(&document, &id("label"), &id("card"), &place, true).unwrap();
+        let result = applied(&document, &edits);
+        assert_eq!(
+            overrides_of(&result, "one"),
+            overrides_of(&document, "one"),
+            "{place:?}"
+        );
+        assert!(result.stale_overrides().is_empty());
+    }
+}
+
+#[test]
+fn moving_a_layer_out_of_a_frame_to_the_top_of_the_main_keeps_the_overrides_on_it() {
+    let mut document = changed();
+    document
+        .apply(&[Edit::set(
+            "two",
+            "overrides",
+            json!({ "dot": { "fill": "#FFFF00" }, "box": { "opacity": 40 } }),
+        )])
+        .unwrap();
+    let edits = move_node(&document, &id("dot"), &id("card"), &Place::Last, true).unwrap();
+    let result = applied(&document, &edits);
+    assert_eq!(overrides_of(&result, "two"), overrides_of(&document, "two"));
+    assert_eq!(overrides_of(&result, "one"), overrides_of(&document, "one"));
+    assert!(result.stale_overrides().is_empty());
+}
+
+#[test]
+fn moving_a_layer_from_the_top_of_the_main_into_a_frame_of_another_main_takes_the_overrides_off() {
+    let mut document = nested();
+    document
+        .apply(&[Edit::set(
+            "two",
+            "overrides",
+            json!({ "pic": { "source": "other.png" } }),
+        )])
+        .unwrap();
+    // The badge is another main: the picture leaves the card for good.
+    let edits = move_node(&document, &id("pic"), &id("badge"), &Place::Last, true).unwrap();
+    let result = applied(&document, &edits);
+    assert!(!overrides_of(&result, "two").contains_key(&id("pic")));
+    assert!(result.stale_overrides().is_empty());
+}
+
+#[test]
 fn dissolving_a_frame_takes_the_overrides_on_the_frame_but_not_on_what_was_in_it() {
     let mut document = changed();
     document
