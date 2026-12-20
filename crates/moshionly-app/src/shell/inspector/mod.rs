@@ -15,6 +15,7 @@ mod design;
 mod easing;
 mod gradient;
 mod media;
+mod overrides;
 mod text;
 mod values;
 
@@ -316,6 +317,9 @@ pub(super) struct Bind<'a> {
     out: &'a mut InspectorOutput,
     /// Which commands can run, for the buttons that ask for one.
     commands: &'a CommandRegistry,
+    /// What the copy of a component gone into changes on the selected
+    /// layers, for the dots that mark it; empty outside a copy.
+    marks: overrides::Marks,
 }
 
 impl Bind<'_> {
@@ -588,7 +592,14 @@ pub(super) fn inspector(
 
     let document = Arc::clone(editor.document());
     let ids = editor.selection.ids().to_vec();
-    let Some(first) = ids.first().and_then(|id| document.get(id)) else {
+    // Inside a copy of a component, the layers are the main's with what the
+    // copy changes on them laid over.
+    let inside = editor.inside_copy();
+    let first = match &inside {
+        Some(inside) => inside.layers.first(),
+        None => ids.first().and_then(|id| document.get(id)),
+    };
+    let Some(first) = first else {
         // Sound belongs to no layer: selected on its own, it shows here.
         let sound_only = state.tab == InspectorTab::Animate
             && !editor.actions().is_empty()
@@ -607,6 +618,7 @@ pub(super) fn inspector(
                         state,
                         out: &mut out,
                         commands,
+                        marks: overrides::Marks::default(),
                     };
                     media::sound_only(ui, &mut bind);
                     divider(ui);
@@ -647,11 +659,25 @@ pub(super) fn inspector(
                 state,
                 out: &mut out,
                 commands,
+                marks: inside
+                    .as_ref()
+                    .map(overrides::Marks::of)
+                    .unwrap_or_default(),
             };
-            let inspected = Inspected::new(&document, &ids);
-            match bind.state.tab {
-                InspectorTab::Design => design::design_tab(ui, &mut bind, &inspected),
-                InspectorTab::Animate => animate::animate_tab(ui, &mut bind, &inspected),
+            let inspected = match &inside {
+                Some(inside) => Inspected::of(&inside.layers),
+                None => Inspected::new(&document, &ids),
+            };
+            match (bind.state.tab, &inside) {
+                (InspectorTab::Design, Some(inside)) => {
+                    overrides::banner(ui, &mut bind, inside);
+                    overrides::design_tab(ui, &mut bind, &inspected);
+                }
+                (InspectorTab::Design, None) => design::design_tab(ui, &mut bind, &inspected),
+                (InspectorTab::Animate, Some(inside)) => {
+                    overrides::animate_tab(ui, &mut bind, inside);
+                }
+                (InspectorTab::Animate, None) => animate::animate_tab(ui, &mut bind, &inspected),
             }
             divider(ui);
             ui.add_space(theme.space.xl);
@@ -790,6 +816,7 @@ mod tests {
             state: &mut state,
             out: &mut out,
             commands: &CommandRegistry::new(),
+            marks: overrides::Marks::default(),
         }
         .preview_font(&[text_id], "Lora");
         (editor, state)
@@ -838,6 +865,7 @@ mod tests {
             state: &mut state,
             out: &mut out,
             commands: &CommandRegistry::new(),
+            marks: overrides::Marks::default(),
         }
         .preview_font(std::slice::from_ref(&text_id), "Lora");
         end_stale_edit(&mut state, &mut editor, false);

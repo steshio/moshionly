@@ -59,6 +59,14 @@ impl<'a> Inspected<'a> {
         }
     }
 
+    /// These nodes, which are not in the document as they are: layers of
+    /// a component with what a copy changes on them laid over.
+    pub fn of(nodes: &'a [Node]) -> Self {
+        Self {
+            nodes: nodes.iter().collect(),
+        }
+    }
+
     /// The nodes.
     pub fn nodes(&self) -> &[&'a Node] {
         &self.nodes

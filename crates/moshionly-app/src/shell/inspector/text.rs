@@ -1,16 +1,19 @@
 //! The Design tab's sections for text and images.
 
 use egui::{RichText, Ui};
-use moshionly_core::model::{AutoSize, ImageFit, TextAlign, TextCase};
+use moshionly_core::model::{AutoSize, ImageFit, OverrideProperty, TextAlign, TextCase};
 use moshionly_core::{NodeType, io};
 use serde_json::{Value, json};
 
-use super::{Bind, PickerSeen, numeric};
+use super::{
+    Bind, PickerSeen, numeric,
+    overrides::{Typed, content_field},
+};
 use crate::{
     editor::{
         assets::is_data_uri,
         fonts::{self, weight_name},
-        inspect::{Inspected, image_of, set_all, text_of, tidy},
+        inspect::{Inspected, Shared, image_of, set_all, text_of, tidy},
     },
     theme::{Theme, icons},
     widgets::{
@@ -62,6 +65,8 @@ enum TextChange {
     Align(TextAlign),
     Case(TextCase),
     Sizing(AutoSize),
+    /// The words were typed into the field (inside a copy of a component).
+    Content(Typed),
 }
 
 /// Font, size, spacing, alignment and case of the selected text.
@@ -82,6 +87,11 @@ pub(super) fn text_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspect
     let align = inspected.read(|node| text_of(node).map(|t| t.align));
     let case = inspected.read(|node| text_of(node).map(|t| t.case));
     let sizing = inspected.read(|node| text_of(node).map(|t| t.auto_size));
+    // Inside a copy of a component the words are typed in the panel, and
+    // the box is the main's: no Resizing.
+    let inside = bind.marks.is_inside();
+    let content = inspected.read(|node| text_of(node).map(|t| t.content.clone()));
+    let marks = &bind.marks;
 
     // The families the renderer can draw, looked up once.
     if bind.state.families.is_empty() {
@@ -127,44 +137,61 @@ pub(super) fn text_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspect
         &mut open,
         |_| {},
         |ui| {
-            control_row(ui, |ui| {
-                let lists = FontLists {
-                    installed: &installed,
-                    recent: recent_fonts,
-                    in_project: &project,
-                };
-                let picked = FontPicker::new("Font", current_family, lists)
-                    .icon(icons::TEXT_AA)
-                    .mixed(family.as_ref().is_some_and(|f| f.is_mixed()))
-                    .samples(samples, &library)
-                    .show(ui);
-                picker = Some(PickerSeen {
-                    frame: ui.ctx().cumulative_frame_nr(),
-                    field: picked.response.rect,
-                    panel: picked.panel,
+            // The words, when one text layer is selected inside a copy: the
+            // canvas does not type into a copy.
+            let theme = Theme::of(ui);
+            if inside && let Some(Shared::Same(words)) = &content {
+                marks.mark(ui, &[OverrideProperty::Content], |ui| {
+                    ui.add_space(theme.space.xs);
+                    let typed = content_field(ui, words, "Text");
+                    ui.add_space(theme.space.sm);
+                    changes.push(TextChange::Content(typed));
                 });
-                if let Some(name) = picked.preview {
-                    changes.push(TextChange::FontPreview(name));
-                }
-                if let Some(name) = picked.chosen {
-                    changes.push(TextChange::FontChosen(name));
-                } else if picked.cancelled {
-                    changes.push(TextChange::FontCancelled);
-                }
+            }
+            marks.mark(ui, &[OverrideProperty::Font], |ui| {
+                control_row(ui, |ui| {
+                    let lists = FontLists {
+                        installed: &installed,
+                        recent: recent_fonts,
+                        in_project: &project,
+                    };
+                    let picked = FontPicker::new("Font", current_family, lists)
+                        .icon(icons::TEXT_AA)
+                        .mixed(family.as_ref().is_some_and(|f| f.is_mixed()))
+                        .samples(samples, &library)
+                        .show(ui);
+                    picker = Some(PickerSeen {
+                        frame: ui.ctx().cumulative_frame_nr(),
+                        field: picked.response.rect,
+                        panel: picked.panel,
+                    });
+                    if let Some(name) = picked.preview {
+                        changes.push(TextChange::FontPreview(name));
+                    }
+                    if let Some(name) = picked.chosen {
+                        changes.push(TextChange::FontChosen(name));
+                    } else if picked.cancelled {
+                        changes.push(TextChange::FontCancelled);
+                    }
+                });
             });
             let mut weighed = false;
             let mut sized = None;
             // Weight gets the whole row: "Semibold · 600" does not fit in half of it.
-            control_row(ui, |ui| {
-                weighed = Dropdown::new(&mut weight_value, "Weight", &weight_options)
-                    .mixed(weight.as_ref().is_some_and(|w| w.is_mixed()))
-                    .show(ui)
-                    .changed();
+            marks.mark(ui, &[OverrideProperty::Font], |ui| {
+                control_row(ui, |ui| {
+                    weighed = Dropdown::new(&mut weight_value, "Weight", &weight_options)
+                        .mixed(weight.as_ref().is_some_and(|w| w.is_mixed()))
+                        .show(ui)
+                        .changed();
+                });
             });
-            control_row(ui, |ui| {
-                sized = Some(numeric(ui, &size, "Font size", |f| {
-                    f.icon(icons::TEXT_T).silent_unit("px").range(1.0..=4096.0)
-                }));
+            marks.mark(ui, &[OverrideProperty::FontSize], |ui| {
+                control_row(ui, |ui| {
+                    sized = Some(numeric(ui, &size, "Font size", |f| {
+                        f.icon(icons::TEXT_T).silent_unit("px").range(1.0..=4096.0)
+                    }));
+                });
             });
             if weighed {
                 changes.push(TextChange::Weight(weight_value));
@@ -178,21 +205,30 @@ pub(super) fn text_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspect
                 ));
             }
             let (mut first, mut second) = (None, None);
-            control_row(ui, |ui| {
-                pair(
-                    ui,
-                    |ui| {
-                        first = Some(numeric(ui, &line, "Line height", |f| {
-                            f.icon(icons::ROWS).unit("%").range(1.0..=1000.0)
-                        }));
-                    },
-                    |ui| {
-                        second = Some(numeric(ui, &spacing, "Letter spacing", |f| {
-                            f.icon(icons::ARROWS_HORIZONTAL).unit("%").step(0.5)
-                        }));
-                    },
-                );
-            });
+            marks.mark(
+                ui,
+                &[
+                    OverrideProperty::LineHeight,
+                    OverrideProperty::LetterSpacing,
+                ],
+                |ui| {
+                    control_row(ui, |ui| {
+                        pair(
+                            ui,
+                            |ui| {
+                                first = Some(numeric(ui, &line, "Line height", |f| {
+                                    f.icon(icons::ROWS).unit("%").range(1.0..=1000.0)
+                                }));
+                            },
+                            |ui| {
+                                second = Some(numeric(ui, &spacing, "Letter spacing", |f| {
+                                    f.icon(icons::ARROWS_HORIZONTAL).unit("%").step(0.5)
+                                }));
+                            },
+                        );
+                    });
+                },
+            );
             if let Some((response, value)) = first {
                 changes.push(TextChange::Number(
                     response,
@@ -209,30 +245,36 @@ pub(super) fn text_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspect
                     value,
                 ));
             }
-            control_row(ui, |ui| {
-                let mixed = align.as_ref().is_some_and(|a| a.is_mixed());
-                if segmented_mixed(ui, &mut align_value, &ALIGNS, mixed).changed() {
-                    changes.push(TextChange::Align(align_value));
-                }
+            marks.mark(ui, &[OverrideProperty::Alignment], |ui| {
+                control_row(ui, |ui| {
+                    let mixed = align.as_ref().is_some_and(|a| a.is_mixed());
+                    if segmented_mixed(ui, &mut align_value, &ALIGNS, mixed).changed() {
+                        changes.push(TextChange::Align(align_value));
+                    }
+                });
             });
-            property_row(ui, "Case", |ui| {
-                if Dropdown::new(&mut case_value, "Letter case", &CASES)
-                    .mixed(case.as_ref().is_some_and(|c| c.is_mixed()))
-                    .show(ui)
-                    .changed()
-                {
-                    changes.push(TextChange::Case(case_value));
-                }
+            marks.mark(ui, &[OverrideProperty::Case], |ui| {
+                property_row(ui, "Case", |ui| {
+                    if Dropdown::new(&mut case_value, "Letter case", &CASES)
+                        .mixed(case.as_ref().is_some_and(|c| c.is_mixed()))
+                        .show(ui)
+                        .changed()
+                    {
+                        changes.push(TextChange::Case(case_value));
+                    }
+                });
             });
-            property_row(ui, "Resizing", |ui| {
-                if Dropdown::new(&mut sizing_value, "Text resizing", &SIZING)
-                    .mixed(sizing.as_ref().is_some_and(|s| s.is_mixed()))
-                    .show(ui)
-                    .changed()
-                {
-                    changes.push(TextChange::Sizing(sizing_value));
-                }
-            });
+            if !inside {
+                property_row(ui, "Resizing", |ui| {
+                    if Dropdown::new(&mut sizing_value, "Text resizing", &SIZING)
+                        .mixed(sizing.as_ref().is_some_and(|s| s.is_mixed()))
+                        .show(ui)
+                        .changed()
+                    {
+                        changes.push(TextChange::Sizing(sizing_value));
+                    }
+                });
+            }
         },
     );
     bind.state.open.text = open;
@@ -260,6 +302,11 @@ pub(super) fn text_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspect
             }
             TextChange::Case(case) => {
                 bind.apply("Change case", &set_all(&ids, "case", value_of(&case)));
+            }
+            TextChange::Content(typed) => {
+                bind.continuous(typed.changed, typed.finished, "Change text", || {
+                    set_all(&ids, "content", typed.text.clone())
+                });
             }
             TextChange::Sizing(sizing) => {
                 // Text that hugged its words keeps the box it was drawn in.
@@ -292,6 +339,10 @@ pub(super) fn image_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspec
     let mut fitted = false;
     let mut replace = false;
     let mut open = bind.state.open.image;
+    // Inside a copy of a component only the picture is the copy's: how it
+    // fills its box is the main's.
+    let inside = bind.marks.is_inside();
+    let marks = &bind.marks;
     section(
         ui,
         "Image",
@@ -299,20 +350,24 @@ pub(super) fn image_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspec
         |_| {},
         |ui| {
             let theme = Theme::of(ui);
-            property_row(ui, "Source", |ui| {
-                ui.label(
-                    RichText::new(&shown)
-                        .font(theme.body())
-                        .color(theme.color.text_secondary),
-                )
-                .on_hover_text(about);
+            marks.mark(ui, &[OverrideProperty::Image], |ui| {
+                property_row(ui, "Source", |ui| {
+                    ui.label(
+                        RichText::new(&shown)
+                            .font(theme.body())
+                            .color(theme.color.text_secondary),
+                    )
+                    .on_hover_text(about);
+                });
             });
-            property_row(ui, "Fill", |ui| {
-                fitted = Dropdown::new(&mut fit_value, "Image fill", &FITS)
-                    .mixed(fit.is_mixed())
-                    .show(ui)
-                    .changed();
-            });
+            if !inside {
+                property_row(ui, "Fill", |ui| {
+                    fitted = Dropdown::new(&mut fit_value, "Image fill", &FITS)
+                        .mixed(fit.is_mixed())
+                        .show(ui)
+                        .changed();
+                });
+            }
             control_row(ui, |ui| {
                 replace = ui
                     .add(

@@ -214,6 +214,8 @@ commands! {
     InsertInstance: Edit, "Insert instance", Some(icons::DIAMOND), None;
     GoToMainComponent: Edit, "Go to main component", Some(icons::ARROW_SQUARE_OUT), None;
     DetachInstance: Edit, "Detach instance", Some(icons::LINK_SIMPLE_BREAK), cmd_alt(Key::B);
+    // On a copy, takes off what it changes in its main's layers; inside a copy, off the selected layers.
+    ResetChanges: Edit, "Reset changes", Some(icons::ARROW_COUNTER_CLOCKWISE), None;
     // Enter, as Escape is Deselect: on the one selected path it goes in to the
     // points, and Enter or Escape comes out. Its name says which it does now.
     EditPoints: Edit, "Edit points", Some(icons::BEZIER_CURVE), key(Key::Enter);

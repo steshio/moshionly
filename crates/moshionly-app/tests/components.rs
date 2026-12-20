@@ -166,8 +166,10 @@ fn a_component_is_made_placed_edited_and_detached() {
     assert_eq!(frame(&harness, &instance), (880.0, 340.0, 600.0, 400.0));
 
     // On the canvas it is one layer: a click anywhere on it, on the copy
-    // of the accent bar too, selects the instance, and a double click does
-    // not go into it. (Its right part hangs off the artboard.)
+    // of the accent bar too, selects the instance, and a double click on
+    // what the main draws itself (its white card) does not go into it.
+    // (Its right part hangs off the artboard. Going into a copy is tried in
+    // `overrides.rs`.)
     harness.key_press(Key::Escape);
     harness.run();
     assert!(selection(&harness).is_empty());

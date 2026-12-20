@@ -58,6 +58,14 @@ pub(super) fn main_summary(instances: usize) -> String {
     }
 }
 
+/// "1 property is", "3 properties are": how much a copy changes.
+fn changed_count(count: usize) -> String {
+    match count {
+        1 => "1 property is".to_owned(),
+        count => format!("{count} properties are"),
+    }
+}
+
 /// A line of quiet, wrapping text under the controls.
 pub(super) fn note(ui: &mut Ui, text: &str) {
     let theme = Theme::of(ui);
@@ -91,9 +99,11 @@ fn instance_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspected<'_>)
     let main = main_label(&document, &mains);
     // The same rule as the Go to main component command's.
     let can_go = shown_main(&document, &ids).is_some();
+    // What the copies change in the layers of their main.
+    let changes = bind.editor.changes_in_selection();
     let mut open = bind.state.open.component;
     let mut changed = None;
-    let (mut go, mut detach) = (false, false);
+    let (mut go, mut detach, mut reset) = (false, false, false);
     section(
         ui,
         "Component",
@@ -139,9 +149,33 @@ fn instance_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspected<'_>)
                     )
                     .clicked();
             });
+            // Only a copy that changes something has something to reset.
+            if changes > 0 {
+                note(
+                    ui,
+                    &format!(
+                        "{} changed from the main component. Double-click the copy \
+                         to see which.",
+                        changed_count(changes)
+                    ),
+                );
+                control_row(ui, |ui| {
+                    reset = ui
+                        .add(
+                            TextButton::new("Reset all changes")
+                                .kind(ButtonKind::Quiet)
+                                .icon(icons::ARROW_COUNTER_CLOCKWISE)
+                                .tooltip("Make this copy follow the main component again"),
+                        )
+                        .clicked();
+                });
+            }
         },
     );
     bind.state.open.component = open;
+    if reset {
+        bind.out.commands.push(CommandId::ResetChanges);
+    }
     if let Some((response, value)) = changed {
         bind.field(&response, "Change time offset", || {
             set_all(&ids, "time_offset", tidy(value))
@@ -213,6 +247,12 @@ mod tests {
         assert_eq!(main_summary(0), "Main component · 0 instances");
         assert_eq!(main_summary(1), "Main component · 1 instance");
         assert_eq!(main_summary(3), "Main component · 3 instances");
+    }
+
+    #[test]
+    fn a_copy_says_how_much_it_changes() {
+        assert_eq!(changed_count(1), "1 property is");
+        assert_eq!(changed_count(3), "3 properties are");
     }
 
     #[test]

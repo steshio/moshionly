@@ -105,6 +105,7 @@ const LAYERS: &[Entry] = &[
     Command(CommandId::CreateComponent),
     Command(CommandId::GoToMainComponent),
     Command(CommandId::DetachInstance),
+    Command(CommandId::ResetChanges),
     Separator,
     Command(CommandId::RenameLayer),
 ];

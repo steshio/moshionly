@@ -350,6 +350,9 @@ impl Editor {
         if self.animating {
             return Err("Switch to the Design tab to edit points.");
         }
+        if self.selection.inside().is_some() {
+            return Err("Go to the main component to edit its points.");
+        }
         let Some(id) = self.selection.single() else {
             return Err("Select one path to edit its points.");
         };
