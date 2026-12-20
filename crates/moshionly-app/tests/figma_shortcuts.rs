@@ -358,6 +358,43 @@ fn with_the_interface_hidden_the_keys_and_the_canvas_still_work() {
 }
 
 #[test]
+fn with_the_interface_hidden_delete_takes_the_layer_not_the_hidden_actions() {
+    let mut harness = harness();
+    select_the_card(&mut harness);
+    harness
+        .state_mut()
+        .editor_mut()
+        .set_actions([id("cardfade")]);
+    harness.state_mut().inspector_mut().tab = moshionly_app::shell::InspectorTab::Animate;
+    harness.run();
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Backslash);
+    harness.run();
+    assert!(harness.state().is_interface_hidden());
+    harness.key_press(Key::Backspace);
+    harness.run();
+    let document = harness.state().editor().document().clone();
+    assert!(document.get(&id("card")).is_none());
+    assert_eq!(undo_label(&harness).as_deref(), Some("Undo Delete layer"));
+
+    // With the interface back, the same key takes the action instead.
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    harness.run();
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Backslash);
+    harness.run();
+    harness.state_mut().editor_mut().selection.set([id("card")]);
+    harness
+        .state_mut()
+        .editor_mut()
+        .set_actions([id("cardfade")]);
+    harness.run();
+    harness.key_press(Key::Backspace);
+    harness.run();
+    let document = harness.state().editor().document().clone();
+    assert!(document.get(&id("card")).is_some());
+    assert!(document.get(&id("cardfade")).is_none());
+}
+
+#[test]
 fn hiding_the_interface_ends_a_rename_in_the_layers_list() {
     let mut harness = harness();
     select_the_card(&mut harness);

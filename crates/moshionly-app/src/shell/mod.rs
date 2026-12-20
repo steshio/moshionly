@@ -1999,9 +1999,12 @@ impl Shell {
 
     /// Whether Delete, Duplicate, Group and Ungroup work on the selected
     /// actions rather than the selected layers: when actions are selected
-    /// and the Animate tab, which shows them, is showing.
+    /// and the Animate tab, which shows them, is showing (not with the
+    /// interface hidden: the timeline is not there to show them).
     fn on_actions(&self) -> bool {
-        self.inspector.tab == InspectorTab::Animate && !self.editor.actions().is_empty()
+        self.inspector.tab == InspectorTab::Animate
+            && !self.interface_hidden
+            && !self.editor.actions().is_empty()
     }
 
     /// Whether Copy and Cut take the selected actions rather than the
