@@ -424,7 +424,7 @@ impl Bind<'_> {
         if edits.is_empty() {
             return;
         }
-        if let Err(error) = self.editor.apply(summary, edits) {
+        if let Err(error) = self.editor.apply_in_copy(summary, edits) {
             self.out.error = Some(error.problem.message);
         }
     }

@@ -5,7 +5,7 @@
 //! the selected layers are the main's, and the copy shows them with its
 //! overrides laid over them. The inspector reads them that way
 //! ([`Editor::inside_copy`]), edits to them are made to the copy's
-//! overrides (see [`Editor::apply`]), and a change comes off with a reset:
+//! overrides (see [`Editor::apply_in_copy`]), and a change comes off with a reset:
 //! of one property, of the selected layers, or of the whole copy.
 
 use moshionly_core::build::{self, Reset, layer_as_shown};
@@ -200,7 +200,7 @@ mod tests {
         let mut editor = editor_with_a_copy();
         editor.selection.select_inside(id("copy"), [id("title")]);
         editor
-            .apply(
+            .apply_in_copy(
                 "Change text",
                 &[
                     Edit::set("title", "content", "Sell"),
@@ -323,19 +323,79 @@ mod tests {
     fn a_copy_cannot_add_or_remove_the_layers_of_its_main() {
         let mut editor = changed_copy();
         let before = editor.document().clone();
-        let error = editor.apply("Delete", &[Edit::remove("bar")]).unwrap_err();
+        let error = editor
+            .apply_in_copy("Delete", &[Edit::remove("bar")])
+            .unwrap_err();
         assert!(error.problem.message.contains("main component"));
         assert_eq!(editor.document(), &before, "nothing changed");
         // Nor can it change the size or position of one.
         let error = editor
-            .apply("Move", &[Edit::set("title", "x", 40.0)])
+            .apply_in_copy("Move", &[Edit::set("title", "x", 40.0)])
             .unwrap_err();
         assert!(error.problem.message.contains("main component"));
         assert_eq!(editor.document(), &before);
         // The copy's own place is its own to change, even when it is gone
         // into.
         editor
-            .apply("Move", &[Edit::set("copy", "x", 520.0)])
+            .apply_in_copy("Move", &[Edit::set("copy", "x", 520.0)])
             .unwrap();
+    }
+
+    #[test]
+    fn what_is_not_asked_for_the_copy_changes_the_main_even_while_a_copy_is_gone_into() {
+        let mut editor = editor_with_a_copy();
+        editor
+            .selection
+            .select_inside(id("copy"), [id("title"), id("bar")]);
+        // The Layers panel's eye, Replace fonts and Save as apply plainly.
+        editor
+            .apply(
+                "Hide",
+                &[
+                    Edit::set("bar", "hidden", true),
+                    Edit::set("title", "font_size", 30.0),
+                ],
+            )
+            .unwrap();
+        let bar = editor.document().get(&id("bar")).unwrap();
+        assert!(bar.layer().unwrap().hidden, "the main's bar is hidden");
+        assert_eq!(
+            overrides(&editor),
+            json!({}),
+            "the copy keeps following the main"
+        );
+        // The same edit made for the copy is the copy's.
+        editor
+            .apply_in_copy("Show", &[Edit::set("bar", "hidden", false)])
+            .unwrap();
+        assert!(
+            editor
+                .document()
+                .get(&id("bar"))
+                .unwrap()
+                .layer()
+                .unwrap()
+                .hidden
+        );
+        assert_eq!(overrides(&editor), json!({ "bar": { "hidden": false } }));
+    }
+
+    #[test]
+    fn with_no_copy_gone_into_the_two_ways_of_applying_are_one() {
+        let mut editor = editor_with_a_copy();
+        editor.selection.select(id("bar"));
+        editor
+            .apply_in_copy("Hide", &[Edit::set("bar", "hidden", true)])
+            .unwrap();
+        assert!(
+            editor
+                .document()
+                .get(&id("bar"))
+                .unwrap()
+                .layer()
+                .unwrap()
+                .hidden
+        );
+        assert!(!editor.apply_in_copy("Nothing", &[]).unwrap());
     }
 }

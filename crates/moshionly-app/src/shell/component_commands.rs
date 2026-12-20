@@ -458,7 +458,7 @@ mod tests {
 
         // Once something is, resetting is on.
         editor
-            .apply("Hide", &[moshionly_core::Edit::set("dot", "hidden", true)])
+            .apply_in_copy("Hide", &[moshionly_core::Edit::set("dot", "hidden", true)])
             .unwrap();
         disable_inside_a_copy(&mut registry, &editor);
         assert!(registry.is_enabled(CommandId::ResetChanges));

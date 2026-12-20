@@ -367,20 +367,33 @@ impl Editor {
     /// Applies a batch of edits as one undo step made by the person, and
     /// catches up. Returns whether anything changed.
     ///
-    /// While a copy of a component is gone into (see
-    /// [`Selection::inside`]), changes to the layers of its main are made
-    /// to that copy only: they become its overrides (see
-    /// [`through_copy`](Self::through_copy)).
+    /// The edits are made as they are, also while a copy of a component is
+    /// gone into (see [`Selection::inside`]): a change to a layer of the
+    /// main changes the main. What is meant for the copy only goes through
+    /// [`apply_in_copy`](Self::apply_in_copy).
     pub fn apply(&mut self, summary: &str, edits: &[Edit]) -> Result<bool, EditError> {
         if edits.is_empty() {
             return Ok(false);
         }
-        let through = self.through_copy(summary, edits)?;
-        let changed = self
-            .session
-            .apply(Origin::User, summary, through.as_ref())?;
+        let changed = self.session.apply(Origin::User, summary, edits)?;
         self.sync();
         Ok(changed)
+    }
+
+    /// [`apply`](Self::apply) for what the person changes on the layers
+    /// they have selected: the Design panel's fields, and Replace image.
+    ///
+    /// While a copy of a component is gone into (see
+    /// [`Selection::inside`]), changes to the layers of its main are made
+    /// to that copy only: they become its overrides (see
+    /// [`through_copy`](Self::through_copy)). With no copy gone into it is
+    /// `apply`.
+    pub fn apply_in_copy(&mut self, summary: &str, edits: &[Edit]) -> Result<bool, EditError> {
+        if edits.is_empty() {
+            return Ok(false);
+        }
+        let through = self.through_copy(summary, edits)?;
+        self.apply(summary, through.as_ref())
     }
 
     /// `edits`, with the changes to layers inside the main component of

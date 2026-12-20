@@ -576,7 +576,7 @@ impl Editor {
             .iter()
             .map(|id| Edit::set(id.clone(), "source", source.clone()))
             .collect();
-        self.apply("Replace image", &edits)
+        self.apply_in_copy("Replace image", &edits)
             .map(|_| ())
             .map_err(|error| error.problem.message)
     }

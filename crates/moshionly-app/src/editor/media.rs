@@ -268,7 +268,7 @@ impl Editor {
         } else {
             "Replace sound"
         };
-        self.apply(summary, &edits)
+        self.apply_in_copy(summary, &edits)
             .map(drop)
             .map_err(|error| error.problem.message)
     }

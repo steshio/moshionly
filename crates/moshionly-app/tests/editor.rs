@@ -2291,6 +2291,56 @@ fn an_image_beside_the_old_project_goes_into_assets_too() {
     let _ = std::fs::remove_dir_all(&folder);
 }
 
+/// A project in `folder` with a component `card` that shows `photo.png`
+/// (beside the project file, which is there too) in its image layer `pic`,
+/// and a copy of it, `copy`.
+fn project_with_a_card_and_a_copy(folder: &std::path::Path) -> std::path::PathBuf {
+    std::fs::create_dir_all(folder).unwrap();
+    std::fs::write(folder.join("photo.png"), png()).unwrap();
+    std::fs::write(folder.join("other.png"), png()).unwrap();
+    let file = folder.join("project.moshi");
+    std::fs::write(
+        &file,
+        r#"{"format":"moshionly","version":6,"name":"Cards","nodes":[
+        {"id":"scene","parent":null,"index":"a0","type":"artboard","width":1080,"height":1080},
+        {"id":"card","parent":"scene","index":"a0","type":"component","width":200,"height":100},
+        {"id":"pic","parent":"card","index":"a0","type":"image","width":200,"height":100,"source":"photo.png"},
+        {"id":"copy","parent":"scene","index":"a1","type":"instance","component":"card","x":300,"width":200,"height":100}
+        ]}"#,
+    )
+    .unwrap();
+    file
+}
+
+#[test]
+fn saving_as_while_gone_into_a_copy_points_the_main_at_its_images_not_the_copy() {
+    let folder = scratch("save-as-inside-a-copy");
+    let _ = std::fs::remove_dir_all(&folder);
+    let original = project_with_a_card_and_a_copy(&folder.join("a"));
+    let mut harness = harness_on(&original);
+    harness
+        .state_mut()
+        .editor_mut()
+        .selection
+        .select_inside(NodeId::from("copy"), [NodeId::from("pic")]);
+    harness.run();
+    let saved = folder.join("b/copy.moshi");
+    save_as(&mut harness, &saved);
+
+    assert_eq!(
+        std::fs::read(folder.join("b/assets/photo.png")).unwrap(),
+        png()
+    );
+    let reread = moshionly_core::io::load(&saved).unwrap();
+    assert_eq!(source_in(&reread, "pic"), "assets/photo.png", "the main's");
+    let copy = reread.get(&NodeId::from("copy")).unwrap();
+    assert!(
+        copy.data.overrides().unwrap().is_empty(),
+        "the copy changed nothing"
+    );
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
 #[test]
 fn undo_after_saving_elsewhere_does_not_point_images_back() {
     let folder = scratch("save-as-undo");
