@@ -38,6 +38,8 @@
 //! - [`components`]: main components, where new instances of them go, what
 //!   deleting a main does to its instances, and going into a copy to change
 //!   a layer of its main in that copy only (overrides).
+//! - [`overrides`]: what a copy of a component changes on its main's
+//!   layers, as the inspector reads it, and taking those changes off.
 //! - [`snap`]: snapping to edges and centres, with guides.
 //! - [`guides`]: the guide lines pulled out of the rulers: making, moving
 //!   and removing them.
@@ -70,6 +72,7 @@ pub mod inspect;
 pub mod line;
 pub mod media;
 pub mod motion;
+pub mod overrides;
 pub mod path_ops;
 pub mod pen;
 pub mod playback;

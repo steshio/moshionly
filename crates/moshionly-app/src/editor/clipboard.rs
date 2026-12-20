@@ -729,12 +729,16 @@ pub fn paste(
         }
         edits.push(Edit::add(copy));
     }
-    // A pasted main is a new main, which the instances pasted with it show.
+    // A pasted main is a new main, which the instances pasted with it show:
+    // what they override is overridden in the layers of the new one. An
+    // instance pasted without its main keeps the layers it names.
     for edit in &mut edits {
         if let Edit::Add { node } = edit
-            && let Some(main) = node.component().map(renamed)
+            && let Some(main) = node.component().and_then(|main| fresh.get(main)).cloned()
         {
             node.data.set_component(main);
+            node.data
+                .rename_overridden(|layer| fresh.get(layer).cloned());
         }
     }
     Ok((edits, roots))
@@ -1383,5 +1387,106 @@ mod tests {
         assert_ne!(new_main, NodeId::from("card"));
         assert_eq!(doc.instances_of(&new_main).len(), 2);
         assert_eq!(doc.instances_of(&NodeId::from("card")).len(), 2);
+    }
+
+    /// A card component with a title, and a copy of it on another artboard
+    /// that says "Sell" and is hidden in its dot.
+    fn worded() -> Document {
+        io::parse(
+            r##"{"format":"moshionly","version":6,"name":"Test","nodes":[
+            {"id":"home","parent":null,"index":"a0","type":"artboard","width":500,"height":500},
+            {"id":"card","parent":"home","index":"a0","type":"component","name":"Card","width":200,"height":100},
+            {"id":"title","parent":"card","index":"a0","type":"text","content":"Buy","width":100,"height":20,"fill":"#000000"},
+            {"id":"dot","parent":"card","index":"a1","type":"ellipse","x":150,"width":20,"height":20},
+            {"id":"away","parent":null,"index":"a1","type":"artboard","x":600,"width":500,"height":500},
+            {"id":"copy","parent":"away","index":"a0","type":"instance","component":"card","width":200,"height":100,
+             "overrides":{"title":{"content":"Sell"},"dot":{"hidden":true}}}
+            ]}"##,
+        )
+        .unwrap()
+    }
+
+    fn overridden_layers(document: &Document, instance: &NodeId) -> Vec<String> {
+        document
+            .get(instance)
+            .and_then(|node| node.data.overrides())
+            .map(|overrides| overrides.keys().map(|layer| layer.to_string()).collect())
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn a_copy_pasted_in_its_file_keeps_what_it_overrides() {
+        let mut doc = worded();
+        let text = copy(&doc, &[NodeId::from("copy")], None).unwrap();
+        let roots = pasted_into(&mut doc, &text, "home");
+        let pasted = doc.get(&roots[0]).unwrap();
+        assert_eq!(pasted.component(), Some(&NodeId::from("card")));
+        assert_eq!(
+            pasted.data.overrides(),
+            doc.get(&NodeId::from("copy")).unwrap().data.overrides()
+        );
+        assert_eq!(overridden_layers(&doc, &roots[0]), ["dot", "title"]);
+        doc.validate().unwrap();
+    }
+
+    #[test]
+    fn a_main_pasted_with_its_copy_has_the_copy_override_the_new_layers() {
+        let mut doc = worded();
+        let text = copy(&doc, &[NodeId::from("home"), NodeId::from("away")], None).unwrap();
+        let roots = paste(
+            &doc,
+            &read(&text).unwrap().nodes_for(&doc),
+            None,
+            &Place::Last,
+        )
+        .map(|(edits, roots)| {
+            doc.apply(&edits).unwrap();
+            roots
+        })
+        .unwrap();
+        let new_main = doc
+            .walk(&roots[0], Family::Layer)
+            .find(|(_, node)| node.node_type() == NodeType::Component)
+            .map(|(_, node)| node.id.clone())
+            .unwrap();
+        let pasted_copy = doc.instances_of(&new_main)[0].id.clone();
+        // The pasted copy changes the pasted main's layers, not the first
+        // main's.
+        let layers = overridden_layers(&doc, &pasted_copy);
+        assert_eq!(layers.len(), 2);
+        assert!(
+            layers
+                .iter()
+                .all(|layer| doc.is_ancestor(&new_main, &NodeId::from(layer.as_str())))
+        );
+        assert!(doc.stale_overrides().is_empty());
+        assert_eq!(
+            overridden_layers(&doc, &NodeId::from("copy")),
+            ["dot", "title"]
+        );
+    }
+
+    #[test]
+    fn a_copy_pasted_where_its_main_is_missing_is_detached_with_its_changes_in() {
+        let source = worded();
+        let text = copy(&source, &[NodeId::from("copy")], None).unwrap();
+        let mut other = io::parse(
+            r##"{"format":"moshionly","version":6,"name":"Other","nodes":[
+            {"id":"main","parent":null,"index":"a0","type":"artboard","width":800,"height":600}
+            ]}"##,
+        )
+        .unwrap();
+        let roots = pasted_into(&mut other, &text, "main");
+        let detached = other.get(&roots[0]).unwrap();
+        assert_ne!(detached.node_type(), NodeType::Instance);
+        let mut texts = other
+            .walk(&roots[0], Family::Layer)
+            .filter_map(|(_, node)| match &node.data {
+                moshionly_core::model::NodeData::Text(text) => Some(text.content.clone()),
+                _ => None,
+            });
+        assert_eq!(texts.next().as_deref(), Some("Sell"));
+        assert!(other.nodes().all(|node| node.component().is_none()));
+        other.validate().unwrap();
     }
 }
