@@ -40,6 +40,31 @@ pub struct PenOverlay {
     pub closing: bool,
 }
 
+/// How an anchor of a path being edited is drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PointState {
+    /// Not selected.
+    Normal,
+    /// Under the pointer: a little larger.
+    Hovered,
+    /// Selected: filled.
+    Selected,
+}
+
+/// The points of a path layer being edited, in world coordinates.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PointsOverlay {
+    /// The outline, flattened to a polyline for each subpath.
+    pub outline: Vec<Vec<Pos2>>,
+    /// The anchors, with how each is drawn.
+    pub anchors: Vec<(Pos2, PointState)>,
+    /// Handles: the line from an anchor to its handle, and whether the
+    /// pointer is on it.
+    pub handles: Vec<([Pos2; 2], bool)>,
+    /// Where a click on the outline under the pointer would add a point.
+    pub add_at: Option<Pos2>,
+}
+
 /// The handles of a gradient being edited, in world coordinates.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GradientHandles {
@@ -76,6 +101,8 @@ pub struct Overlays {
     pub measurements: Vec<Measurement>,
     /// A path being drawn with the pen.
     pub pen: Option<PenOverlay>,
+    /// The points of a path layer being edited.
+    pub points: Option<PointsOverlay>,
     /// A box drawn around text being edited on the canvas.
     pub editing: Option<OrientedBox>,
     /// Paths layers travel while animating: the points of each, with dots
@@ -181,6 +208,10 @@ pub(super) fn paint(ui: &Ui, viewport: Rect, camera: &Camera, overlays: &Overlay
         paint_pen(&painter, viewport, camera, pen, theme);
     }
 
+    if let Some(points) = &overlays.points {
+        paint_points(&painter, viewport, camera, points, theme);
+    }
+
     for measurement in &overlays.measurements {
         let from = crisp_point(camera.world_to_screen(viewport, measurement.from));
         let to = crisp_point(camera.world_to_screen(viewport, measurement.to));
@@ -274,6 +305,48 @@ fn paint_pen(painter: &Painter, viewport: Rect, camera: &Camera, pen: &PenOverla
             Stroke::new(1.0, c.accent),
             StrokeKind::Inside,
         );
+    }
+}
+
+/// Draws the points of a path being edited: its outline, the handles of
+/// the selected points, and the anchors, which are filled when selected.
+/// Points and handles are the canvas's blue, like the selection's.
+fn paint_points(
+    painter: &Painter,
+    viewport: Rect,
+    camera: &Camera,
+    points: &PointsOverlay,
+    theme: &Theme,
+) {
+    let c = &theme.color;
+    let screen = |p: Pos2| camera.world_to_screen(viewport, p);
+    let stroke = Stroke::new(1.0, c.accent);
+    for line in &points.outline {
+        if line.len() >= 2 {
+            painter.add(Shape::line(
+                line.iter().map(|p| screen(*p)).collect(),
+                stroke,
+            ));
+        }
+    }
+    for ([anchor, handle], hovered) in &points.handles {
+        let (a, h) = (screen(*anchor), screen(*handle));
+        painter.line_segment([a, h], stroke);
+        let radius = if *hovered { 4.5 } else { 3.5 };
+        painter.circle(h, radius, c.handle_fill, stroke);
+    }
+    if let Some(at) = points.add_at {
+        painter.circle(screen(at), 4.0, c.accent, Stroke::new(1.0, c.handle_fill));
+    }
+    for (anchor, state) in &points.anchors {
+        let at = screen(*anchor);
+        let (side, fill) = match state {
+            PointState::Normal => (7.0, c.handle_fill),
+            PointState::Hovered => (9.0, c.handle_fill),
+            PointState::Selected => (7.0, c.accent),
+        };
+        let rect = Rect::from_center_size(at, Vec2::splat(side));
+        painter.rect(rect, 1.0, fill, stroke, StrokeKind::Inside);
     }
 }
 

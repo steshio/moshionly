@@ -23,10 +23,10 @@ const DEMO: &str = concat!(
     "/../moshionly-core/examples/demo.moshi"
 );
 
-/// The editor on the demo project, in a 1440 by 1300 window: tall enough for
+/// The editor on the demo project, in a 1440 by 1500 window: tall enough for
 /// the whole menu to open below the pointer.
 fn harness() -> Harness<'static, Shell> {
-    harness_in(Settings::default(), vec2(1440.0, 1300.0))
+    harness_in(Settings::default(), vec2(1440.0, 1500.0))
 }
 
 /// The editor on the demo project with `settings`, in a window of `size`.

@@ -1650,6 +1650,7 @@ fn viewport() {
                     handles: vec![[egui::pos2(1440.0, 760.0), egui::pos2(1500.0, 740.0)]],
                     closing: false,
                 }),
+                points: None,
                 editing: None,
                 gradient: Some(GradientHandles {
                     points: vec![

@@ -40,7 +40,13 @@ pub struct RenderKey {
     /// A layer left out of the picture, such as text being edited on the
     /// canvas, which the editor draws itself.
     pub skip: Option<NodeId>,
+    /// A layer that stays as it is while everything else is dimmed, such as
+    /// a path whose points are being edited (see [`DIMMED`]).
+    pub focus: Option<NodeId>,
 }
+
+/// How much of its strength everything but the focused layer is drawn with.
+pub const DIMMED: f64 = 0.3;
 
 /// A rendered artboard, ready to draw.
 pub struct Picture {
@@ -432,6 +438,9 @@ fn draw(renderer: &Renderer, job: &Job) -> Result<(Rect, ColorImage), String> {
     if let Some(skip) = &job.key.skip {
         leave_out(&mut scene.nodes, skip);
     }
+    if let Some(focus) = &job.key.focus {
+        dim_all_but(&mut scene.nodes, focus);
+    }
     let mut options = RenderOptions::new().with_scale(f64::from(job.key.plan.scale));
     let region = match job.key.plan.region {
         Some(region) => {
@@ -468,6 +477,30 @@ fn leave_out(nodes: &mut Vec<SceneNode>, id: &NodeId) {
     }
 }
 
+/// Fades every node of a scene that is not the layer `id` or one of the
+/// groups it is in, or something inside it: they keep their own look, and
+/// everything else is drawn at [`DIMMED`] of its strength. Returns whether
+/// `id` is among `nodes`, or inside one of them.
+fn dim_all_but(nodes: &mut [SceneNode], id: &NodeId) -> bool {
+    let mut found = false;
+    for node in nodes {
+        if node.id == *id {
+            found = true;
+            continue;
+        }
+        let inside = match &mut node.content {
+            Content::Group { children } => dim_all_but(children, id),
+            _ => false,
+        };
+        if inside {
+            found = true;
+        } else {
+            node.opacity *= DIMMED;
+        }
+    }
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use moshionly_core::io;
@@ -501,6 +534,7 @@ mod tests {
                 region: None,
             },
             skip: None,
+            focus: None,
         }
     }
 
@@ -585,6 +619,46 @@ mod tests {
         assert_eq!(region.size(), vec2(200.0, 100.0));
         assert_eq!(pixel(&with), egui::Color32::RED);
         assert_eq!(pixel(&without), egui::Color32::WHITE);
+    }
+
+    #[test]
+    fn everything_but_the_focused_layer_is_drawn_dimmed() {
+        let document = Arc::new(
+            io::parse(
+                r##"{"format":"moshionly","version":1,"name":"Test","nodes":[
+                {"id":"ab","parent":null,"index":"a0","type":"artboard","width":200,"height":100,"fill":"#FFFFFF"},
+                {"id":"far","parent":"ab","index":"a0","type":"rect","x":20,"y":20,"width":40,"height":40,"fill":"#FF0000"},
+                {"id":"pack","parent":"ab","index":"a1","type":"group","x":100,"y":0,"width":100,"height":100},
+                {"id":"in","parent":"pack","index":"a0","type":"rect","x":0,"y":20,"width":40,"height":40,"fill":"#FF0000"},
+                {"id":"beside","parent":"pack","index":"a1","type":"rect","x":50,"y":20,"width":40,"height":40,"fill":"#FF0000"}
+                ]}"##,
+            )
+            .unwrap(),
+        );
+        let job = |focus: Option<&str>| Job {
+            artboard: NodeId::from("ab"),
+            document: Arc::clone(&document),
+            key: RenderKey {
+                focus: focus.map(NodeId::from),
+                ..key(1, None, 1.0)
+            },
+            generation: 1,
+        };
+        let pixel = |image: &ColorImage, x: usize, y: usize| image.pixels[y * 200 + x];
+        let (_, plain) = draw(&renderer(), &job(None)).unwrap();
+        let (_, focused) = draw(&renderer(), &job(Some("in"))).unwrap();
+        // Without focus everything is as drawn.
+        assert_eq!(pixel(&plain, 40, 40), egui::Color32::RED);
+        assert_eq!(pixel(&plain, 120, 40), egui::Color32::RED);
+        assert_eq!(pixel(&plain, 160, 40), egui::Color32::RED);
+        // With it, the layer and the group around it are not changed, and
+        // the loose rectangle and the one beside it are faded.
+        assert_eq!(pixel(&focused, 120, 40), egui::Color32::RED);
+        assert_ne!(pixel(&focused, 40, 40), egui::Color32::RED);
+        assert_ne!(pixel(&focused, 40, 40), egui::Color32::WHITE);
+        assert_ne!(pixel(&focused, 160, 40), egui::Color32::RED);
+        // The scene's own background is not dimmed.
+        assert_eq!(pixel(&focused, 10, 90), egui::Color32::WHITE);
     }
 
     #[test]

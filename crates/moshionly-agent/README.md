@@ -28,7 +28,7 @@ Lining layers up works through `apply_edits` as well, with the rules the editor'
 
 Video and sound work through `apply_edits` too: a `video` is a layer like an `image`, and an `audio` item goes on the timeline of its `parent` (it has no target). Both have `start`, `end`, `trim_start` and `volume`; `clone` with a `time_offset` moves copied clips later like animations, and the warnings about running past the end of the timeline count clips.
 
-Every edit goes through `Document::apply` and the undo history, labelled with who made it (`Origin::User`, `Agent` or `Import`). Errors come back as results a model can act on: the operation, the field, and what to do instead. `guide::GUIDE` is the advice the model gets about working in a file (look first, units, how animations combine, durations and easing, checking with screenshots, keeping the person's work).
+Every edit goes through `Document::apply` and the undo history, labelled with who made it (`Origin::User`, `Agent` or `Import`). Errors come back as results a model can act on: the operation, the field, and what to do instead. `guide::GUIDE` is the advice the model gets about working in a file (look first, units, how animations combine, how to move one point of a path, durations and easing, checking with screenshots, keeping the person's work).
 
 ## Using it from the app
 

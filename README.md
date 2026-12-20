@@ -22,7 +22,7 @@ There is nothing to keyframe and nothing breaks when you change the design later
 
 ## What it is built to do
 
-- **Canvas and layers**: scenes, rectangles, ellipses, stars, pen paths, text, images, video, groups and masks, with align, distribute and tidy up, and rulers and guides to line things up.
+- **Canvas and layers**: scenes, rectangles, ellipses, stars, pen paths, text, images, video, groups and masks, with align, distribute and tidy up, and rulers and guides to line things up. A path's points can be edited after it is drawn: double-click it or press Enter, then select, drag, nudge, add and delete points, make them smooth or sharp, and close or open the path, with the rest of the canvas faded until you press Enter or Escape. Convert to path turns a rectangle, ellipse, star or text into such a path, looking just the same, with its fill, stroke, effects and actions.
 - **Video and sound**: drop in video clips and sound files, place and trim them on the timeline, hear them in sync while playing, and get the sound in MP4, WebM and ProRes exports (needs [ffmpeg](https://ffmpeg.org)).
 - **Components**: make a reusable piece once, place copies of it anywhere, and edit the main one to change every copy, animations included. Each copy can play the motion a little later, for staggered effects. Copies play the actions of the layers inside the main, not actions on the main itself, because each copy keeps its own place.
 - **Styling**: solid and gradient fills, strokes with arrowheads on their ends, corner radius, shadow, blur, blend modes.

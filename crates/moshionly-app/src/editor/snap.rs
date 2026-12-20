@@ -56,6 +56,27 @@ impl SnapTargets {
         targets
     }
 
+    /// Adds the points `points` as places to snap to: a vertical and a
+    /// horizontal line through each, which a dragged point snaps to one
+    /// axis at a time, and both when it is level with the point either way.
+    pub fn add_points(&mut self, points: impl IntoIterator<Item = Pos2>) {
+        for point in points {
+            if !(point.x.is_finite() && point.y.is_finite()) {
+                continue;
+            }
+            self.vertical.push(Line {
+                at: point.x,
+                from: point.y,
+                to: point.y,
+            });
+            self.horizontal.push(Line {
+                at: point.y,
+                from: point.x,
+                to: point.x,
+            });
+        }
+    }
+
     /// Adds a line for each of `guides`, the guides of a scene drawn at
     /// `scene`. A line covers the scene across.
     pub fn add_guides(&mut self, scene: Rect, guides: &[Guide]) {

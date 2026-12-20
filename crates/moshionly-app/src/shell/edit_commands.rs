@@ -17,6 +17,7 @@ use crate::{
     editor::{
         Editor, actions as action_rules, assets,
         clipboard::{self, ActionsClipboard, Kind, Pasted},
+        convert::convert_reason,
         describe::display_name,
         tree::is_mask,
     },
@@ -90,6 +91,10 @@ impl Shell {
             CommandId::Ungroup => self.ungroup(),
             CommandId::UseAsMask => self.use_as_mask(),
             CommandId::RemoveMask => self.remove_mask(),
+            CommandId::EditPoints => self.toggle_point_edit(),
+            CommandId::ConvertToPath => self.convert_to_path(),
+            CommandId::ClosePath => self.close_or_open_path(true),
+            CommandId::OpenPath => self.close_or_open_path(false),
             CommandId::BringToFront => self.reorder(Reorder::ToFront),
             CommandId::BringForward => self.reorder(Reorder::Forward),
             CommandId::SendBackward => self.reorder(Reorder::Backward),
@@ -97,6 +102,22 @@ impl Shell {
             _ => return false,
         }
         true
+    }
+
+    /// Turns the selected shapes and text into paths, as one undo step, and
+    /// says what it could not do or had to take away.
+    fn convert_to_path(&mut self) {
+        match self.editor.convert_to_path() {
+            Ok(converted) => {
+                let document = std::sync::Arc::clone(self.editor.document());
+                // What was left alone is named from the document as it was
+                // asked about: the same layers are still there.
+                for message in converted.messages(&document) {
+                    self.toasts.push(Toast::info(message));
+                }
+            }
+            Err(error) => self.toasts.push(Toast::error(error.problem.message)),
+        }
     }
 
     /// Puts the selected layers on the clipboard as Moshionly's JSON.
@@ -994,7 +1015,54 @@ pub(super) fn enable_edit_commands(registry: &mut CommandRegistry, editor: &Edit
         CommandId::RemoveMask,
         !mask_groups(document, ids).is_empty(),
     );
+    enable_point_commands(registry, editor);
+    let convert = convert_reason(document, ids);
+    registry.set_enabled(CommandId::ConvertToPath, convert.is_ok());
+    registry.set_disabled_reason(
+        CommandId::ConvertToPath,
+        Some(convert.err().unwrap_or(CONVERT_NEEDS_A_SHAPE).to_owned()),
+    );
 }
+
+/// Why Convert to path cannot run when nothing says better.
+const CONVERT_NEEDS_A_SHAPE: &str =
+    "Select a rectangle, ellipse, star or text to turn it into a path.";
+
+/// Enables the commands for the points of a path: Edit points when one path
+/// is selected (it leaves again while points are edited, and is named so),
+/// and Close path and Open path while points are edited and one would do
+/// something.
+fn enable_point_commands(registry: &mut CommandRegistry, editor: &Editor) {
+    let editing = editor.point_edit().is_some();
+    let target = editor.points_target();
+    registry.set_enabled(CommandId::EditPoints, editing || target.is_ok());
+    registry.set_disabled_reason(
+        CommandId::EditPoints,
+        Some(target.err().unwrap_or(SELECT_A_PATH).to_owned()),
+    );
+    registry.set_label(
+        CommandId::EditPoints,
+        editing.then(|| "Finish editing points".to_owned()),
+    );
+    registry.set_enabled(CommandId::ClosePath, editor.can_close_path());
+    registry.set_enabled(CommandId::OpenPath, editor.can_open_path());
+    let (close, open) = if editing {
+        (
+            "Select a point of an open path with three points or more to close it.",
+            "Select a point of a closed path, or two points next to each other, to open it.",
+        )
+    } else {
+        (
+            "Edit the points of a path to close it.",
+            "Edit the points of a path to open it.",
+        )
+    };
+    registry.set_disabled_reason(CommandId::ClosePath, Some(close.to_owned()));
+    registry.set_disabled_reason(CommandId::OpenPath, Some(open.to_owned()));
+}
+
+/// Why Edit points cannot run when nothing says better.
+const SELECT_A_PATH: &str = "Select one path to edit its points.";
 
 /// Why Use as mask cannot run for a selection of no use to it.
 const SELECT_A_MASK: &str = "Select the shape to use as the mask and the layers it should mask.";
@@ -1075,6 +1143,13 @@ pub(super) fn explain_edit_commands(registry: &mut CommandRegistry) {
         (CommandId::ToggleHidden, "Select a layer to hide or show."),
         (CommandId::ToggleLocked, "Select a layer to lock or unlock."),
         (CommandId::RenameLayer, "Select one layer to rename."),
+        (CommandId::EditPoints, SELECT_A_PATH),
+        (CommandId::ConvertToPath, CONVERT_NEEDS_A_SHAPE),
+        (
+            CommandId::ClosePath,
+            "Edit the points of a path to close it.",
+        ),
+        (CommandId::OpenPath, "Edit the points of a path to open it."),
         (CommandId::SelectAll, "Add a scene first."),
         (CommandId::ZoomToFit, "Add a scene first."),
     ] {

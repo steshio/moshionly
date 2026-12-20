@@ -717,9 +717,11 @@ impl Shell {
         }
         self.editor.set_animating(animate);
         self.follow_selection();
+        self.editor.check_point_edit();
         self.dropped_files(&ctx);
         self.receive_svgs(&ctx);
         self.pen_keys(&ctx);
+        self.point_keys(&ctx);
 
         // The canvas first, so the panels' edges are drawn over it.
         requested.extend(self.canvas_panel(ui, layout.canvas, layout.clear));
@@ -904,7 +906,9 @@ impl Shell {
             .commands
             .triggered(&ctx, keyboard)
             .into_iter()
-            .filter(|id| !(escape_spent && *id == CommandId::Deselect))
+            .filter(|id| {
+                !(escape_spent && matches!(id, CommandId::Deselect | CommandId::EditPoints))
+            })
             .collect();
         // A shortcut works on what the menu works on, which it then no
         // longer needs to offer.
@@ -972,10 +976,11 @@ impl Shell {
                     | CanvasDrag::Animate(_)
                     | CanvasDrag::Guide(_)
             )
-        ) || self
-            .text_edit
-            .as_ref()
-            .is_some_and(|editing| editing.created)
+        ) || matches!(&self.drag, Some(CanvasDrag::Points(drag)) if drag.holds_a_step())
+            || self
+                .text_edit
+                .as_ref()
+                .is_some_and(|editing| editing.created)
     }
 
     /// Images, SVG files, videos and sound dropped on the window are placed where
@@ -1202,9 +1207,31 @@ impl Shell {
         }
     }
 
+    /// Enter and Escape leave the editing of a path's points, unless a menu
+    /// or a dialog is open: they are its keys first.
+    fn point_keys(&mut self, ctx: &Context) {
+        if self.editor.point_edit().is_none()
+            || self.overlay_at_frame_start
+            || !self.keyboard(ctx).is_editor()
+            || self.canvas_menu.is_some()
+            || egui::Popup::is_any_open(ctx)
+        {
+            return;
+        }
+        let leave = ctx.input_mut(|i| {
+            i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)
+                || i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)
+        });
+        if leave {
+            self.end_canvas_drag();
+            self.editor.end_point_edit();
+        }
+    }
+
     /// The arrow keys move the selection by a pixel, or ten with Shift,
     /// unless a field, the Actions panel or an open menu has the keyboard: a menu
-    /// uses them to move between its lines.
+    /// uses them to move between its lines. While a path's points are
+    /// edited they move the selected points instead.
     fn nudge(&mut self, ctx: &Context) {
         if !self.keyboard(ctx).is_editor()
             || self.editor.selection.is_empty()
@@ -1228,9 +1255,15 @@ impl Shell {
                 delta += direction * (plain as f32 + 10.0 * shifted as f32);
             }
         });
-        if delta != egui::Vec2::ZERO
-            && let Err(error) = self.editor.nudge(delta)
-        {
+        if delta == egui::Vec2::ZERO {
+            return;
+        }
+        let result = if self.editor.point_edit().is_some() {
+            self.editor.nudge_points(delta)
+        } else {
+            self.editor.nudge(delta)
+        };
+        if let Err(error) = result {
             self.toasts.push(Toast::error(error.problem.message));
         }
     }
@@ -1908,6 +1941,13 @@ impl Shell {
             }
             CommandId::ClearGuides => self.clear_guides(),
             CommandId::Delete if self.selected_guide.is_some() => self.delete_selected_guide(),
+            CommandId::Delete if self.editor.point_edit().is_some() => {
+                let cut = ctx.input(|i| i.modifiers.shift);
+                self.delete_points(cut);
+            }
+            CommandId::SelectAll if self.editor.point_edit().is_some() => {
+                self.editor.select_all_points();
+            }
             CommandId::Actions => self.actions.toggle(),
             CommandId::Undo => self.undo_or_redo(true),
             CommandId::Redo => self.undo_or_redo(false),
@@ -1993,6 +2033,9 @@ impl Shell {
     /// Switches to `tool`, finishing a path or text in progress first. The
     /// image tool asks for an image straight away.
     fn choose_tool(&mut self, ctx: &Context, tool: Tool) {
+        if tool != Tool::Select {
+            self.editor.end_point_edit();
+        }
         if self.pen.is_some() && tool != Tool::Pen {
             self.finish_pen(false);
         }
@@ -2286,6 +2329,10 @@ fn ends_a_canvas_drag(id: CommandId) -> bool {
             | CommandId::DistributeHorizontal
             | CommandId::DistributeVertical
             | CommandId::TidyUp
+            | CommandId::EditPoints
+            | CommandId::ConvertToPath
+            | CommandId::ClosePath
+            | CommandId::OpenPath
             | CommandId::NewProject
             | CommandId::OpenProject
             | CommandId::Save

@@ -11,8 +11,8 @@
 //!   coordinates.
 //! - [`Overlays`] is what it draws over the artboards, from plain geometry:
 //!   the selection box with its handles (or, for a straight line, its two
-//!   ends), hover outlines, a marquee, snapping guides, measurements and a
-//!   path being drawn with the pen.
+//!   ends), hover outlines, a marquee, snapping guides, measurements, a
+//!   path being drawn with the pen and the points of a path being edited.
 //! - [`hit_handle`] finds the [`Handle`] of a selection box under the
 //!   pointer, for rotated boxes too, and [`hit_gradient`] the same while a
 //!   gradient is being edited: a point of the gradient, or the box's handle
@@ -35,6 +35,6 @@ pub use handles::{
     Anchor, GradientHandle, Handle, HandleMetrics, LineEnd, OrientedBox, handle_cursor,
     hit_gradient, hit_handle, hit_line_end,
 };
-pub use overlay::{GradientHandles, Measurement, Overlays, PenOverlay};
+pub use overlay::{GradientHandles, Measurement, Overlays, PenOverlay, PointState, PointsOverlay};
 pub use rulers::{GUIDE_OVERHANG, GUIDE_REACH, GuideAxis, GuideLine, Rulers, Ticks, ticks};
 pub use widget::{Artboard, Viewport, ViewportEvent, ViewportOutput};
