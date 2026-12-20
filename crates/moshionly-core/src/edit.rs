@@ -65,8 +65,8 @@ pub enum Edit {
     },
     /// Changes fields of a node with a JSON merge patch. Moving or reordering
     /// a node is an update of `parent` and `index`. `id` and `type` cannot
-    /// be changed, except that a `group` and a `component`, which have the
-    /// same fields, can turn into each other.
+    /// be changed, except that a `frame`, a `group` and a `component`, which
+    /// have the same fields, can turn into one another.
     Update {
         /// The node to change.
         id: NodeId,

@@ -29,7 +29,9 @@ is inside it to its box and rounded corners unless \"clip\" is false. Make one w
 {\"type\":\"frame\",\"x\":40,\"y\":40,\"width\":300,\"height\":200,\"fill\":\"#FFFFFF\",\"corner_radius\":24} \
 with \"parent\" the artboard or frame it goes in, and put layers in it with \"parent\" (or move \
 them in); animate it like any layer: its layers go with it. A group is plain: it only keeps layers together to move, scale or fade them as one, \
-and has no fill or box of its own. Use a frame, not a group, for anything that looks like a box.
+and has no look of its own (no fill, stroke, rounded corners or clipping), but it does have a \
+box: give it x, y, width and height, as its rotation and scale pivot on the middle of that box. \
+Use a frame, not a group, for anything that looks like a box.
 - A mask_group shows its layers only where its first child (the one drawn furthest back, \
 lowest index) is opaque; that child is the mask and is not drawn itself. For a reveal, add a \
 move to the mask layer, not to the group: the window slides across layers that stay where they \
@@ -307,6 +309,9 @@ mod tests {
             "time_offset",
             "once per layer",
             "detach",
+            // A group has no look of its own, but it does have a box.
+            "no look of its own",
+            "does have a box",
             "use align and distribute",
             "horizontal_center",
             "import_media",

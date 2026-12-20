@@ -36,8 +36,8 @@ pub enum ProblemKind {
     DuplicateId,
     /// An edit names a node that does not exist.
     UnknownNode,
-    /// An update tries to change `id` or `type`, which are fixed (a group
-    /// and a component can only turn into each other).
+    /// An update tries to change `id` or `type`, which are fixed (a frame,
+    /// a group and a component can only turn into one another).
     Immutable,
     /// The JSON is not a node of its type, or a patch does not leave one: an
     /// unknown type or field, a value of the wrong shape, a required field

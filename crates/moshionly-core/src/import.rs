@@ -116,9 +116,9 @@ pub enum Destination {
     /// everything inside it nested in that frame.
     Into(NodeId),
     /// Onto the canvas as new artboards, to the right of the existing ones.
-    /// A top-level frame of the design becomes an artboard, when an artboard
-    /// can stand for it. Any other top-level layer of the design gets an
-    /// artboard of its own size around it.
+    /// A top-level artboard of the design stays one. Any other top-level
+    /// layer of the design, a frame included, gets a new artboard of its
+    /// own size around it, with the layer kept inside as it is.
     NewArtboards,
 }
 
