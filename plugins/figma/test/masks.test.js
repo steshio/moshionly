@@ -88,7 +88,7 @@ test('in an auto layout frame with its first layer on top, a mask hides what is 
   const result = await convert(stack);
   const group = result.layers.find((layer) => layer.type === 'mask_group');
   assert.deepEqual(summary(result), [
-    ['Stack', 'group', result.board.id],
+    ['Stack', 'frame', result.board.id],
     ['Bottom', 'rect', stack.id],
     ['Spot group', 'mask_group', stack.id],
     ['Spot', 'ellipse', group.id],

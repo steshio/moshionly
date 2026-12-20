@@ -46,17 +46,17 @@ test('the rules check catches what core would refuse', () => {
   ]);
 });
 
-test('a product card keeps its structure', async () => {
+test('a product card keeps its structure, with its inner frames as frames', async () => {
   const envelope = await exported(designs[0]);
   assert.deepEqual(outline(envelope), [
     'artboard Launch card',
-    'group Launch card',
+    'frame Launch card',
     'image Photo',
     'text Eyebrow',
     'text Title',
     'text Raised',
     'path Divider',
-    'group Button',
+    'frame Button',
     'text Label',
     'group Backers',
     'image Backer 1',
@@ -85,7 +85,7 @@ test('posters in a section become two artboards with masks, paths and pictures',
     'image Poster B image',
     'image Reminder',
     'path Leaning',
-    'group Tilted',
+    'frame Tilted',
     'rect Stripe',
     'text Caption',
   ]);
@@ -99,7 +99,7 @@ test('a hero and loose layers come over without notes', async () => {
     'image Hero image',
     'rect Hero tint',
     'text Headline',
-    'group Nav',
+    'frame Nav',
     'text Logo',
     'rect Menu',
     'rect Loose shape',

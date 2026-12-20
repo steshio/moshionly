@@ -1041,9 +1041,9 @@ function noteCorners(node, run, part) {
 // ---------------------------------------------------------------------------
 
 /**
- * What of a top-level frame an artboard cannot hold. Artboards are plain
- * rectangles that do not turn, fade or blend; when the frame needs any of
- * that, its look goes on a group just inside the artboard.
+ * What of a top-level frame a scene (type `artboard`) cannot hold. Scenes
+ * are plain rectangles that do not turn, fade or blend; when the frame
+ * needs any of that, its look goes on a frame layer just inside the scene.
  */
 function frameStyleReasons(node) {
   const reasons = [];
@@ -1124,20 +1124,20 @@ function sticksOut(frame) {
 }
 
 /**
- * A frame on the canvas becomes an artboard at the same place on the
- * canvas. Its children keep their positions inside it.
+ * A frame on the canvas becomes a scene (type `artboard`) at the same place
+ * on the canvas. Its children keep their positions inside it.
  */
 async function convertArtboard(node, run) {
   await run.step();
   const transform = absoluteOf(node);
   const parts = decompose(transform);
   if (Math.abs(angle((parts.radians * 180) / Math.PI)) > 0.001 || parts.sy < 0) {
-    run.note(node, 'Artboards cannot be turned or mirrored, so this frame arrives upright.');
+    run.note(node, 'Scenes cannot be turned or mirrored, so this frame arrives upright.');
   }
   if (node.clipsContent === false && sticksOut(node)) {
     run.note(
       node,
-      'Clip content is off in Figma, so layers reaching past this frame’s edge can show there; a Moshionly artboard cuts them off at the edge.',
+      'Clip content is off in Figma, so layers reaching past this frame’s edge can show there; a Moshionly scene cuts them off at the edge.',
     );
   }
   const board = { id: run.designId(node), type: 'artboard', name: node.name || '' };
@@ -1155,13 +1155,13 @@ async function convertArtboard(node, run) {
   const placement = place(IDENTITY, ownBox(node));
   let background;
   if (frameStyleReasons(node).length > 0) {
-    const body = newLayer('group', node, run, inside, placement, 'frame');
+    const body = newLayer('frame', node, run, inside, placement, 'frame');
     styleLayer(body, node, run, placement, 'frame');
     background = fillContainer(body, node, run, placement, 'frame');
     strokeLayer(body, node, run, placement, 'frame');
     styleFrame(body, node, run, placement, 'frame');
     if (body.shadow) {
-      run.note(node, 'Its shadow reaches past the artboard, which cuts it off at the edge.', 'frame');
+      run.note(node, 'Its shadow reaches past the scene, which cuts it off at the edge.', 'frame');
     }
     run.emit(body);
     inside = { id: body.id, frame: transform };
@@ -1172,25 +1172,33 @@ async function convertArtboard(node, run) {
   await convertChildren(node, inside, run);
 }
 
-/** The look of a frame on the group that stands for it. */
-function styleFrame(group, node, run, placement, part) {
+/**
+ * The look of a frame on the frame layer that stands for it: its corner
+ * radius, and "Clip content". A Moshionly frame clips unless told not to, so
+ * only a frame that does not clip says so.
+ */
+function styleFrame(layer, node, run, placement, part) {
   const radius = cornerRadiusValue(cornerRadii(node), placement);
-  if (radius !== undefined) group.corner_radius = radius;
+  if (radius !== undefined) layer.corner_radius = radius;
   noteCorners(node, run, part);
-  if (node.clipsContent) group.clip = true;
+  if (!node.clipsContent) layer.clip = false;
 }
 
-/** A frame, component or instance inside something else: a group. */
+/**
+ * A frame, component or instance inside something else: a frame layer, at
+ * any depth, with the fill, stroke, corner radius and clipping of the one
+ * in Figma.
+ */
 async function convertFrame(node, container, m, run) {
   const placement = place(m, ownBox(node));
   if (placement.skewed) return flatten(node, container, run, 'it is skewed');
-  const group = newLayer('group', node, run, container, placement);
-  styleLayer(group, node, run, placement);
-  const background = fillContainer(group, node, run, placement);
-  strokeLayer(group, node, run, placement);
-  styleFrame(group, node, run, placement);
-  run.emit(group);
-  const inside = containerFor(group, container, placement);
+  const frame = newLayer('frame', node, run, container, placement);
+  styleLayer(frame, node, run, placement);
+  const background = fillContainer(frame, node, run, placement);
+  strokeLayer(frame, node, run, placement);
+  styleFrame(frame, node, run, placement);
+  run.emit(frame);
+  const inside = containerFor(frame, container, placement);
   if (background) emitBackground(background, node, run, inside, placement);
   await convertChildren(node, inside, run);
 }
@@ -2197,11 +2205,11 @@ function convertImageRectangle(node, container, placement, run) {
 }
 
 /**
- * The fill of a frame on the group or artboard that stands for it.
+ * The fill of a frame on the frame layer or scene that stands for it.
  *
- * A group's fill cannot be an image, so an image fill comes back as a
+ * A frame layer's fill cannot be an image, so an image fill comes back as a
  * background for `emitBackground`; the paints under the image become the
- * group's fill.
+ * frame's fill.
  */
 function fillContainer(layer, node, run, placement, part) {
   const fill = readPaints(node.fills, node, run, placement, 'fill', part);
@@ -2218,8 +2226,8 @@ function fillContainer(layer, node, run, placement, part) {
 }
 
 /**
- * The layers that draw a frame's image fill, at the back of the group or
- * artboard `inside`: the image, and a rectangle with the paints that lie
+ * The layers that draw a frame's image fill, at the back of the frame
+ * layer or scene `inside`: the image, and a rectangle with the paints that lie
  * over it in Figma.
  */
 function emitBackground(background, node, run, inside, size, part) {

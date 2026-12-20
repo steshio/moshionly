@@ -1,7 +1,8 @@
 'use strict';
 
-// The tree: which Figma nodes become artboards and groups, how children are
-// placed relative to them, and which nodes of a selection are converted.
+// The tree: which Figma nodes become scenes (type `artboard`), frames and
+// groups, how children are placed relative to them, and which nodes of a
+// selection are converted.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -38,24 +39,122 @@ test('a frame on the canvas becomes an artboard at the same place', async () => 
   assert.deepEqual(result.notes, []);
 });
 
-test('frames inside frames become groups that clip', async () => {
+test('frames inside frames become frames that clip', async () => {
   const inner = frame({ name: 'Inner', x: 20, y: 30, width: 100, height: 80, topLeftRadius: 4, topRightRadius: 4, bottomRightRadius: 0, bottomLeftRadius: 0 }, [
     rect({ name: 'Dot', x: 10, y: 10, width: 5, height: 5 }),
   ]);
   const outer = frame({ name: 'Outer', x: 0, y: 0, width: 400, height: 300 }, [inner]);
   page(outer);
   const result = await convert([outer]);
-  const group = byName(result, 'Inner');
-  assert.equal(group.type, 'group');
-  assert.equal(group.clip, true);
-  assert.deepEqual(group.corner_radius, [4, 4, 0, 0]);
-  assert.deepEqual([group.x, group.y], [20, 30]);
+  const body = byName(result, 'Inner');
+  assert.equal(body.type, 'frame');
+  assert.equal(body.clip, undefined, 'a frame clips unless it says it does not');
+  assert.deepEqual(body.corner_radius, [4, 4, 0, 0]);
+  assert.deepEqual([body.x, body.y], [20, 30]);
   const dot = byName(result, 'Dot');
   assert.equal(dot.parent, inner.id);
-  assert.deepEqual([dot.x, dot.y], [10, 10], 'children are placed inside their group');
+  assert.deepEqual([dot.x, dot.y], [10, 10], 'children are placed inside their frame');
 });
 
-test('groups and instances become plain groups', async () => {
+test('a frame that does not clip content says so', async () => {
+  const inner = frame({ name: 'Open', x: 5, y: 5, width: 50, height: 50, clipsContent: false }, []);
+  const outer = frame({ name: 'Outer', width: 100, height: 100 }, [inner]);
+  page(outer);
+  const result = await convert([outer]);
+  assert.equal(byName(result, 'Open').type, 'frame');
+  assert.equal(byName(result, 'Open').clip, false);
+});
+
+test('a frame with its own fill and stroke keeps both on the frame', async () => {
+  const card = frame(
+    {
+      name: 'Card',
+      x: 10,
+      y: 10,
+      width: 120,
+      height: 90,
+      cornerRadius: 12,
+      fills: [solid(1, 0, 0)],
+      strokes: [solid(0, 0, 1)],
+      strokeWeight: 2,
+    },
+    [],
+  );
+  const screen = frame({ name: 'Screen', width: 300, height: 300 }, [card]);
+  page(screen);
+  const result = await convert([screen]);
+  const body = byName(result, 'Card');
+  assert.equal(body.type, 'frame');
+  assert.equal(body.fill, '#FF0000');
+  assert.equal(body.corner_radius, 12);
+  assert.equal(body.stroke.paint, '#0000FF');
+  assert.equal(body.stroke.width, 2);
+});
+
+test('frames nest to any depth, each one a frame inside the one above', async () => {
+  const dot = rect({ name: 'Dot', x: 1, y: 2, width: 3, height: 3 });
+  const third = frame({ name: 'Third', x: 30, y: 30, width: 40, height: 40 }, [dot]);
+  const second = frame({ name: 'Second', x: 20, y: 20, width: 80, height: 80 }, [third]);
+  const first = frame({ name: 'First', x: 10, y: 10, width: 160, height: 160 }, [second]);
+  const screen = frame({ name: 'Screen', x: 0, y: 0, width: 400, height: 400 }, [first]);
+  page(screen);
+  const result = await convert([screen]);
+  assert.deepEqual(
+    result.nodes.map((layer) => [layer.name, layer.type, layer.parent]),
+    [
+      ['Screen', 'artboard', undefined],
+      ['First', 'frame', screen.id],
+      ['Second', 'frame', first.id],
+      ['Third', 'frame', second.id],
+      ['Dot', 'rect', third.id],
+    ],
+  );
+  // Each frame is placed in the one it sits in.
+  assert.deepEqual([byName(result, 'Third').x, byName(result, 'Third').y], [30, 30]);
+  assert.deepEqual([byName(result, 'Dot').x, byName(result, 'Dot').y], [1, 2]);
+  assert.deepEqual(result.notes, []);
+});
+
+test('a frame with three frames in it sends all three as frames, in order', async () => {
+  const kids = ['One', 'Two', 'Three'].map((name, index) =>
+    frame({ name, x: index * 110, y: 0, width: 100, height: 100, fills: [solid(0, index / 2, 0)] }, [
+      rect({ name: name + ' dot', x: 5, y: 5, width: 10, height: 10 }),
+    ]),
+  );
+  const row = frame({ name: 'Row', width: 340, height: 100 }, kids);
+  page(row);
+  const result = await convert([row]);
+  const frames = result.nodes.filter((layer) => layer.type === 'frame');
+  assert.deepEqual(
+    frames.map((layer) => [layer.name, layer.parent, layer.x]),
+    [
+      ['One', row.id, 0],
+      ['Two', row.id, 110],
+      ['Three', row.id, 220],
+    ],
+  );
+  assert.equal(result.nodes.filter((layer) => layer.type === 'group').length, 0, 'no frame comes over as a group');
+  assert.equal(byName(result, 'Two dot').parent, kids[1].id);
+});
+
+test('a frame moved into another frame comes over as a frame, which the app keeps apart from a scene', async () => {
+  // A scene of its own on the canvas, sent first.
+  const inner = frame({ id: '9:1', name: 'Card', x: 20, y: 20, width: 50, height: 50 }, []);
+  page(inner);
+  const before = await convert([inner]);
+  assert.equal(before.nodes[0].type, 'artboard');
+
+  // Moved into another frame in Figma and sent again: a frame layer with the
+  // same source, not an unrelated kind of layer that would be refused.
+  const outer = frame({ name: 'Outer', width: 200, height: 200 }, [inner]);
+  page(outer);
+  const after = await convert([inner]);
+  assert.equal(after.nodes[0].type, 'frame');
+  assert.equal(after.nodes[0].parent, undefined);
+  assert.equal(after.nodes[0].source_id, before.nodes[0].source_id);
+});
+
+test('groups and instances: groups stay plain, instances are frames like the ones they are', async () => {
   const icon = instance({ name: 'Icon', x: 50, y: 60, width: 24, height: 24 }, [
     rect({ name: 'Glyph', x: 2, y: 2, width: 20, height: 20 }),
   ]);
@@ -65,12 +164,13 @@ test('groups and instances become plain groups', async () => {
   const result = await convert([screen]);
   assert.equal(byName(result, 'Cluster').type, 'group');
   assert.equal(byName(result, 'Cluster').clip, undefined);
-  assert.equal(byName(result, 'Icon').type, 'group');
+  assert.equal(byName(result, 'Icon').type, 'frame');
+  assert.equal(byName(result, 'Icon').clip, false, 'this instance does not clip');
   assert.deepEqual([byName(result, 'Icon').x, byName(result, 'Icon').y], [50, 60]);
   assert.equal(byName(result, 'Glyph').parent, icon.id);
 });
 
-test('a top-level frame with round corners keeps them on a group inside the artboard', async () => {
+test('a top-level frame with round corners keeps them on a frame inside the scene', async () => {
   const card = frame({ name: 'Card', x: 0, y: 0, width: 200, height: 100, cornerRadius: 16, opacity: 0.5 }, [
     rect({ name: 'Line', x: 0, y: 50, width: 200, height: 1 }),
   ]);
@@ -79,14 +179,14 @@ test('a top-level frame with round corners keeps them on a group inside the artb
   const [board, body, line] = result.nodes;
   assert.equal(board.type, 'artboard');
   assert.equal(board.opacity, undefined, 'artboards cannot fade');
-  assert.equal(body.type, 'group');
+  assert.equal(body.type, 'frame');
   assert.equal(body.parent, board.id);
   assert.equal(body.id, card.id + '/frame');
   assert.equal(body.source_id, 'figma:FILE:' + card.id + '/frame');
   assert.deepEqual([body.x, body.y, body.width, body.height], [0, 0, 200, 100]);
   assert.equal(body.corner_radius, 16);
   assert.equal(body.opacity, 50);
-  assert.equal(body.clip, true);
+  assert.equal(body.clip, undefined, 'clipping is the default for a frame');
   assert.equal(line.parent, body.id);
 });
 
@@ -121,12 +221,12 @@ test('loose layers on the canvas keep their canvas position', async () => {
   assert.deepEqual([result.nodes[0].x, result.nodes[0].y], [12, 34]);
 });
 
-test('a nested frame selected on its own is a group, not an artboard', async () => {
+test('a nested frame selected on its own is a frame, not a scene', async () => {
   const inner = frame({ name: 'Inner', x: 20, y: 20, width: 50, height: 50 });
   const outer = frame({ name: 'Outer', width: 200, height: 200 }, [inner]);
   page(outer);
   const result = await convert([inner]);
-  assert.equal(result.nodes[0].type, 'group');
+  assert.equal(result.nodes[0].type, 'frame');
   assert.deepEqual([result.nodes[0].x, result.nodes[0].y], [20, 20]);
 });
 
