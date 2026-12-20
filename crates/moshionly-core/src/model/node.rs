@@ -14,8 +14,8 @@ use super::animation::{
     SlidePreset, SpinPreset, StrokeAnimation, TextAnimation, Timing,
 };
 use super::layer::{
-    Artboard, Component, EllipseLayer, Group, ImageLayer, Instance, LayerProps, MaskGroup,
-    PathLayer, RectLayer, StarLayer, TextLayer,
+    Artboard, Component, EllipseLayer, FrameLayer, Group, ImageLayer, Instance, LayerProps,
+    MaskGroup, PathLayer, RectLayer, StarLayer, TextLayer,
 };
 use super::media::{Audio, ClipTiming, VideoLayer};
 use super::paint::{CornerRadius, Paint, Stroke};
@@ -56,6 +56,8 @@ pub struct Node {
 pub enum NodeData {
     /// A root frame with its own timeline.
     Artboard(Artboard),
+    /// A box with a look of its own that holds other layers and nests.
+    Frame(FrameLayer),
     /// A box that holds other layers.
     Group(Group),
     /// A group whose first child masks the rest.
@@ -223,8 +225,9 @@ macro_rules! node_types {
 }
 
 node_types! {
-    Artboard, "artboard", layer, "A root frame with a size, a background and its own timeline. Everything else lives inside one.";
-    Group, "group", layer, "A box that holds other layers and moves them together; can clip them and have its own fill, stroke and rounded corners.";
+    Artboard, "artboard", layer, "A scene: a root with a size, a background and its own timeline. Everything else lives inside one.";
+    Frame, "frame", layer, "A box inside a scene or another frame, nesting to any depth, with its own fill, stroke and rounded corners; clips the layers inside it to its box unless switched off.";
+    Group, "group", layer, "A plain box that holds other layers and moves them together. For a box with its own fill, stroke, rounded corners or clipping, use a frame.";
     MaskGroup, "mask_group", layer, "A group whose first child (lowest index) is an alpha mask for the other children.";
     Rect, "rect", layer, "A rectangle with optional rounded corners.";
     Ellipse, "ellipse", layer, "An ellipse; can be cut down to an arc, a pie slice or a ring.";
@@ -243,7 +246,7 @@ node_types! {
     Resize, "resize", property, "Changes the width and height of a layer's box while one anchor point stays fixed.";
     Fill, "fill", property, "Changes a layer's fill, or an artboard's background, to another colour or gradient.";
     Stroke, "stroke", property, "Changes the paint and width of a layer's stroke.";
-    CornerRadius, "corner_radius", property, "Changes the corner rounding of a rect, group or image.";
+    CornerRadius, "corner_radius", property, "Changes the corner rounding of a rect, frame, group or image.";
     Blur, "blur", property, "Changes how blurred a layer is.";
     Shadow, "shadow", property, "Changes a layer's drop shadow: colour, offset and blur.";
     Glow, "glow", property, "Changes a layer's outer glow: colour, radius and spread.";
@@ -295,7 +298,11 @@ impl NodeType {
     pub fn holds_layers(self) -> bool {
         matches!(
             self,
-            NodeType::Artboard | NodeType::Group | NodeType::MaskGroup | NodeType::Component
+            NodeType::Artboard
+                | NodeType::Frame
+                | NodeType::Group
+                | NodeType::MaskGroup
+                | NodeType::Component
         )
     }
 
@@ -326,6 +333,7 @@ impl NodeData {
     pub fn node_type(&self) -> NodeType {
         match self {
             NodeData::Artboard(_) => NodeType::Artboard,
+            NodeData::Frame(_) => NodeType::Frame,
             NodeData::Group(_) => NodeType::Group,
             NodeData::MaskGroup(_) => NodeType::MaskGroup,
             NodeData::Rect(_) => NodeType::Rect,
@@ -383,6 +391,7 @@ impl NodeData {
     pub fn layer(&self) -> Option<&LayerProps> {
         match self {
             NodeData::Artboard(n) => Some(&n.layer),
+            NodeData::Frame(n) => Some(&n.layer),
             NodeData::Group(n) => Some(&n.layer),
             NodeData::MaskGroup(n) => Some(&n.layer),
             NodeData::Rect(n) => Some(&n.layer),
@@ -402,6 +411,7 @@ impl NodeData {
     pub fn layer_mut(&mut self) -> Option<&mut LayerProps> {
         match self {
             NodeData::Artboard(n) => Some(&mut n.layer),
+            NodeData::Frame(n) => Some(&mut n.layer),
             NodeData::Group(n) => Some(&mut n.layer),
             NodeData::MaskGroup(n) => Some(&mut n.layer),
             NodeData::Rect(n) => Some(&mut n.layer),
@@ -421,6 +431,7 @@ impl NodeData {
     pub fn fill(&self) -> Option<&Paint> {
         match self {
             NodeData::Artboard(n) => n.fill.as_ref(),
+            NodeData::Frame(n) => n.fill.as_ref(),
             NodeData::Group(n) => n.fill.as_ref(),
             NodeData::Rect(n) => n.fill.as_ref(),
             NodeData::Ellipse(n) => n.fill.as_ref(),
@@ -435,6 +446,7 @@ impl NodeData {
     /// The stroke at rest, for layer types that have one and have it set.
     pub fn stroke(&self) -> Option<&Stroke> {
         match self {
+            NodeData::Frame(n) => n.stroke.as_ref(),
             NodeData::Group(n) => n.stroke.as_ref(),
             NodeData::Rect(n) => n.stroke.as_ref(),
             NodeData::Ellipse(n) => n.stroke.as_ref(),
@@ -448,9 +460,21 @@ impl NodeData {
         }
     }
 
+    /// Whether the node cuts its children off at its box, for the types
+    /// that can: a frame, a group and a component.
+    pub fn clips(&self) -> Option<bool> {
+        match self {
+            NodeData::Frame(n) => Some(n.clip),
+            NodeData::Group(n) => Some(n.clip),
+            NodeData::Component(n) => Some(n.clip),
+            _ => None,
+        }
+    }
+
     /// The corner radius at rest, for layer types that have one.
     pub fn corner_radius(&self) -> Option<CornerRadius> {
         match self {
+            NodeData::Frame(n) => Some(n.corner_radius),
             NodeData::Group(n) => Some(n.corner_radius),
             NodeData::Rect(n) => Some(n.corner_radius),
             NodeData::Image(n) => Some(n.corner_radius),
@@ -664,6 +688,7 @@ macro_rules! node_data_from {
 // wrapped by hand, because the type alone does not say which one is meant.
 node_data_from! {
     Artboard => Artboard,
+    FrameLayer => Frame,
     Group => Group,
     MaskGroup => MaskGroup,
     RectLayer => Rect,
@@ -1170,6 +1195,57 @@ mod tests {
     }
 
     #[test]
+    fn a_frame_clips_unless_it_says_it_does_not() {
+        let frame = Node::from_value(json!({
+            "id": "f1", "parent": "ab12", "index": "a0", "type": "frame", "name": "Card",
+            "width": 300, "height": 200, "fill": "#FFFFFF", "corner_radius": 12
+        }))
+        .unwrap();
+        assert_eq!(frame.node_type(), NodeType::Frame);
+        assert_eq!(frame.family(), Family::Layer);
+        assert_eq!(frame.data.clips(), Some(true));
+        assert!(NodeType::Frame.holds_layers() && !NodeType::Frame.holds_animations());
+        // The default is left out of files and written out in full dumps.
+        assert!(frame.to_value().get("clip").is_none());
+        assert_eq!(frame.to_full_value()["clip"], json!(true));
+        // Switching it off is written, and read back.
+        let open = Node::from_value(json!({
+            "id": "f2", "parent": "ab12", "index": "a0", "type": "frame", "clip": false
+        }))
+        .unwrap();
+        assert_eq!(open.data.clips(), Some(false));
+        assert_eq!(open.to_value()["clip"], json!(false));
+        assert_eq!(Node::from_value(open.to_value()).unwrap(), open);
+        // It has the look a group once had, and no field a group lacks.
+        assert!(frame.data.fill().is_some() && frame.data.stroke().is_none());
+        assert_eq!(
+            frame.data.corner_radius(),
+            Some(CornerRadius::Uniform(12.0))
+        );
+        assert!(
+            Node::from_value(json!({
+                "id": "f3", "parent": "ab12", "index": "a0", "type": "frame", "guides": []
+            }))
+            .is_err()
+        );
+        // Groups and components say what they clip the other way round.
+        let group = Node::from_value(
+            json!({ "id": "g1", "parent": "ab12", "index": "a0", "type": "group" }),
+        )
+        .unwrap();
+        assert_eq!(group.data.clips(), Some(false));
+        assert_eq!(
+            Node::from_value(
+                json!({ "id": "r1", "parent": "ab12", "index": "a0", "type": "rect" })
+            )
+            .unwrap()
+            .data
+            .clips(),
+            None
+        );
+    }
+
+    #[test]
     fn animation_groups_are_plain_folders() {
         let group = Node::from_value(json!({
             "id": "g1", "parent": "ab12", "index": "a1", "type": "animation_group", "name": "Intro"
@@ -1315,6 +1391,6 @@ mod tests {
             !NodeType::TextIn.is_entrance(),
             "text animations are their own kind"
         );
-        assert_eq!(NodeType::ALL.len(), 46);
+        assert_eq!(NodeType::ALL.len(), 47);
     }
 }

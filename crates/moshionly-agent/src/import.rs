@@ -81,7 +81,7 @@ pub enum RequestedMode {
 pub enum ImportTarget {
     /// New artboards to the right of the others.
     NewArtboards,
-    /// In front of the layers of this artboard or group.
+    /// In front of the layers of this artboard, frame or group.
     Into(NodeId),
     /// In place of the layers imported from the same source before, which
     /// keep their animations. Parts of the design that were never imported
@@ -364,6 +364,14 @@ impl PendingImport {
                 .map_err(|error| ImportError::Invalid(error.problem))?;
             Ok(outcome)
         })
+    }
+
+    /// Whether any part of the design came over before, so that applying it
+    /// with [`ImportTarget::ReplaceMatching`] would update it in place.
+    pub fn came_over_before(&self, document: &Document) -> bool {
+        earlier_versions(document, &self.parts())
+            .iter()
+            .any(Option::is_some)
     }
 
     /// The design cut into its top-level layers, each followed by what is

@@ -30,13 +30,13 @@ use crate::index::{self, IndexError};
 use crate::model::{
     AnimationGroup, Artboard, Audio, BlurAnimation, BlurPreset, ClipTiming, Component,
     CornerRadius, CornerRadiusAnimation, CounterAnimation, Direction, DirectionalBlurAnimation,
-    DirectionalBlurChange, EllipseLayer, FadePreset, Family, FillAnimation, GlowAnimation,
-    GlowChange, Group, GrowIn, GrowOut, ImageFit, ImageLayer, Instance, InstantAnimation,
-    LayerProps, MaskGroup, MoveAnimation, Node, NodeData, NodeType, NoiseAnimation, NoiseChange,
-    Offset, OpacityAnimation, Paint, PathData, PathLayer, RectLayer, ResizeAnchor, ResizeAnimation,
-    RevealPreset, RotateAnimation, ScaleAnimation, ShadowAnimation, ShadowChange, ShrinkIn,
-    ShrinkOut, SizeChange, SlidePreset, SpinPreset, StarLayer, StrokeAnimation, StrokeChange,
-    TextAnimation, TextLayer, Timing, VideoLayer,
+    DirectionalBlurChange, EllipseLayer, FadePreset, Family, FillAnimation, FrameLayer,
+    GlowAnimation, GlowChange, Group, GrowIn, GrowOut, ImageFit, ImageLayer, Instance,
+    InstantAnimation, LayerProps, MaskGroup, MoveAnimation, Node, NodeData, NodeType,
+    NoiseAnimation, NoiseChange, Offset, OpacityAnimation, Paint, PathData, PathLayer, RectLayer,
+    ResizeAnchor, ResizeAnimation, RevealPreset, RotateAnimation, ScaleAnimation, ShadowAnimation,
+    ShadowChange, ShrinkIn, ShrinkOut, SizeChange, SlidePreset, SpinPreset, StarLayer,
+    StrokeAnimation, StrokeChange, TextAnimation, TextLayer, Timing, VideoLayer,
 };
 use crate::validate::animation_applies_to;
 
@@ -59,9 +59,12 @@ pub enum BuildError {
     Artboard(String, &'static str),
     /// The operation needs a group and got something else.
     #[error(
-        "{0} is not a group, a mask_group or an animation_group, so there is nothing to ungroup"
+        "{0} is not a frame, a group, a mask_group or an animation_group, so there is nothing to ungroup"
     )]
     NotAGroup(String),
+    /// The operation needs a frame and got something else.
+    #[error("{0} is not a frame")]
+    NotAFrame(String),
     /// No ids were passed in.
     #[error("no nodes were given, so there is nothing to do")]
     Empty,
@@ -178,6 +181,8 @@ pub enum Reorder {
 pub enum GroupKind {
     /// A plain `group`.
     Group,
+    /// A `frame`: a box with a look of its own that clips what is inside it.
+    Frame,
     /// A `mask_group`: the backmost of the grouped layers masks the others.
     Mask,
     /// A `component`: a group whose look and layers instances can show.
@@ -206,7 +211,7 @@ const SHAPE_FILL: Color = Color::rgb(0xD9, 0xD9, 0xD9);
 
 /// A layer of the given type with sensible starting properties: shapes are
 /// 100 by 100 and grey, text says "Text" in black, an artboard is 1080 by
-/// 1080 and white, a path is a triangle, an image shows a transparent pixel,
+/// 1080 and white, a frame is 100 by 100 and white and clips what is in it, a path is a triangle, an image shows a transparent pixel,
 /// a component is an empty box, an instance points at
 /// [`PLACEHOLDER_COMPONENT`], and a 320 by 180 video plays
 /// [`PLACEHOLDER_VIDEO`] for the first 4 seconds.
@@ -220,6 +225,11 @@ pub fn default_layer(ty: NodeType) -> Option<NodeData> {
             duration: 4000.0,
             fill: Some(Paint::Solid(Color::WHITE)),
             guides: Vec::new(),
+        }
+        .into(),
+        NodeType::Frame => FrameLayer {
+            fill: Some(Paint::Solid(Color::WHITE)),
+            ..FrameLayer::default()
         }
         .into(),
         NodeType::Group => Group::default().into(),
@@ -617,7 +627,7 @@ fn check_holds(parent: &Node, child: NodeType, child_label: String) -> Result<()
         _ if child == NodeType::Artboard => (false, "an artboard is a root and has no parent"),
         Family::Layer => (
             parent.node_type().holds_layers(),
-            "layers go in an artboard, a group, a mask_group or a component",
+            "layers go in an artboard, a frame, a group, a mask_group or a component",
         ),
         Family::Animation => (
             parent.node_type().holds_animations(),
@@ -944,7 +954,12 @@ pub fn group(
     for id in &ids {
         let node = layer_of(document, id)?;
         if node.node_type() == NodeType::Artboard {
-            return Err(BuildError::Artboard(scene_label(node), "put in a group"));
+            let what = if kind == GroupKind::Frame {
+                "put in a frame"
+            } else {
+                "put in a group"
+            };
+            return Err(BuildError::Artboard(scene_label(node), what));
         }
         artboards.insert(document.artboard_of(id).map(|artboard| &artboard.id));
     }
@@ -980,6 +995,7 @@ pub fn group(
 
     let (name, data): (&str, NodeData) = match kind {
         GroupKind::Group => ("Group", Group::default().into()),
+        GroupKind::Frame => ("Frame", FrameLayer::default().into()),
         GroupKind::Mask => ("Mask group", MaskGroup::default().into()),
         GroupKind::Component => ("Component", Component::default().into()),
     };
@@ -1053,16 +1069,18 @@ pub fn group_animations(
     Ok((folder_id, edits))
 }
 
-/// Edits that dissolve a group, a mask group or an animation folder.
+/// Edits that dissolve a frame, a group, a mask group or an animation
+/// folder.
 ///
 /// The children take the group's place among its siblings, in their order.
 /// Layers keep their place, turn and size on the artboard. What the group
-/// itself added is lost with it: its opacity, effects, clip and mask,
-/// and the animations that targeted it.
+/// itself added is lost with it: its opacity, effects, fill, stroke, clip
+/// and mask, and the animations that targeted it. Dissolving a frame is
+/// what Figma's Ungroup does to one.
 pub fn ungroup(document: &Document, id: &NodeId) -> Result<Vec<Edit>, BuildError> {
     let node = existing(document, id)?;
     let family = match node.node_type() {
-        NodeType::Group | NodeType::MaskGroup => Family::Layer,
+        NodeType::Frame | NodeType::Group | NodeType::MaskGroup => Family::Layer,
         NodeType::AnimationGroup => Family::Animation,
         _ => return Err(BuildError::NotAGroup(node.label())),
     };
@@ -1096,6 +1114,31 @@ pub fn ungroup(document: &Document, id: &NodeId) -> Result<Vec<Edit>, BuildError
     }
     edits.push(Edit::remove(id));
     Ok(edits)
+}
+
+/// Edits that turn a frame into a plain group in place.
+///
+/// The group keeps the frame's name, box, place in the tree, effects and
+/// animations, and everything inside it stays where it is. What only a frame
+/// has is dropped: its fill, stroke, rounded corners and clipping.
+pub fn frame_to_group(document: &Document, id: &NodeId) -> Result<Vec<Edit>, BuildError> {
+    let node = existing(document, id)?;
+    let NodeData::Frame(frame) = &node.data else {
+        return Err(BuildError::NotAFrame(node.label()));
+    };
+    let group = Group {
+        layer: frame.layer.clone(),
+        ..Group::default()
+    };
+    // Type changes between group-like layers go through a patch, as an
+    // update from an agent does.
+    let mut patch = Map::new();
+    patch.insert("type".into(), json!("group"));
+    patch.insert("fill".into(), Value::Null);
+    patch.insert("stroke".into(), Value::Null);
+    patch.insert("corner_radius".into(), json!(group.corner_radius));
+    patch.insert("clip".into(), json!(group.clip));
+    Ok(vec![Edit::update(id, patch)])
 }
 
 /// Edits that remove nodes, leaving out the ones that go anyway because a
@@ -1422,7 +1465,7 @@ mod tests {
         assert!(default_layer(NodeType::FadeIn).is_none());
         // Each new layer went in front of the one before.
         let layers = document.children(&id("ab"), Family::Layer);
-        assert_eq!(layers.len(), 2 + 11);
+        assert_eq!(layers.len(), 2 + 12);
         assert_eq!(layers[..2], [id("card"), id("loose")]);
     }
 
@@ -1816,6 +1859,11 @@ mod tests {
                 "the scene “Scene 1” cannot be made into a component; only layers can",
             ]
         );
+        // Framing says frame.
+        assert_eq!(
+            said(group(&document, &[id("ab")], GroupKind::Frame).unwrap_err()),
+            "the scene “Scene 1” cannot be put in a frame; only layers can"
+        );
         // The scene's id is not in the words.
         for message in &messages {
             assert!(!message.contains("\"ab\"") && !message.contains("artboard"));
@@ -1906,6 +1954,168 @@ mod tests {
         assert!(matches!(
             ungroup(&document, &id("r1")),
             Err(BuildError::NotAGroup(_))
+        ));
+    }
+
+    /// The sample with the turned card made a frame with a fill, a radius and
+    /// a frame of its own inside it.
+    fn framed() -> Document {
+        let mut document = sample();
+        document
+            .apply(&[
+                Edit::update(
+                    "card",
+                    [
+                        ("type", json!("frame")),
+                        ("fill", json!("#FFFFFF")),
+                        ("corner_radius", json!(12)),
+                    ],
+                ),
+                add(
+                    json!({ "id": "inner", "parent": "card", "index": "a2", "type": "frame",
+                            "x": 20, "y": 20, "width": 80, "height": 80, "clip": false }),
+                ),
+                add(
+                    json!({ "id": "deep", "parent": "inner", "index": "a0", "type": "rect",
+                            "x": 5, "y": 5, "width": 20, "height": 20 }),
+                ),
+            ])
+            .unwrap();
+        document
+    }
+
+    #[test]
+    fn a_frame_wraps_layers_like_a_group_does_and_clips_them() {
+        let document = sample();
+        let world =
+            |document: &Document, layer: &str| document.world_transform(&id(layer)).unwrap();
+        let (frame_id, edits) =
+            group(&document, &[id("loose"), id("r2")], GroupKind::Frame).unwrap();
+        let framed = applied(&document, &edits);
+        let frame = framed.get(&frame_id).unwrap();
+        assert_eq!(frame.node_type(), NodeType::Frame);
+        assert_eq!(frame.name(), "Frame");
+        assert_eq!(frame.data.clips(), Some(true));
+        assert!(
+            frame.data.fill().is_none(),
+            "the look of the layers is not covered"
+        );
+        assert_eq!(
+            frame.layer().unwrap().frame(),
+            Rect::new(150.0, 100.0, 410.0, 340.0),
+            "the box around the layers"
+        );
+        // Same place in the tree as a group takes, and the layers do not move.
+        assert_eq!(
+            order(&framed, "ab", Family::Layer),
+            ["card", frame_id.as_str()]
+        );
+        assert_eq!(
+            order(&framed, frame_id.as_str(), Family::Layer),
+            ["r2", "loose"]
+        );
+        for layer in ["r2", "loose"] {
+            assert!(
+                close(world(&framed, layer), world(&document, layer)),
+                "{layer}"
+            );
+        }
+        // It nests: frame the frame, inside a frame.
+        let (outer, edits) =
+            group(&framed, std::slice::from_ref(&frame_id), GroupKind::Frame).unwrap();
+        let nested = applied(&framed, &edits);
+        assert_eq!(nested.get(&frame_id).unwrap().parent, Some(outer));
+    }
+
+    #[test]
+    fn a_frame_in_a_frame_in_a_frame_is_a_valid_document() {
+        let document = framed();
+        assert_eq!(document.artboard_of(&id("deep")).unwrap().id, id("ab"));
+        let ancestors: Vec<String> = document
+            .ancestors(&id("deep"))
+            .map(|node| node.id.to_string())
+            .collect();
+        assert_eq!(ancestors, ["inner", "card", "ab"]);
+        // A frame is never a root.
+        let mut loose = document.clone();
+        let error = loose
+            .apply(&[add(json!({ "id": "root", "index": "a9", "type": "frame" }))])
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("only artboards are roots"),
+            "{error}"
+        );
+        // And what works on a group works on a frame.
+        let mut animated = document.clone();
+        for ty in [
+            NodeType::Move,
+            NodeType::FadeIn,
+            NodeType::Fill,
+            NodeType::Stroke,
+            NodeType::CornerRadius,
+            NodeType::Resize,
+            NodeType::Blur,
+        ] {
+            let (_, edits) = add_animation(
+                &animated,
+                default_animation(ty, &id("inner"), 0.0).unwrap(),
+                None,
+            )
+            .unwrap();
+            animated = applied(&animated, &edits);
+        }
+        assert_eq!(animated.animations_targeting(&id("inner")).len(), 7);
+    }
+
+    #[test]
+    fn ungrouping_a_frame_leaves_its_layers_where_they_were() {
+        let document = framed();
+        let world =
+            |document: &Document, layer: &str| document.world_transform(&id(layer)).unwrap();
+        let edits = ungroup(&document, &id("card")).unwrap();
+        let flat = applied(&document, &edits);
+        assert_eq!(
+            order(&flat, "ab", Family::Layer),
+            ["r1", "r2", "inner", "loose"]
+        );
+        for layer in ["r1", "r2", "inner", "deep"] {
+            assert!(
+                close(world(&flat, layer), world(&document, layer)),
+                "{layer}"
+            );
+        }
+        assert!(!flat.contains(&id("card")));
+        assert!(!flat.contains(&id("move")), "the move targeted the frame");
+        assert_eq!(flat.get(&id("deep")).unwrap().parent, Some(id("inner")));
+        assert_eq!(flat.get(&id("inner")).unwrap().node_type(), NodeType::Frame);
+    }
+
+    #[test]
+    fn a_frame_turns_into_a_plain_group_in_place() {
+        let document = framed();
+        let edits = frame_to_group(&document, &id("card")).unwrap();
+        let plain = applied(&document, &edits);
+        let card = plain.get(&id("card")).unwrap();
+        assert_eq!(card.node_type(), NodeType::Group);
+        let value = card.to_value();
+        assert!(
+            value.get("fill").is_none()
+                && value.get("corner_radius").is_none()
+                && value.get("clip").is_none(),
+            "what only a frame has is gone: {value}"
+        );
+        assert_eq!(card.layer(), document.get(&id("card")).unwrap().layer());
+        // Everything in it stays where it is, and the animation on it stays.
+        assert_eq!(order(&plain, "card", Family::Layer), ["r1", "r2", "inner"]);
+        assert_eq!(plain.animations_targeting(&id("card")).len(), 1);
+        assert_eq!(
+            plain.get(&id("inner")).unwrap().node_type(),
+            NodeType::Frame
+        );
+        // Only a frame can.
+        assert!(matches!(
+            frame_to_group(&document, &id("r1")),
+            Err(BuildError::NotAFrame(_))
         ));
     }
 

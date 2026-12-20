@@ -8,6 +8,7 @@ pub fn type_label(ty: NodeType) -> &'static str {
     use NodeType as T;
     match ty {
         T::Artboard => "Scene",
+        T::Frame => "Frame",
         T::Group => "Group",
         T::MaskGroup => "Mask group",
         T::Rect => "Rectangle",

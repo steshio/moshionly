@@ -169,7 +169,7 @@ mod tests {
         let error = node(&document, "Card", "id").unwrap_err().to_string();
         assert_eq!(
             error,
-            "\"id\": there is no node with the id \"Card\". \"Card\" is the name of group \
+            "\"id\": there is no node with the id \"Card\". \"Card\" is the name of frame \
              \"card\": pass that id instead."
         );
         let error = node(&document, "zz", "target").unwrap_err().to_string();

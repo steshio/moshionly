@@ -6,7 +6,7 @@
 //! ```json
 //! {
 //!   "format": "moshionly",
-//!   "version": 5,
+//!   "version": 6,
 //!   "name": "Launch teaser",
 //!   "nodes": [
 //!     {"id":"ab12","parent":null,"index":"a0","type":"artboard","name":"Scene 1"},
@@ -40,12 +40,14 @@ pub const FORMAT: &str = "moshionly";
 ///
 /// Version 2 added the `component` and `instance` layer types, version 3
 /// the `video` layer and the `audio` timeline item, version 4 the `glow`,
-/// `noise` and `directional_blur` effects and their animations, and
-/// version 5 the `repeat`, `alternate` and `repeat_gap` fields of animations
-/// and the `guides` of an artboard. Older files read as they are; an older
-/// build asked to open a newer file says to update Moshionly instead of
-/// failing on an unknown type or field.
-pub const VERSION: u32 = 5;
+/// `noise` and `directional_blur` effects and their animations, version 5
+/// the `repeat`, `alternate` and `repeat_gap` fields of animations and the
+/// `guides` of an artboard, and version 6 the `frame` layer type, which
+/// groups that clip or paint their box turn into when an older file is
+/// opened. Older files read as they are, apart from that; an older build
+/// asked to open a newer file says to update Moshionly instead of failing
+/// on an unknown type or field.
+pub const VERSION: u32 = 6;
 
 /// The file extension of project files, without the dot.
 pub const EXTENSION: &str = "moshi";
@@ -139,8 +141,46 @@ fn migration_from(version: u32) -> Option<Migration> {
         // Versions 2 to 5 only added node types and optional fields, so an
         // older file is a valid newer file as it is.
         1..=4 => Some(|_| Ok(())),
+        5 => Some(frames_from_groups),
         _ => None,
     }
+}
+
+/// The version 5 to 6 step: groups that were really frames become frames.
+///
+/// Before frames, the editor and the Figma plugin made a frame as a group
+/// that clips its content, or that has a fill, a stroke or rounded corners
+/// of its own, and nothing else made such a group. A frame is drawn exactly
+/// as such a group was, so no file looks different afterwards, and every
+/// animation on the group still works on the frame. A frame clips unless it
+/// says it does not, so a group with a look that did not clip says so. Plain
+/// groups, mask groups and components stay as they are.
+fn frames_from_groups(file: &mut Map<String, Value>) -> Result<(), String> {
+    let Some(Value::Array(nodes)) = file.get_mut("nodes") else {
+        // Nothing to convert; loading says what is wrong with the file.
+        return Ok(());
+    };
+    for node in nodes {
+        let Value::Object(fields) = node else {
+            continue;
+        };
+        if fields.get("type").and_then(Value::as_str) != Some("group") {
+            continue;
+        }
+        let present = |name: &str| fields.get(name).is_some_and(|value| !value.is_null());
+        let rounded = match fields.get("corner_radius") {
+            Some(Value::Number(radius)) => radius.as_f64() != Some(0.0),
+            Some(Value::Array(radii)) => radii.iter().any(|radius| radius.as_f64() != Some(0.0)),
+            _ => false,
+        };
+        let clips = fields.get("clip").and_then(Value::as_bool) == Some(true);
+        if !(clips || rounded || present("fill") || present("stroke")) {
+            continue;
+        }
+        fields.insert("type".into(), Value::from("frame"));
+        fields.insert("clip".into(), Value::Bool(clips));
+    }
+    Ok(())
 }
 
 /// Brings a file's JSON from version `from` up to `to`, one step at a time.
@@ -560,7 +600,7 @@ mod tests {
             text,
             r##"{
   "format": "moshionly",
-  "version": 5,
+  "version": 6,
   "name": "Launch teaser",
   "nodes": [
     {"id":"ab12","parent":null,"index":"a0","type":"artboard","name":"Scene 1","width":1080,"height":1080,"fill":"#FFFFFF"},
@@ -653,7 +693,7 @@ mod tests {
         let text = to_string(&empty);
         assert_eq!(
             text,
-            "{\n  \"format\": \"moshionly\",\n  \"version\": 5,\n  \"name\": \"Nothing \\\"yet\\\"\",\n  \"nodes\": []\n}\n"
+            "{\n  \"format\": \"moshionly\",\n  \"version\": 6,\n  \"name\": \"Nothing \\\"yet\\\"\",\n  \"nodes\": []\n}\n"
         );
         assert_eq!(parse(&text).unwrap(), empty);
     }
@@ -706,14 +746,106 @@ mod tests {
 
     #[test]
     fn older_files_load_and_save_as_the_current_version() {
-        for version in ["1", "2", "3", "4"] {
+        for version in ["1", "2", "3", "4", "5"] {
             let old = EXAMPLE.replace("\"version\": 5", &format!("\"version\": {version}"));
-            assert_ne!(old, EXAMPLE);
+            if version != "5" {
+                assert_ne!(old, EXAMPLE);
+            }
             let document = parse(&old).unwrap();
             assert_eq!(document, parse(EXAMPLE).unwrap());
-            assert!(to_string(&document).contains("\n  \"version\": 5,\n"));
-            assert_eq!(to_value(&document)["version"], json!(5));
+            assert!(to_string(&document).contains("\n  \"version\": 6,\n"));
+            assert_eq!(to_value(&document)["version"], json!(6));
         }
+    }
+
+    /// A version 5 file the way the old editor and the Figma plugin wrote
+    /// frames: groups that clip or paint their box, beside plain ones.
+    const OLD_FRAMES: &str = r##"{
+  "format": "moshionly",
+  "version": 5,
+  "name": "Old frames",
+  "nodes": [
+    {"id":"ab","parent":null,"index":"a0","type":"artboard","width":400,"height":300},
+    {"id":"card","parent":"ab","index":"a0","type":"group","name":"Card","width":200,"height":120,"fill":"#FFFFFF","corner_radius":16,"clip":true,"source_id":"figma:f:1:2"},
+    {"id":"inner","parent":"card","index":"a0","type":"group","name":"Inner","width":100,"height":60,"clip":true},
+    {"id":"dot","parent":"inner","index":"a0","type":"ellipse","width":20,"height":20},
+    {"id":"panel","parent":"ab","index":"a1","type":"group","name":"Panel","width":50,"height":50,"stroke":{"paint":"#FF0000","width":2}},
+    {"id":"plain","parent":"ab","index":"a2","type":"group","name":"Plain","width":50,"height":50,"corner_radius":[0,0,0,0]},
+    {"id":"masked","parent":"ab","index":"a3","type":"mask_group","name":"Masked"},
+    {"id":"shade","parent":"masked","index":"a0","type":"rect"},
+    {"id":"main","parent":"ab","index":"a4","type":"component","name":"Main","fill":"#00FF00","clip":true},
+    {"id":"fade","parent":"ab","index":"a0","type":"fade_in","target":"card","start":0,"end":500}
+  ]
+}"##;
+
+    fn type_of(document: &Document, id: &str) -> crate::model::NodeType {
+        document.get(&id.into()).unwrap().node_type()
+    }
+
+    #[test]
+    fn groups_that_clip_or_paint_their_box_become_frames_when_a_version_5_file_opens() {
+        use crate::model::NodeType;
+        let document = parse(OLD_FRAMES).unwrap();
+        assert_eq!(type_of(&document, "card"), NodeType::Frame);
+        assert_eq!(type_of(&document, "inner"), NodeType::Frame, "clip alone");
+        assert_eq!(
+            type_of(&document, "panel"),
+            NodeType::Frame,
+            "a stroke alone"
+        );
+        assert_eq!(
+            type_of(&document, "plain"),
+            NodeType::Group,
+            "square corners"
+        );
+        assert_eq!(type_of(&document, "masked"), NodeType::MaskGroup);
+        assert_eq!(type_of(&document, "main"), NodeType::Component);
+        // What they had they keep, and a frame that did not clip still does not.
+        let card = document.get(&"card".into()).unwrap();
+        assert_eq!(card.to_value()["fill"], json!("#FFFFFF"));
+        assert_eq!(card.to_value()["corner_radius"], json!(16));
+        assert_eq!(card.to_value()["source_id"], json!("figma:f:1:2"));
+        assert_eq!(card.data.clips(), Some(true));
+        assert_eq!(
+            document.get(&"panel".into()).unwrap().data.clips(),
+            Some(false)
+        );
+        // Their place in the tree and their animations are untouched.
+        assert_eq!(
+            document.get(&"dot".into()).unwrap().parent,
+            Some("inner".into())
+        );
+        assert_eq!(
+            document.get(&"fade".into()).unwrap().target(),
+            Some(&"card".into())
+        );
+        document.validate().unwrap();
+    }
+
+    #[test]
+    fn a_converted_file_is_saved_as_version_6_and_opens_again_unchanged() {
+        let document = parse(OLD_FRAMES).unwrap();
+        let text = to_string(&document);
+        assert!(text.contains("\"version\": 6"), "{text}");
+        assert!(
+            text.contains(
+                r##"{"id":"card","parent":"ab","index":"a0","type":"frame","name":"Card","width":200,"height":120,"source_id":"figma:f:1:2","fill":"#FFFFFF","corner_radius":16}"##
+            ),
+            "a frame clips unless it says it does not, so `clip` is left out: {text}"
+        );
+        assert!(
+            text.contains(
+                r##""id":"panel","parent":"ab","index":"a1","type":"frame","name":"Panel","width":50,"height":50,"stroke":{"paint":"#FF0000","width":2},"clip":false"##
+            ),
+            "{text}"
+        );
+        assert_eq!(parse(&text).unwrap(), document);
+    }
+
+    #[test]
+    fn a_file_without_nodes_still_says_what_is_wrong_with_it() {
+        let error = from_value(json!({ "format": "moshionly", "version": 5 })).unwrap_err();
+        assert!(matches!(error, LoadError::BadField { field: "nodes", .. }));
     }
 
     #[test]

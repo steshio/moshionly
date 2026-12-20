@@ -200,8 +200,7 @@ fn artboard_parent(batch: &Batch, args: &Args, parent: &Parent) -> Result<(), To
                 args.field("parent"),
                 format!(
                     "An artboard is a top-level frame on the canvas and cannot go inside {label}. \
-                     Leave out \"parent\"; to make a frame inside an artboard, add a \"group\" \
-                     with \"clip\": true."
+                     Leave out \"parent\"; to make a frame inside an artboard, add a \"frame\"."
                 ),
             ))
         }
@@ -222,8 +221,8 @@ fn layer_parent(
         Parent::Root => Err(ToolError::argument(
             args.field("parent"),
             format!(
-                "Only artboards sit next to artboards on the canvas. A {ty} goes in an artboard \
-                 or a group: give \"parent\", and \"before\" or \"after\" a layer inside it."
+                "Only artboards sit next to artboards on the canvas. A {ty} goes in an artboard, \
+                 a frame or a group: give \"parent\", and \"before\" or \"after\" a layer inside it."
             ),
         )),
         Parent::Unset => match batch.scratch.artboards() {
@@ -243,7 +242,7 @@ fn layer_parent(
                 Err(args.missing(
                     "parent",
                     &format!(
-                        "the id of the artboard or group the {ty} goes in. The artboards are {}",
+                        "the id of the artboard, frame or group the {ty} goes in. The artboards are {}",
                         list.join(", ")
                     ),
                 ))

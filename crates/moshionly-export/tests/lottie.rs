@@ -660,6 +660,66 @@ fn groups_clips_and_masks_keep_their_structure() {
     }
 }
 
+/// The corners of a layer's mask, as the box they span on the scene:
+/// `[left, top, right, bottom]`.
+fn mask_box(layer: &Value) -> [f64; 4] {
+    let vertices = layer["masksProperties"][0]["pt"]["k"]["v"]
+        .as_array()
+        .expect("a mask with points");
+    let mut spans = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+    for vertex in vertices {
+        let (x, y) = (vertex[0].as_f64().unwrap(), vertex[1].as_f64().unwrap());
+        spans = [
+            spans[0].min(x),
+            spans[1].min(y),
+            spans[2].max(x),
+            spans[3].max(y),
+        ];
+    }
+    spans
+}
+
+#[test]
+fn frames_inside_frames_each_clip_inside_the_one_above() {
+    let nodes = r##",{"id":"outer","parent":"board","index":"a0","type":"frame","name":"Outer",
+            "x":10,"y":10,"width":200,"height":200,"fill":"#EEEEEE"}
+        ,{"id":"inner","parent":"outer","index":"a0","type":"frame","name":"Inner",
+            "x":100,"y":100,"width":200,"height":100,"corner_radius":10}
+        ,{"id":"deep","parent":"inner","index":"a0","type":"frame","name":"Deep",
+            "x":10,"y":10,"width":50,"height":50,"clip":false}
+        ,{"id":"dot","parent":"deep","index":"a0","type":"ellipse","name":"Dot",
+            "x":-20,"y":-20,"width":300,"height":300,"fill":"#0D99FF"}"##;
+    let (lottie, exported) = export_document(document(1000.0, nodes), Settings::default());
+    assert!(exported.warnings.is_empty(), "{:?}", exported.warnings);
+
+    // The outer frame is cut to its box, and holds the layers inside it.
+    let outer = layer(&lottie["layers"], "Outer");
+    assert_eq!(outer["hasMask"], true);
+    assert_eq!(mask_box(outer), [10.0, 10.0, 210.0, 210.0]);
+    let in_outer = &asset(&lottie, &outer["refId"])["layers"];
+
+    // The frame inside it is cut to its own, smaller box.
+    let inner = layer(in_outer, "Inner");
+    assert_eq!(inner["hasMask"], true);
+    assert_eq!(
+        mask_box(inner),
+        [110.0, 110.0, 310.0, 210.0],
+        "where the inner frame is on the scene: the outer frame's corner plus its own"
+    );
+    let in_inner = &asset(&lottie, &inner["refId"])["layers"];
+
+    // A frame told not to clip adds no mask, so its content is cut only by
+    // the frames around it.
+    let deep = layer(in_inner, "Deep");
+    assert_ne!(deep["hasMask"], true);
+    let dot = if deep["ty"] == 0 {
+        layer(&asset(&lottie, &deep["refId"])["layers"], "Dot")
+    } else {
+        layer(in_inner, "Dot")
+    };
+    assert_eq!(dot["ty"], 4);
+}
+
 #[test]
 fn instances_bring_their_components_content_and_animations() {
     let nodes = r##",{"id":"main","parent":"board","index":"a0","type":"component","name":"Main",

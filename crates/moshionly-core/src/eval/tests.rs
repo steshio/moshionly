@@ -753,7 +753,109 @@ fn groups_nest_their_children() {
 }
 
 #[test]
-fn a_group_can_be_a_frame_with_fill_clip_and_outline() {
+fn a_frame_clips_its_layers_unless_it_is_switched_off() {
+    let document = document(json!([
+        { "id": "f", "type": "frame", "x": 50, "y": 50, "width": 200, "height": 100,
+          "fill": "#EEEEEE", "stroke": { "width": 2 }, "corner_radius": 16, "shadow": {} },
+        { "id": "child", "type": "rect", "parent": "f", "x": 150, "y": 50, "width": 100, "height": 100 },
+        { "id": "open", "type": "frame", "x": 50, "y": 200, "width": 100, "height": 50, "clip": false },
+        { "id": "spill", "type": "rect", "parent": "open", "x": 60, "y": 0, "width": 100, "height": 50 }
+    ]));
+    let scene = at(&document, 0.0);
+    let frame = &scene.nodes[0];
+    let [background, holder, outline] = frame.children() else {
+        panic!("expected three parts, got {:?}", frame.children());
+    };
+    assert!(frame.shadow.is_some() && frame.clip.is_none());
+    assert!(matches!(
+        &background.content,
+        Content::Rect { fill: Some(_), .. }
+    ));
+    assert!(matches!(
+        &outline.content,
+        Content::Rect {
+            stroke: Some(_),
+            ..
+        }
+    ));
+    assert_eq!(
+        holder.clip,
+        Some(Clip {
+            rect: Rect::new(0.0, 0.0, 200.0, 100.0),
+            radii: [16.0; 4]
+        })
+    );
+    // What sticks out of a frame is neither drawn nor hit...
+    assert_eq!(
+        scene.hit_test(Point::new(240.0, 140.0)),
+        [id("f"), id("child")]
+    );
+    assert!(scene.hit_test(Point::new(280.0, 140.0)).is_empty());
+    // ...unless the frame does not clip.
+    let open = &scene.nodes[1];
+    assert!(open.children().iter().all(|part| part.clip.is_none()));
+    assert_eq!(
+        scene.hit_test(Point::new(120.0, 225.0)),
+        [id("open"), id("spill")]
+    );
+}
+
+#[test]
+fn frames_in_frames_clip_at_every_level() {
+    let document = document(json!([
+        { "id": "outer", "type": "frame", "x": 0, "y": 0, "width": 200, "height": 200 },
+        { "id": "inner", "type": "frame", "parent": "outer", "x": 100, "y": 100, "width": 200, "height": 200 },
+        { "id": "deep", "type": "rect", "parent": "inner", "x": 0, "y": 0, "width": 300, "height": 300 }
+    ]));
+    let scene = at(&document, 0.0);
+    // Inside both frames: hit. Past the inner frame's edge, inside neither:
+    // the outer frame's edge cuts the inner frame, whose own box reaches further.
+    assert_eq!(
+        scene.hit_test(Point::new(150.0, 150.0)),
+        [id("outer"), id("inner"), id("deep")]
+    );
+    assert!(scene.hit_test(Point::new(250.0, 250.0)).is_empty());
+    assert!(scene.hit_test(Point::new(250.0, 150.0)).is_empty());
+    // Each frame cuts at its own box.
+    let outer = node(&scene, "outer");
+    let inner = node(&scene, "inner");
+    let clips = |node: &SceneNode| {
+        node.children()
+            .iter()
+            .filter_map(|part| part.clip.map(|clip| clip.rect))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(clips(outer), [Rect::new(0.0, 0.0, 200.0, 200.0)]);
+    assert_eq!(clips(inner), [Rect::new(0.0, 0.0, 200.0, 200.0)]);
+}
+
+#[test]
+fn a_frame_draws_exactly_what_a_group_with_the_same_look_drew() {
+    let look = json!({
+        "x": 50, "y": 50, "width": 200, "height": 100, "rotation": 10, "opacity": 80,
+        "fill": "#EEEEEE", "stroke": { "width": 2 }, "corner_radius": [4, 8, 12, 16],
+        "clip": true, "shadow": {}
+    });
+    let with = |ty: &str| {
+        let mut frame = look.clone();
+        frame["type"] = json!(ty);
+        frame["id"] = json!("g");
+        document(json!([
+            frame,
+            { "id": "child", "type": "rect", "parent": "g", "x": 150, "y": 50, "width": 100, "height": 100 },
+            { "id": "slide", "type": "slide_in", "target": "g", "start": 0, "end": 1000, "distance": 60 },
+            { "id": "grow", "type": "resize", "target": "g", "start": 0, "end": 1000, "to": { "width": 300 } },
+            { "id": "round", "type": "corner_radius", "target": "g", "start": 0, "end": 1000, "to": 30 }
+        ]))
+    };
+    let (group, frame) = (with("group"), with("frame"));
+    for time in [0.0, 300.0, 1000.0] {
+        assert_eq!(at(&group, time), at(&frame, time), "at {time} ms");
+    }
+}
+
+#[test]
+fn a_group_can_still_have_a_fill_clip_and_outline_as_older_files_wrote() {
     let document = document(json!([
         { "id": "g", "type": "group", "x": 50, "y": 50, "width": 200, "height": 100,
           "fill": "#EEEEEE", "stroke": { "width": 2 }, "corner_radius": 16, "clip": true, "shadow": {} },

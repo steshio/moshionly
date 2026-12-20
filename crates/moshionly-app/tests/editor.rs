@@ -1083,7 +1083,13 @@ fn layers_copy_paste_duplicate_and_group() {
     assert!(copied.contains("\"moshionly\":\"clipboard\""));
     harness.run();
 
-    let groups = |harness: &Harness<'_, Shell>| layers_of(harness, moshionly_core::NodeType::Group);
+    // The card is a frame, and the group made around it a plain group: both
+    // are boxes that hold layers.
+    let groups = |harness: &Harness<'_, Shell>| {
+        let mut boxes = layers_of(harness, moshionly_core::NodeType::Group);
+        boxes.extend(layers_of(harness, moshionly_core::NodeType::Frame));
+        boxes
+    };
     harness.event(egui::Event::Paste(copied));
     harness.run();
     assert_eq!(groups(&harness).len(), 2);

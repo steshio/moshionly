@@ -30,8 +30,8 @@ pub(crate) static APPLY_EDITS: ToolDef = ToolDef {
         checked as a whole and applied completely or not at all, and the person can undo it in \
         one step. Operations run in order, each seeing what the ones before it did.\n\
         - add: a new layer or animation. \"node\" holds its \"type\" and the fields to set \
-        (get_schema shows them). A layer goes in \"parent\", an artboard or group (with one \
-        artboard it may be left out). An animation needs \"node.target\", the layer it changes, \
+        (get_schema shows them). A layer goes in \"parent\", an artboard, frame or group (with \
+        one artboard it may be left out). An animation needs \"node.target\", the layer it changes, \
         and goes on that layer's artboard timeline; \"start\" defaults to 0 and \"end\" to a \
         typical length for the type. An audio item has no target: it goes on the timeline of \
         \"parent\", an artboard. Give \"temp_id\" to use the new node in later operations \
@@ -226,7 +226,7 @@ fn schema() -> Value {
         },
         "parent": {
             "type": "string",
-            "description": "add, move, clone: the artboard or group a layer goes in, or the artboard or animation_group an animation or an audio item goes in."
+            "description": "add, move, clone: the artboard, frame or group a layer goes in, or the artboard or animation_group an animation or an audio item goes in."
         },
         "position": {
             "type": "string",

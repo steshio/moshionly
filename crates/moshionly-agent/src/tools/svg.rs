@@ -40,7 +40,7 @@ pub(crate) static IMPORT_SVG: ToolDef = ToolDef {
                 },
                 "parent": {
                     "type": "string",
-                    "description": "The id of the artboard or group to put the SVG in. Default: the artboard, when there is only one."
+                    "description": "The id of the artboard, frame or group to put the SVG in. Default: the artboard, when there is only one."
                 },
                 "x": {
                     "type": "number",

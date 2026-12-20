@@ -581,11 +581,15 @@ pub(super) fn reorder_edits(document: &Document, ids: &[NodeId], step: Reorder) 
     edits
 }
 
-/// Whether `id` is a layer that holds layers and can be dissolved.
+/// Whether `id` is a layer that holds layers and can be dissolved: a group,
+/// a mask group or a frame.
 fn is_group(document: &Document, id: &NodeId) -> bool {
-    document
-        .get(id)
-        .is_some_and(|node| matches!(node.node_type(), NodeType::Group | NodeType::MaskGroup))
+    document.get(id).is_some_and(|node| {
+        matches!(
+            node.node_type(),
+            NodeType::Group | NodeType::MaskGroup | NodeType::Frame
+        )
+    })
 }
 
 /// The layers a mask group is made of for the selection: the selected

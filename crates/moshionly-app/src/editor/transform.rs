@@ -51,16 +51,18 @@ pub struct Item {
 }
 
 /// Whether resizing `node` scales what is inside it. A group that does not
-/// clip behaves like a Figma group: its contents stretch with it. A group
-/// that clips behaves like a Figma frame: its box changes and its contents
-/// stay as they are. A mask group stretches like a group, and a main
-/// component like the group it was made from. An instance holds no layers:
+/// clip behaves like a Figma group: its contents stretch with it. A frame,
+/// like a Figma frame, and a group that clips: its box changes and its
+/// contents stay as they are. A mask group stretches like a group, and a
+/// main component like the group it was made from. An instance holds no layers:
 /// its box changes, and the engine scales what it shows to fill it.
 pub fn scales_contents(node: &Node) -> bool {
     match &node.data {
         NodeData::Group(group) => !group.clip,
         NodeData::Component(component) => !component.clip,
         NodeData::MaskGroup(_) => true,
+        // A frame keeps its contents as they are, with or without clipping.
+        NodeData::Frame(_) => false,
         _ => false,
     }
 }
@@ -572,6 +574,29 @@ mod tests {
 
     fn item(id: &str) -> Item {
         Item::of(&document(), &NodeId::from(id)).unwrap()
+    }
+
+    #[test]
+    fn resizing_a_frame_changes_its_box_and_leaves_what_is_inside_as_it_is() {
+        let document = io::parse(
+            r##"{"format":"moshionly","version":6,"name":"Test","nodes":[
+            {"id":"ab","parent":null,"index":"a0","type":"artboard","width":1000,"height":1000},
+            {"id":"open","parent":"ab","index":"a0","type":"frame","width":100,"height":100,"clip":false},
+            {"id":"shut","parent":"ab","index":"a1","type":"frame","width":100,"height":100},
+            {"id":"plain","parent":"ab","index":"a2","type":"group","width":100,"height":100}
+            ]}"##,
+        )
+        .unwrap();
+        let scales = |id: &str| scales_contents(document.get(&NodeId::from(id)).unwrap());
+        assert!(
+            !scales("open"),
+            "with or without clipping, a frame keeps what is in it"
+        );
+        assert!(!scales("shut"));
+        assert!(
+            scales("plain"),
+            "a group that does not clip stretches its contents"
+        );
     }
 
     fn apply(edits: &[Edit]) -> Document {

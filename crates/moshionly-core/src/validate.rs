@@ -101,8 +101,8 @@ impl Problem {
 ///   `instance` and `video`.
 /// - `stroke` needs a layer with a stroke: everything but `mask_group`,
 ///   `instance` and `artboard`.
-/// - `corner_radius` works on `rect`, `group`, `image`, `component` and
-///   `video`.
+/// - `corner_radius` works on `rect`, `frame`, `group`, `image`, `component`
+///   and `video`.
 /// - `text_in`, `text_out` and `counter` work on `text`.
 /// - Everything else works on every layer except an artboard.
 ///
@@ -121,7 +121,7 @@ pub fn animation_applies_to(animation: NodeType, layer: NodeType) -> bool {
         T::Stroke => !matches!(layer, T::MaskGroup | T::Instance),
         T::CornerRadius => matches!(
             layer,
-            T::Rect | T::Group | T::Image | T::Component | T::Video
+            T::Rect | T::Frame | T::Group | T::Image | T::Component | T::Video
         ),
         T::TextIn | T::TextOut | T::Counter => layer == T::Text,
         _ => true,
@@ -185,6 +185,11 @@ pub(crate) fn check_values(node: &Node) -> Result<(), Problem> {
             check.artboard_defaults(&artboard.layer)?;
             check.paint("fill", artboard.fill.as_ref())?;
             check.guides(&artboard.guides)?;
+        }
+        NodeData::Frame(frame) => {
+            check.paint("fill", frame.fill.as_ref())?;
+            check.stroke(frame.stroke.as_ref())?;
+            check.radius("corner_radius", Some(frame.corner_radius))?;
         }
         NodeData::Group(group) => {
             check.paint("fill", group.fill.as_ref())?;
@@ -801,7 +806,7 @@ fn check_parent(document: &Document, node: &Node) -> Result<(), Problem> {
     };
     let family = node.family();
     let holders = match family {
-        Family::Layer => "an artboard, a group, a mask_group or a component",
+        Family::Layer => "an artboard, a frame, a group, a mask_group or a component",
         Family::Animation => "an artboard or an animation_group",
     };
     let is_artboard = node.node_type() == NodeType::Artboard;
@@ -1431,7 +1436,7 @@ mod tests {
         }
         assert_eq!(
             targets_of(T::CornerRadius),
-            "group, rect, image, component or video"
+            "frame, group, rect, image, component or video"
         );
         assert_eq!(targets_of(T::Counter), "text");
     }

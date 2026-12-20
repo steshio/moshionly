@@ -213,9 +213,9 @@ fn a_frame_moved_into_another_frame_since_comes_over_as_new() {
     let artboards = session.document().artboards().len();
 
     // In Figma the frame now sits inside another frame, so it comes over as
-    // a group, which cannot take the artboard's place.
+    // a frame, which cannot take the scene's place.
     let mut nodes = design("#FF5A1F");
-    nodes[0]["type"] = json!("group");
+    nodes[0]["type"] = json!("frame");
     let moved = read(&envelope(nodes)).unwrap();
     let outcome = moved
         .apply(&session, &ImportTarget::ReplaceMatching)
@@ -238,7 +238,50 @@ fn a_frame_moved_into_another_frame_since_comes_over_as_new() {
                 .is_some_and(|id| id == "figma:abc:1:1")
         })
         .count();
-    assert_eq!(copies, 2, "the first artboard and one group");
+    assert_eq!(copies, 2, "the first scene and one frame");
+}
+
+#[test]
+fn a_design_knows_whether_it_came_over_before() {
+    let session = demo_session();
+    let pending = read(&envelope(design("#0D99FF"))).unwrap();
+    assert!(!pending.came_over_before(&session.document()));
+    pending
+        .apply(&session, &ImportTarget::ReplaceMatching)
+        .unwrap();
+    assert!(
+        pending.came_over_before(&session.document()),
+        "once it is in the file a second send would update it"
+    );
+}
+
+#[test]
+fn a_frame_sent_to_go_inside_a_layer_comes_over_nested_as_a_frame() {
+    let session = demo_session();
+    let document = session.document();
+    let holder = document
+        .artboards()
+        .first()
+        .cloned()
+        .expect("the demo has a scene");
+    let mut nodes = design("#0D99FF");
+    nodes[0]["type"] = json!("frame");
+    let pending = read(&envelope(nodes)).unwrap();
+    let outcome = pending
+        .apply(&session, &ImportTarget::Into(holder.clone()))
+        .unwrap();
+    let document = session.document();
+    let [root] = &outcome.roots[..] else {
+        panic!("one frame came over")
+    };
+    let frame = document.get(root).unwrap();
+    assert_eq!(frame.node_type(), moshionly_core::NodeType::Frame);
+    assert_eq!(frame.parent.as_ref(), Some(&holder));
+    assert_eq!(
+        document.children(root, moshionly_core::Family::Layer).len(),
+        1,
+        "the box came with it"
+    );
 }
 
 #[test]

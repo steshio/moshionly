@@ -125,7 +125,7 @@ fn run(context: &Context<'_>, args: &Args) -> Result<ToolOutput, ToolError> {
         "height": info.height,
     });
     result["hint"] = json!(
-        "Add it with apply_edits, {\"op\":\"add\",\"parent\":\"<artboard or group>\",\"node\":\
+        "Add it with apply_edits, {\"op\":\"add\",\"parent\":\"<artboard, frame or group>\",\"node\":\
          <node above>}, and change width and height by the same factor to keep its proportions."
     );
     Ok(ToolOutput::json(&result))

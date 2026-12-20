@@ -345,7 +345,7 @@ pub struct StrokeChange {
     pub width: Option<f64>,
 }
 
-/// `corner_radius`: changes the corner rounding of a rect, group or image.
+/// `corner_radius`: changes the corner rounding of a rect, frame, group or image.
 /// Replacing. Each corner animates on its own.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

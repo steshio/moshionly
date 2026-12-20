@@ -158,7 +158,7 @@ fn describe(result: &mut Value, stored: &str, info: &MediaInfo) {
             "end": end,
         });
         result["hint"] = json!(
-            "Add it with apply_edits, {\"op\":\"add\",\"parent\":\"<artboard or group>\",\"node\":\
+            "Add it with apply_edits, {\"op\":\"add\",\"parent\":\"<artboard, frame or group>\",\"node\":\
              <node above>}. Change width and height by the same factor to keep its proportions. \
              \"start\" and \"end\" place it on the timeline; it plays its file from \
              \"trim_start\", so keep end - start at most the duration minus trim_start. Set \

@@ -19,10 +19,17 @@ and change it only through the tools. Every apply_edits call is one step the per
 # How a file is built
 - A file holds artboards: frames on the canvas, each with a size and a timeline whose length \
 is its duration in milliseconds.
-- Layers are what is drawn: group, mask_group, rect, ellipse, star, path, text, image, \
-component, instance, video. A layer's x and y are its top-left corner inside its parent (artboard or \
-group); rotation and scale turn and size it around its centre. Later siblings are drawn in front \
-of earlier ones.
+- Layers are what is drawn: frame, group, mask_group, rect, ellipse, star, path, text, image, \
+component, instance, video. A layer's x and y are its top-left corner inside its parent (artboard, \
+frame or group); rotation and scale turn and size it around its centre. Later siblings are drawn in \
+front of earlier ones. The person calls an artboard a scene.
+- A frame is a box inside an artboard or another frame, nested to any depth: a card, a screen, a \
+panel. It has a fixed width and height, its own fill, stroke and corner_radius, and it clips what \
+is inside it to its box and rounded corners unless \"clip\" is false. Make one with add \
+{\"type\":\"frame\",\"x\":40,\"y\":40,\"width\":300,\"height\":200,\"fill\":\"#FFFFFF\",\"corner_radius\":24} \
+with \"parent\" the artboard or frame it goes in, and put layers in it with \"parent\" (or move \
+them in); animate it like any layer: its layers go with it. A group is plain: it only keeps layers together to move, scale or fade them as one, \
+and has no fill or box of its own. Use a frame, not a group, for anything that looks like a box.
 - A mask_group shows its layers only where its first child (the one drawn furthest back, \
 lowest index) is opaque; that child is the mask and is not drawn itself. For a reveal, add a \
 move to the mask layer, not to the group: the window slides across layers that stay where they \

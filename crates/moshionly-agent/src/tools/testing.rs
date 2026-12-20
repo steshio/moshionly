@@ -10,11 +10,15 @@ use crate::tools::Tools;
 
 /// A project with two artboards.
 ///
-/// `scene` (1080 by 1080, 4 seconds) holds the group `card` with the rect
+/// `scene` (1080 by 1080, 4 seconds) holds the frame `card` with the rect
 /// `accent`, the text `title` and the ellipse `dot` inside it, and the rect
 /// `badge` in front of the card. Its timeline has the fade `cardfade` on
 /// the card, the move `dotmove` on the dot, and the folder `extras` holding
 /// the opacity animation `titlefade` on the title. `second` is empty.
+///
+/// The file is written the way version 1 files were, with `card` a group that
+/// has a fill, rounded corners and clips, so every test that reads it also
+/// reads what opening an older file turns such a group into: a frame.
 pub(crate) const DEMO: &str = r##"{
   "format": "moshionly",
   "version": 1,

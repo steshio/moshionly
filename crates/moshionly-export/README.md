@@ -219,6 +219,7 @@ is set to the centre of the layer's box, as Moshionly does).
 | Arrowheads and markers on stroke ends | Small filled shapes (and round-ended lines for a line arrow) in the stroke's paint, with the stroke shortened under them, all keyframed with the path |
 | Group that only moves its children | A null layer the children are parented to |
 | Group that fades, blends, has effects or clips | A precomposition, sized to cover all of it that can be seen; a clip is a mask of its rounded box |
+| Frame | Like a group that clips (a frame inside a frame is cut to its own box, inside the one above it), or like a plain group when Clip content is off; its fill and stroke are drawn behind what it holds |
 | Mask group | A track matte: the mask over a precomposition of the rest |
 | Component | Like a group, where it is placed |
 | Instance | Like a group holding copies of its component's layers and of their animations, later by its time offset (a negative offset cannot start them before 0 ms; see Warnings): the export detaches every instance on a copy of the document first |

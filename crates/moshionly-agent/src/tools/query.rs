@@ -703,7 +703,7 @@ mod tests {
         assert_eq!(
             result["nodes"],
             json!([
-                { "id": "card", "type": "group", "fill": "#FFFFFF", "opacity": 100,
+                { "id": "card", "type": "frame", "fill": "#FFFFFF", "opacity": 100,
                   "box": [240, 340, 600, 400], "artboard": "scene", "family": "layer",
                   "child_count": 3, "animation_count": 1 },
                 { "id": "dot", "type": "ellipse", "fill": "#0D99FF", "opacity": 100,
@@ -741,7 +741,7 @@ mod tests {
             result["nodes"],
             json!([
                 { "id": "scene", "type": "artboard", "name": "Launch", "children": [
-                    { "id": "card", "type": "group", "name": "Card", "children": [
+                    { "id": "card", "type": "frame", "name": "Card", "children": [
                         { "id": "accent", "type": "rect", "name": "Accent" },
                         { "id": "title", "type": "text", "name": "Title" },
                         { "id": "dot", "type": "ellipse", "name": "Dot" },
@@ -843,7 +843,7 @@ mod tests {
         let error = call_error(&tools, "query_nodes", json!({ "artboard": "card" }));
         assert!(error.contains("It is in the artboard \"scene\""), "{error}");
         let error = call_error(&tools, "query_nodes", json!({ "parent": "Card" }));
-        assert!(error.contains("is the name of group \"card\""), "{error}");
+        assert!(error.contains("is the name of frame \"card\""), "{error}");
         let error = call_error(&tools, "query_nodes", json!({ "limit": 0 }));
         assert!(error.contains("a whole number from 1 to 500"), "{error}");
 

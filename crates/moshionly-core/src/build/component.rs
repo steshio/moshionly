@@ -68,7 +68,10 @@ pub fn make_component(
         }
     }
     if let [only] = top[..]
-        && document.get(only).map(Node::node_type) == Some(NodeType::Group)
+        && matches!(
+            document.get(only).map(Node::node_type),
+            Some(NodeType::Group | NodeType::Frame)
+        )
     {
         return Ok((only.clone(), vec![Edit::set(only, "type", "component")]));
     }

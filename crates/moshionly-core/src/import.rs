@@ -5,8 +5,8 @@
 //! are only good for ordering, and it holds no animations. The helpers in
 //! this module turn such a list into edits:
 //!
-//! - [`insert`] adds the design with fresh ids, inside an existing artboard
-//!   or group, or as new artboards;
+//! - [`insert`] adds the design with fresh ids, inside an existing artboard,
+//!   frame or group, or as new artboards;
 //! - [`replace_keeping_animations`] swaps a design that was imported before
 //!   for a new version of itself, and moves the animations over to the
 //!   layers that are still there, recognised by their `source_id`.
@@ -22,7 +22,10 @@ use crate::document::Document;
 use crate::edit::Edit;
 use crate::id::NodeId;
 use crate::index::{self, IndexError};
-use crate::model::{Artboard, Component, Family, Group, LayerProps, Node, NodeData, NodeType};
+use crate::model::{
+    Artboard, BlendMode, Component, CornerRadius, Family, FrameLayer, LayerProps, Node, NodeData,
+    NodeType,
+};
 use crate::schema::read_node;
 use crate::validate::{self, Problem, animation_applies_to};
 
@@ -45,7 +48,7 @@ pub enum ImportError {
     DuplicateId(NodeId),
     /// A node sits inside a node that cannot hold layers, or inside itself.
     #[error(
-        "{child} cannot be inside {parent}: layers go in an artboard, a group, a mask_group or a component"
+        "{child} cannot be inside {parent}: layers go in an artboard, a frame, a group, a mask_group or a component"
     )]
     BadParent {
         /// The node.
@@ -55,7 +58,7 @@ pub enum ImportError {
     },
     /// An artboard is inside another node of the design.
     #[error(
-        "{0} is an artboard inside another node; artboards cannot be nested, so send inner frames as groups"
+        "{0} is an artboard inside another node; artboards cannot be nested, so send inner frames as frames"
     )]
     NestedArtboard(String),
     /// Parents form a loop.
@@ -69,7 +72,7 @@ pub enum ImportError {
     UnknownNode(NodeId),
     /// The place to import to cannot hold layers.
     #[error(
-        "{0} cannot hold layers; import into an artboard, a group, a mask_group or a component"
+        "{0} cannot hold layers; import into an artboard, a frame, a group, a mask_group or a component"
     )]
     BadDestination(String),
     /// A replacement needs one top-level layer to take the place of the old one.
@@ -77,9 +80,10 @@ pub enum ImportError {
         "the new design has {0} top-level layers, but a replacement needs exactly one to take the place of the old one"
     )]
     NotOneRoot(usize),
-    /// An artboard can only be replaced by an artboard.
+    /// An artboard can only be replaced by an artboard, or by a frame that
+    /// can be one.
     #[error(
-        "{old} is an artboard and can only be replaced by an artboard, but the new design is {new}"
+        "{old} is an artboard and can only be replaced by an artboard, or by a frame that an artboard can stand for (one with no stroke, rounded corners, turn, scale, opacity, blend mode or effects), but the new design is {new}"
     )]
     NotAnArtboard {
         /// The artboard to replace.
@@ -107,11 +111,13 @@ impl From<BuildError> for ImportError {
 /// Where an imported design goes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Destination {
-    /// In front of the other layers in this artboard, group or mask group.
-    /// A top-level artboard of the design becomes a clipping group.
+    /// In front of the other layers in this artboard, frame, group or mask
+    /// group. A top-level artboard of the design becomes a frame, with
+    /// everything inside it nested in that frame.
     Into(NodeId),
     /// Onto the canvas as new artboards, to the right of the existing ones.
-    /// A top-level layer of the design that is not an artboard gets an
+    /// A top-level frame of the design becomes an artboard, when an artboard
+    /// can stand for it. Any other top-level layer of the design gets an
     /// artboard of its own size around it.
     NewArtboards,
 }
@@ -288,10 +294,12 @@ fn with_components(node: &Node, ids: &HashMap<NodeId, NodeId>) -> Node {
     copy
 }
 
-/// An artboard of a design turned into a group, for use inside another
-/// artboard. It keeps its name, size and background, and clips like an
-/// artboard does.
-fn as_group(node: &Node) -> Node {
+/// An artboard turned into a frame, for use inside another artboard or
+/// frame: a scene pasted into a scene. It keeps its name, size, background
+/// and what it came from, and clips like an artboard does. It is placed at
+/// the corner of what holds it, and has no timeline of its own any more: the
+/// caller moves that over. Anything else is returned as it is.
+pub fn scene_as_frame(node: &Node) -> Node {
     let NodeData::Artboard(artboard) = &node.data else {
         return node.clone();
     };
@@ -299,18 +307,56 @@ fn as_group(node: &Node) -> Node {
         id: node.id.clone(),
         parent: node.parent.clone(),
         index: node.index.clone(),
-        data: Group {
+        data: FrameLayer {
             layer: LayerProps {
                 x: 0.0,
                 y: 0.0,
                 ..artboard.layer.clone()
             },
             fill: artboard.fill.clone(),
-            clip: true,
-            ..Group::default()
+            ..FrameLayer::default()
         }
         .into(),
     }
+}
+
+/// The artboard that stands for a frame of a design, when there is one: a
+/// frame that is only a box with a background. An artboard cannot turn,
+/// scale, fade, blend, blur, cast a shadow, have a stroke or have rounded
+/// corners, so a frame with any of those has none, and an artboard cuts off
+/// what sticks out of it whether the frame clips or not.
+fn as_artboard(node: &Node) -> Option<Node> {
+    let NodeData::Frame(frame) = &node.data else {
+        return None;
+    };
+    let layer = &frame.layer;
+    let plain = frame.stroke.is_none()
+        && frame.corner_radius == CornerRadius::default()
+        && layer.rotation == 0.0
+        && layer.scale == 1.0
+        && layer.opacity == 100.0
+        && layer.blur == 0.0
+        && layer.blend_mode == BlendMode::Normal
+        && layer.shadow.is_none()
+        && layer.glow.is_none()
+        && layer.noise.is_none()
+        && layer.directional_blur.is_none();
+    plain.then(|| Node {
+        id: node.id.clone(),
+        parent: node.parent.clone(),
+        index: node.index.clone(),
+        data: Artboard {
+            layer: LayerProps {
+                width: layer.width.max(1.0),
+                height: layer.height.max(1.0),
+                ..layer.clone()
+            },
+            duration: crate::defaults::artboard_duration(),
+            fill: frame.fill.clone(),
+            guides: Vec::new(),
+        }
+        .into(),
+    })
 }
 
 fn checked(nodes: Vec<Node>) -> Result<Vec<Edit>, ImportError> {
@@ -353,7 +399,7 @@ pub fn insert(
             )?;
             for (root, index) in design.roots.iter().zip(indices) {
                 let mut copy =
-                    as_group(&with_components(root, &ids)).with_id(ids[&root.id].clone());
+                    scene_as_frame(&with_components(root, &ids)).with_id(ids[&root.id].clone());
                 copy.parent = Some(parent.clone());
                 copy.index = index;
                 roots.push(copy.id.clone());
@@ -449,8 +495,8 @@ pub fn insert(
 /// other animations go: those on layers that have no counterpart any more,
 /// and those of a type that does not work on what their layer has become.
 ///
-/// A component of the old design whose counterpart is a group stays a
-/// component: the group becomes one, and the instances outside the old
+/// A component of the old design whose counterpart is a group or a frame
+/// stays a component: that layer becomes one, and the instances outside the old
 /// design show it from then on. The instances of any other component of
 /// the old design are detached first (see
 /// [`detach`](crate::build::detach)), so they keep their look.
@@ -468,20 +514,23 @@ pub fn replace_keeping_animations(
         return Err(ImportError::NotOneRoot(design.roots.len()));
     };
     let replaces_artboard = old_root.node_type() == NodeType::Artboard;
-    if replaces_artboard && new_root.node_type() != NodeType::Artboard {
-        return Err(ImportError::NotAnArtboard {
-            old: old_root.label(),
-            new: new_root.label(),
-        });
-    }
     let ids = design.fresh_ids();
 
     // The new top layer takes over the place of the old one.
-    let mut root = match replaces_artboard {
-        true => with_components(new_root, &ids),
-        false => as_group(&with_components(new_root, &ids)),
-    }
-    .with_id(ids[&new_root.id].clone());
+    let sent = with_components(new_root, &ids).with_id(ids[&new_root.id].clone());
+    let mut root = match (replaces_artboard, sent.node_type()) {
+        // A scene takes a scene's place.
+        (true, NodeType::Artboard) => sent,
+        // A frame stands in for a scene when a scene can stand for it, as a
+        // frame that was moved into another since then does.
+        (true, _) => as_artboard(&sent).ok_or_else(|| ImportError::NotAnArtboard {
+            old: old_root.label(),
+            new: new_root.label(),
+        })?,
+        // A scene that is put inside another layer is a frame there.
+        (false, NodeType::Artboard) => scene_as_frame(&sent),
+        (false, _) => sent,
+    };
     root.parent = old_root.parent.clone();
     root.index = old_root.index.clone();
     if let (Some(new), Some(old)) = (root.data.layer_mut(), old_root.layer()) {
@@ -605,7 +654,8 @@ fn keep_components(
         .iter()
         .filter_map(|old| {
             let new = matched.get(&old.id)?;
-            (added.get(new)?.1 == NodeType::Group).then(|| (&old.id, new.clone()))
+            matches!(added.get(new)?.1, NodeType::Group | NodeType::Frame)
+                .then(|| (&old.id, new.clone()))
         })
         .collect();
     // A component cannot hold another: of two that the new design nests,
@@ -624,9 +674,12 @@ fn keep_components(
     for edit in edits.iter_mut() {
         if let Edit::Add { node } = edit
             && successors.values().any(|new| *new == node.id)
-            && let NodeData::Group(group) = &node.data
         {
-            node.data = Component::from(group.clone()).into();
+            match &node.data {
+                NodeData::Group(group) => node.data = Component::from(group.clone()).into(),
+                NodeData::Frame(frame) => node.data = Component::from(frame.clone()).into(),
+                _ => {}
+            }
         }
     }
     let gone: HashSet<NodeId> = old_layers.iter().map(|id| (*id).clone()).collect();
@@ -746,7 +799,7 @@ mod tests {
             "the design's own ids are not used"
         );
 
-        // The frame became a clipping group in front of what was there.
+        // The scene became a frame in front of what was there.
         let [root] = &imported.roots[..] else {
             panic!()
         };
@@ -755,13 +808,13 @@ mod tests {
             [id("old"), root.clone()]
         );
         let frame = result.get(root).unwrap();
-        assert_eq!(frame.node_type(), NodeType::Group);
-        let NodeData::Group(group) = &frame.data else {
+        assert_eq!(frame.node_type(), NodeType::Frame);
+        let NodeData::Frame(frame) = &frame.data else {
             panic!()
         };
-        assert!(group.clip && group.fill.is_some());
-        assert_eq!(group.layer.frame(), Rect::new(0.0, 0.0, 300.0, 200.0));
-        assert_eq!(group.layer.source_id.as_deref(), Some("figma:f:1:1"));
+        assert!(frame.clip && frame.fill.is_some());
+        assert_eq!(frame.layer.frame(), Rect::new(0.0, 0.0, 300.0, 200.0));
+        assert_eq!(frame.layer.source_id.as_deref(), Some("figma:f:1:1"));
         // The tree and its order are kept.
         assert_eq!(names(&result, root), ["Background", "Title", "Icon"]);
         let icon = &imported.ids[&id("1:4")];
@@ -773,6 +826,167 @@ mod tests {
                 .parent
                 .as_ref(),
             Some(icon)
+        );
+    }
+
+    /// A screen as the plugin sends it: a card frame with a button frame
+    /// inside it, and a badge frame inside the button, three frames deep,
+    /// each with a look of its own.
+    fn nested_frames() -> Value {
+        json!([
+            { "id": "9:1", "type": "artboard", "name": "Screen", "x": 0, "y": 0, "width": 400, "height": 300,
+              "fill": "#F2F3F5", "source_id": "figma:f:9:1" },
+            { "id": "9:2", "parent": "9:1", "type": "frame", "name": "Card", "x": 20, "y": 20, "width": 360, "height": 200,
+              "fill": "#FFFFFF", "corner_radius": 16, "source_id": "figma:f:9:2" },
+            { "id": "9:3", "parent": "9:2", "type": "frame", "name": "Button", "x": 20, "y": 120, "width": 160, "height": 48,
+              "fill": "#0D99FF", "corner_radius": 8, "clip": false, "source_id": "figma:f:9:3" },
+            { "id": "9:4", "parent": "9:3", "type": "frame", "name": "Badge", "x": 120, "y": 8, "width": 32, "height": 32,
+              "stroke": { "paint": "#FFFFFF", "width": 2 }, "source_id": "figma:f:9:4" },
+            { "id": "9:5", "parent": "9:4", "type": "ellipse", "name": "Dot", "width": 12, "height": 12,
+              "source_id": "figma:f:9:5" }
+        ])
+    }
+
+    /// The types of the layers under `root`, by name, in tree order.
+    fn kinds(document: &Document, root: &NodeId) -> Vec<(String, NodeType)> {
+        document
+            .walk(root, Family::Layer)
+            .map(|(_, node)| (node.name().to_owned(), node.node_type()))
+            .collect()
+    }
+
+    #[test]
+    fn a_figma_frame_with_three_nested_frames_sent_as_a_new_scene_stays_a_scene() {
+        let document = base();
+        let imported = insert(
+            &document,
+            &design(nested_frames()),
+            &Destination::NewArtboards,
+        )
+        .unwrap();
+        let result = applied(&document, &imported.edits);
+        let [scene] = &imported.roots[..] else {
+            panic!()
+        };
+        assert_eq!(result.get(scene).unwrap().node_type(), NodeType::Artboard);
+        assert_eq!(
+            kinds(&result, scene),
+            [
+                ("Card".to_owned(), NodeType::Frame),
+                ("Button".to_owned(), NodeType::Frame),
+                ("Badge".to_owned(), NodeType::Frame),
+                ("Dot".to_owned(), NodeType::Ellipse),
+            ]
+        );
+        // Each frame is inside the one before it, with its look and its
+        // clipping as sent.
+        let card = &imported.ids[&id("9:2")];
+        let button = &imported.ids[&id("9:3")];
+        let badge = &imported.ids[&id("9:4")];
+        assert_eq!(result.get(card).unwrap().parent.as_ref(), Some(scene));
+        assert_eq!(result.get(button).unwrap().parent.as_ref(), Some(card));
+        assert_eq!(result.get(badge).unwrap().parent.as_ref(), Some(button));
+        assert_eq!(result.get(card).unwrap().data.clips(), Some(true));
+        assert_eq!(result.get(button).unwrap().data.clips(), Some(false));
+        assert_eq!(result.get(button).unwrap().to_value()["fill"], "#0D99FF");
+        assert!(result.get(badge).unwrap().to_value()["stroke"].is_object());
+        assert_eq!(
+            result.get(button).unwrap().layer().unwrap().frame(),
+            Rect::new(20.0, 120.0, 160.0, 48.0)
+        );
+    }
+
+    #[test]
+    fn a_figma_frame_with_three_nested_frames_pasted_into_a_scene_becomes_a_frame() {
+        let document = base();
+        let imported = insert(
+            &document,
+            &design(nested_frames()),
+            &Destination::Into(id("ab")),
+        )
+        .unwrap();
+        let result = applied(&document, &imported.edits);
+        let [screen] = &imported.roots[..] else {
+            panic!()
+        };
+        // The scene of the design is a frame here, and no second scene was made.
+        assert_eq!(result.artboards(), [id("ab")]);
+        assert_eq!(result.get(screen).unwrap().node_type(), NodeType::Frame);
+        assert_eq!(result.get(screen).unwrap().parent, Some(id("ab")));
+        assert_eq!(
+            kinds(&result, screen),
+            [
+                ("Card".to_owned(), NodeType::Frame),
+                ("Button".to_owned(), NodeType::Frame),
+                ("Badge".to_owned(), NodeType::Frame),
+                ("Dot".to_owned(), NodeType::Ellipse),
+            ]
+        );
+        let NodeData::Frame(screen) = &result.get(screen).unwrap().data else {
+            panic!()
+        };
+        assert!(
+            screen.clip,
+            "it cuts off what is outside it, as a scene does"
+        );
+        assert_eq!(screen.layer.frame(), Rect::new(0.0, 0.0, 400.0, 300.0));
+        assert_eq!(screen.layer.source_id.as_deref(), Some("figma:f:9:1"));
+        // It can go inside a frame too, to any depth.
+        let again = insert(
+            &result,
+            &design(nested_frames()),
+            &Destination::Into(imported.ids[&id("9:4")].clone()),
+        )
+        .unwrap();
+        applied(&result, &again.edits);
+    }
+
+    #[test]
+    fn a_frame_sent_on_its_own_gets_a_scene_around_it_as_a_loose_layer_does() {
+        // A frame inside another frame in Figma, selected and sent alone,
+        // stays a frame: it is not made a scene, so that sending it again
+        // finds it and updates it.
+        let document = base();
+        let nodes = design(json!([
+            { "id": "1", "type": "frame", "name": "Plain", "x": 500, "y": 40, "width": 200, "height": 100, "fill": "#FFFFFF", "source_id": "figma:f:1" },
+            { "id": "2", "type": "rect", "parent": "1", "name": "Inside", "width": 50, "height": 50 },
+            { "id": "3", "type": "frame", "name": "Rounded", "width": 120, "height": 80, "corner_radius": 12 }
+        ]));
+        let imported = insert(&document, &nodes, &Destination::NewArtboards).unwrap();
+        let result = applied(&document, &imported.edits);
+        let [plain, rounded] = &imported.roots[..] else {
+            panic!()
+        };
+        for (scene, frame, width, height) in [
+            (plain, "Plain", 200.0, 100.0),
+            (rounded, "Rounded", 120.0, 80.0),
+        ] {
+            let scene_node = result.get(scene).unwrap();
+            assert_eq!(scene_node.node_type(), NodeType::Artboard);
+            assert_eq!(scene_node.layer().unwrap().frame().width, width);
+            assert_eq!(scene_node.layer().unwrap().frame().height, height);
+            assert!(
+                scene_node.layer().unwrap().source_id.is_none(),
+                "the scene around it was made here, and has no source"
+            );
+            let [inner] = result.children(scene, Family::Layer) else {
+                panic!()
+            };
+            let inner = result.get(inner).unwrap();
+            assert_eq!(inner.node_type(), NodeType::Frame);
+            assert_eq!(inner.name(), frame);
+        }
+        let plain_frame = &result.children(plain, Family::Layer)[0];
+        assert_eq!(names(&result, plain_frame), ["Inside"]);
+        assert_eq!(
+            result
+                .get(plain_frame)
+                .unwrap()
+                .layer()
+                .unwrap()
+                .source_id
+                .as_deref(),
+            Some("figma:f:1")
         );
     }
 
@@ -1178,6 +1392,123 @@ mod tests {
                 .map(|guide| (guide.axis, guide.position))
                 .collect::<Vec<_>>(),
             [(GuideAxis::Vertical, 96.0), (GuideAxis::Horizontal, 54.5)]
+        );
+    }
+
+    #[test]
+    fn a_scene_sent_again_as_a_frame_inside_another_is_not_refused() {
+        // A scene came over before. In Figma its frame has since been moved
+        // inside another frame and is sent on its own, so it arrives as a
+        // frame at the top of the design and takes the scene's place.
+        let document = base();
+        let first = insert(&document, &design(card()), &Destination::NewArtboards).unwrap();
+        let mut document = applied(&document, &first.edits);
+        let board = first.roots[0].clone();
+        let title = first.ids[&id("1:3")].clone();
+        document
+            .apply(&[
+                Edit::set(&board, "duration", 7000),
+                Edit::add(read_node(json!({ "id": "type", "parent": board, "index": "a0", "type": "text_in", "target": title, "start": 0, "end": 800 })).unwrap()),
+            ])
+            .unwrap();
+
+        let mut moved = card().as_array().unwrap().clone();
+        moved[0]["type"] = json!("frame");
+        moved[0]["fill"] = json!("#000000");
+        let replaced =
+            replace_keeping_animations(&document, &board, &design(Value::Array(moved.clone())))
+                .expect("the design comes over instead of being refused");
+        let result = applied(&document, &replaced.edits);
+        let scene = result.get(&replaced.root).unwrap();
+        assert_eq!(scene.node_type(), NodeType::Artboard);
+        assert_eq!(scene.to_value()["fill"], "#000000");
+        assert_eq!(
+            crate::eval::duration_of(&result, &replaced.root),
+            Some(7000.0),
+            "its timeline and the animations on it are kept"
+        );
+        assert_eq!(
+            result.get(&id("type")).unwrap().target(),
+            Some(&replaced.ids[&id("1:3")])
+        );
+
+        // A frame no scene can stand for is still refused, and says why.
+        moved[0]["corner_radius"] = json!(12);
+        let refused = replace_keeping_animations(&document, &board, &design(Value::Array(moved)));
+        let Err(ImportError::NotAnArtboard { .. }) = &refused else {
+            panic!("{refused:?}");
+        };
+        assert!(
+            refused.unwrap_err().to_string().contains("rounded corners"),
+            "the message names what a scene cannot have"
+        );
+    }
+
+    #[test]
+    fn a_scene_replacing_a_frame_is_a_frame_again() {
+        // The frame in a scene came over as a frame. Sent again as a scene
+        // of its own (moved out onto the canvas in Figma), it takes the
+        // frame's place and is a frame there.
+        let document = base();
+        let first = insert(
+            &document,
+            &design(nested_frames()),
+            &Destination::Into(id("ab")),
+        )
+        .unwrap();
+        let document = applied(&document, &first.edits);
+        let card = first.ids[&id("9:2")].clone();
+        let replaced = replace_keeping_animations(
+            &document,
+            &card,
+            &design(json!([
+                { "id": "9:2", "type": "artboard", "name": "Card", "width": 360, "height": 200, "fill": "#FFFFFF" },
+                { "id": "9:3", "parent": "9:2", "type": "frame", "name": "Button", "width": 160, "height": 48 }
+            ])),
+        )
+        .unwrap();
+        let result = applied(&document, &replaced.edits);
+        assert_eq!(result.artboards(), [id("ab")]);
+        let root = result.get(&replaced.root).unwrap();
+        assert_eq!(root.node_type(), NodeType::Frame);
+        assert_eq!(root.parent.as_ref(), Some(&first.roots[0]));
+        assert_eq!(kinds(&result, &replaced.root).len(), 1);
+    }
+
+    #[test]
+    fn a_component_made_from_a_frame_survives_a_new_version_of_it() {
+        let document = base();
+        let first = insert(
+            &document,
+            &design(nested_frames()),
+            &Destination::Into(id("ab")),
+        )
+        .unwrap();
+        let mut document = applied(&document, &first.edits);
+        let button = first.ids[&id("9:3")].clone();
+        document
+            .apply(&[Edit::update(&button, [("type", json!("component"))])])
+            .unwrap();
+        document
+            .apply(&[Edit::add(
+                read_node(json!({ "id": "use", "parent": "ab", "index": "a9", "type": "instance", "component": button })).unwrap(),
+            )])
+            .unwrap();
+
+        let replaced =
+            replace_keeping_animations(&document, &first.roots[0], &design(nested_frames()))
+                .unwrap();
+        let result = applied(&document, &replaced.edits);
+        let new_button = &replaced.ids[&id("9:3")];
+        assert_eq!(
+            result.get(new_button).unwrap().node_type(),
+            NodeType::Component,
+            "the new frame is the component now"
+        );
+        assert_eq!(
+            result.get(&id("use")).unwrap().component(),
+            Some(new_button),
+            "and the instance shows it"
         );
     }
 
