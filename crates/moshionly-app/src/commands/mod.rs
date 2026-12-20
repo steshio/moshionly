@@ -198,8 +198,8 @@ commands! {
     Deselect: Edit, "Deselect", None, key(Key::Escape);
     Group: Edit, "Group selection", Some(icons::FOLDER_SIMPLE), cmd(Key::G);
     Ungroup: Edit, "Ungroup", None, cmd_shift(Key::G);
-    // No shortcuts for these two tonight: the shortcuts are settled together.
-    FrameSelection: Edit, "Frame selection", Some(icons::HASH), None;
+    // As in Figma. The frame it makes does not clip: Clip content turns that on.
+    FrameSelection: Edit, "Frame selection", Some(icons::HASH), cmd_alt(Key::G);
     FrameToGroup: Edit, "Frame to group", Some(icons::FOLDER_SIMPLE), None;
     UseAsMask: Edit, "Use as mask", Some(icons::MASK_HAPPY), ctrl_cmd(Key::M);
     RemoveMask: Edit, "Remove mask", None, None;
@@ -207,9 +207,9 @@ commands! {
     BringForward: Edit, "Bring forward", None, cmd(Key::CloseBracket);
     SendBackward: Edit, "Send backward", None, cmd(Key::OpenBracket);
     SendToBack: Edit, "Send to back", Some(icons::STACK_SIMPLE), cmd_alt(Key::OpenBracket);
-    ToggleHidden: Edit, "Show or hide layer", Some(icons::EYE), None;
-    ToggleLocked: Edit, "Lock or unlock layer", Some(icons::LOCK_SIMPLE), None;
-    RenameLayer: Edit, "Rename layer", Some(icons::PENCIL_SIMPLE), None;
+    ToggleHidden: Edit, "Show or hide layer", Some(icons::EYE), cmd_shift(Key::H);
+    ToggleLocked: Edit, "Lock or unlock layer", Some(icons::LOCK_SIMPLE), cmd_shift(Key::L);
+    RenameLayer: Edit, "Rename layer", Some(icons::PENCIL_SIMPLE), cmd(Key::R);
     CreateComponent: Edit, "Create component", Some(icons::DIAMONDS_FOUR), cmd_alt(Key::K);
     InsertInstance: Edit, "Insert instance", Some(icons::DIAMOND), None;
     GoToMainComponent: Edit, "Go to main component", Some(icons::ARROW_SQUARE_OUT), None;
@@ -1030,6 +1030,15 @@ mod tests {
         // types a character too.
         assert!(typing(&ctx, &mut registry, press(Modifiers::NONE, Key::P)).is_empty());
         assert!(typing(&ctx, &mut registry, press(Modifiers::ALT, Key::L)).is_empty());
+        // ⌘R, ⇧⌘H, ⇧⌘L and ⌥⌘G belong to the text as the other Edit commands do.
+        for (modifiers, key) in [
+            (Modifiers::COMMAND, Key::R),
+            (Modifiers::COMMAND | Modifiers::SHIFT, Key::H),
+            (Modifiers::COMMAND | Modifiers::SHIFT, Key::L),
+            (Modifiers::COMMAND | Modifiers::ALT, Key::G),
+        ] {
+            assert!(typing(&ctx, &mut registry, press(modifiers, key)).is_empty());
+        }
     }
 
     #[test]
@@ -1311,6 +1320,15 @@ mod tests {
         // ⇧0 is 100%, and ⌘0 still is.
         expect(Modifiers::SHIFT, Key::Num0, &[CommandId::ZoomTo100]);
         expect(Modifiers::COMMAND, Key::Num0, &[CommandId::ZoomTo100]);
+        // The layer commands that had no key.
+        expect(command_shift, Key::H, &[CommandId::ToggleHidden]);
+        expect(command_shift, Key::L, &[CommandId::ToggleLocked]);
+        expect(Modifiers::COMMAND, Key::R, &[CommandId::RenameLayer]);
+        expect(
+            Modifiers::COMMAND | Modifiers::ALT,
+            Key::G,
+            &[CommandId::FrameSelection],
+        );
         // Group and Ungroup are as they were, and Enter still edits the
         // points of a path.
         expect(Modifiers::COMMAND, Key::G, &[CommandId::Group]);
