@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 mod components;
 
+pub use components::StaleOverrides;
 pub(crate) use components::check_components;
 
 use crate::document::Document;
@@ -22,8 +23,8 @@ use crate::index;
 use crate::model::{
     BlendMode, ClipTiming, CornerRadius, DirectionalBlur, DirectionalBlurChange, Family, Glow,
     GlowChange, Gradient, Guide, LayerProps, MAX_GUIDES, Node, NodeData, NodeType, Noise,
-    NoiseChange, Paint, PathData, Repeat, Shadow, ShadowChange, SizeChange, Stroke, StrokeChange,
-    Timing,
+    NoiseChange, Overrides, Paint, PathData, Repeat, Shadow, ShadowChange, SizeChange, Stroke,
+    StrokeChange, Timing,
 };
 
 /// What kind of rule a [`Problem`] is about.
@@ -249,7 +250,10 @@ pub(crate) fn check_values(node: &Node) -> Result<(), Problem> {
             check.stroke(component.stroke.as_ref())?;
             check.radius("corner_radius", Some(component.corner_radius))?;
         }
-        NodeData::Instance(instance) => check.finite("time_offset", instance.time_offset)?,
+        NodeData::Instance(instance) => {
+            check.finite("time_offset", instance.time_offset)?;
+            check.overrides(&instance.overrides)?;
+        }
         NodeData::Video(video) => {
             check.media_source(&video.source, "video")?;
             check.stroke(video.stroke.as_ref())?;
@@ -687,6 +691,55 @@ impl Values<'_> {
         self.paint("stroke.paint", Some(&stroke.paint))
     }
 
+    /// The values an instance overrides, in the ranges of the properties
+    /// they replace.
+    fn overrides(&self, overrides: &Overrides) -> Result<(), Problem> {
+        for (layer, change) in overrides {
+            let at = |field: &str| format!("overrides.{layer}.{field}");
+            self.optional(&at("opacity"), change.opacity, Values::percentage)?;
+            self.paint(&at("fill"), change.fill.as_ref())?;
+            if let Some(stroke) = &change.stroke {
+                self.optional(&at("stroke.width"), stroke.width, Values::not_negative)?;
+                self.paint(&at("stroke.paint"), stroke.paint.as_ref())?;
+            }
+            if let Some(font) = &change.font {
+                self.optional(
+                    &at("font.weight"),
+                    font.weight.map(f64::from),
+                    |check, field, weight| check.between(field, weight, 1.0, 1000.0),
+                )?;
+                if font
+                    .family
+                    .as_ref()
+                    .is_some_and(|family| family.trim().is_empty())
+                {
+                    return Err(self.fail(
+                        &at("font.family"),
+                        "is empty, but it must name a font family, for example \"Inter\"".into(),
+                    ));
+                }
+            }
+            self.optional(&at("font_size"), change.font_size, Values::more_than_zero)?;
+            self.optional(
+                &at("line_height"),
+                change.line_height,
+                Values::more_than_zero,
+            )?;
+            self.optional(&at("letter_spacing"), change.letter_spacing, Values::finite)?;
+            if change
+                .source
+                .as_ref()
+                .is_some_and(|source| source.trim().is_empty())
+            {
+                return Err(self.fail(
+                    &at("source"),
+                    "is empty, but it must be a file path or a \"data:\" URI".into(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
     fn stroke_change(&self, field: &str, change: Option<&StrokeChange>) -> Result<(), Problem> {
         let Some(change) = change else {
             return Ok(());
@@ -1006,6 +1059,13 @@ fn check_target(document: &Document, node: &Node) -> Result<(), Problem> {
 }
 
 impl Document {
+    /// The overrides that name a layer that is not inside the component
+    /// their instance shows, by instance in id order. They change nothing;
+    /// `build::drop_stale_overrides` makes the edits that take them away.
+    pub fn stale_overrides(&self) -> Vec<StaleOverrides> {
+        components::stale_overrides(self)
+    }
+
     /// Checks every rule on every node and reports the first one broken, in
     /// tree order.
     ///

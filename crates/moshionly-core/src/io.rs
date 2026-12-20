@@ -44,7 +44,11 @@ pub const FORMAT: &str = "moshionly";
 /// the `repeat`, `alternate` and `repeat_gap` fields of animations and the
 /// `guides` of an artboard, and version 6 the `frame` layer type, which
 /// groups that clip or paint their box turn into when an older file is
-/// opened. Older files read as they are, apart from that; an older build
+/// opened. The `overrides` of an instance, what a copy of a component
+/// changes on the layers inside the main, are an optional field that was
+/// added under version 6: a file without it has no overrides, and a file
+/// that has them is still version 6. Older files read as they are, apart
+/// from the frames; an older build
 /// asked to open a newer file says to update Moshionly instead of failing
 /// on an unknown type or field.
 pub const VERSION: u32 = 6;
@@ -780,6 +784,82 @@ mod tests {
 
     fn type_of(document: &Document, id: &str) -> crate::model::NodeType {
         document.get(&id.into()).unwrap().node_type()
+    }
+
+    /// A version 5 file the way it was before copies could override layers:
+    /// a component, a text in it, and two instances.
+    const OLD_COMPONENTS: &str = r##"{
+  "format": "moshionly",
+  "version": 5,
+  "name": "Old components",
+  "nodes": [
+    {"id":"ab","parent":null,"index":"a0","type":"artboard","width":400,"height":300},
+    {"id":"card","parent":"ab","index":"a0","type":"component","name":"Card","width":200,"height":100},
+    {"id":"label","parent":"card","index":"a0","type":"text","content":"Buy","width":100,"height":20},
+    {"id":"one","parent":"ab","index":"a1","type":"instance","component":"card","x":210,"width":200,"height":100},
+    {"id":"two","parent":"ab","index":"a2","type":"instance","component":"card","y":110,"width":200,"height":100,"time_offset":200}
+  ]
+}"##;
+
+    #[test]
+    fn a_version_5_file_with_copies_opens_with_nothing_overridden_and_saves_as_version_6() {
+        let document = parse(OLD_COMPONENTS).unwrap();
+        for copy in ["one", "two"] {
+            let node = document.get(&copy.into()).unwrap();
+            assert!(node.data.overrides().unwrap().is_empty(), "{copy}");
+        }
+        assert!(document.stale_overrides().is_empty());
+        let text = to_string(&document);
+        assert!(text.contains("\"version\": 6"), "{text}");
+        assert!(!text.contains("overrides"), "{text}");
+        assert_eq!(parse(&text).unwrap(), document);
+    }
+
+    #[test]
+    fn what_a_copy_overrides_is_saved_in_the_copy_and_opens_again_unchanged() {
+        let mut document = parse(OLD_COMPONENTS).unwrap();
+        document
+            .apply(&[Edit::set(
+                "one",
+                "overrides",
+                json!({ "label": { "content": "Sell", "font": { "weight": 700 }, "opacity": 50 } }),
+            )])
+            .unwrap();
+        let text = to_string(&document);
+        assert!(
+            text.contains(
+                r##""overrides":{"label":{"opacity":50,"content":"Sell","font":{"weight":700}}}"##
+            ),
+            "{text}"
+        );
+        assert!(text.contains("\"version\": 6"), "{text}");
+        let again = parse(&text).unwrap();
+        assert_eq!(again, document);
+        assert_eq!(to_string(&again), text);
+    }
+
+    #[test]
+    fn a_file_whose_copy_overrides_a_layer_that_is_gone_still_opens() {
+        let mut file: Value = serde_json::from_str(OLD_COMPONENTS).unwrap();
+        file["version"] = json!(VERSION);
+        file["nodes"][3]["overrides"] = json!({ "ghost": { "hidden": true } });
+        let document = from_value(file).unwrap();
+        let stale = document.stale_overrides();
+        assert_eq!(stale.len(), 1);
+        assert_eq!(stale[0].layers, ["ghost".into()]);
+    }
+
+    #[test]
+    fn a_file_with_an_override_that_is_not_allowed_says_where() {
+        let mut file: Value = serde_json::from_str(OLD_COMPONENTS).unwrap();
+        file["version"] = json!(VERSION);
+        file["nodes"][3]["overrides"] = json!({ "label": { "opacity": 500 } });
+        let error = from_value(file).unwrap_err().to_string();
+        assert!(error.contains("overrides.label.opacity"), "{error}");
+        let mut file: Value = serde_json::from_str(OLD_COMPONENTS).unwrap();
+        file["version"] = json!(VERSION);
+        file["nodes"][3]["overrides"] = json!({ "label": { "colour": "#FF0000" } });
+        assert!(from_value(file).is_err());
     }
 
     #[test]

@@ -25,7 +25,7 @@ The reference tables in the middle of this document are generated from the code 
 | Field | Value | Meaning |
 |---|---|---|
 | `format` | `"moshionly"` | Says what the file is. Anything else is refused as "not a Moshionly project". |
-| `version` | whole number | The version of the format. This document describes version 6, which added the `frame` layer (older files that have groups used as frames get frames in their place when opened, see [Frames](#frames)); version 5 added repeating actions (`repeat`, `alternate` and `repeat_gap` on animations) and scene guides (`guides` on artboards); version 4 added the `glow`, `noise` and `directional_blur` effects and their animations, version 3 video and sound (`video` and `audio`), and version 2 components (`component` and `instance`). Older files are read as they are. |
+| `version` | whole number | The version of the format. This document describes version 6, which added the `frame` layer and the `overrides` of an instance (older files that have groups used as frames get frames in their place when opened, see [Frames](#frames)); version 5 added repeating actions (`repeat`, `alternate` and `repeat_gap` on animations) and scene guides (`guides` on artboards); version 4 added the `glow`, `noise` and `directional_blur` effects and their animations, version 3 video and sound (`video` and `audio`), and version 2 components (`component` and `instance`). Older files are read as they are. |
 | `name` | string | The name of the project. May be left out. |
 | `nodes` | list of nodes | Everything in the project, as a flat list. |
 
@@ -238,12 +238,13 @@ A main component: a group whose look, layers and their animations every instance
 
 #### `instance`
 
-A copy of a main component: shows its look, layers and animations, time_offset milliseconds later; holds no layers of its own.
+A copy of a main component: shows its look, layers and animations, time_offset milliseconds later, with the changes its `overrides` make to layers inside the main (text, font, fill, stroke, opacity, visibility, an image's source); holds no layers of its own.
 
 | Field | Value | Default | Meaning |
 |---|---|---|---|
 | `component` | id | required | Id of the main component this instance shows: a `component` layer anywhere in the document, in any artboard. |
 | `time_offset` | number | `0` | How much later than the component this instance plays the component's animations, in milliseconds; negative plays them earlier. Give each copy a little more to stagger them. |
+| `overrides` | object | none | Changes this copy makes to layers inside the main component, by the id of the layer: text and its font, fill, stroke, opacity, hidden and an image's source. Everything not overridden follows the main, and the main's animations play on top of the overridden values. |
 
 #### `video`
 
@@ -935,6 +936,50 @@ How an image fills its box.
 | `"contain"` | Scale to fit inside the box, leaving empty space. |
 | `"stretch"` | Stretch to the box, ignoring the image's proportions. |
 
+#### `layer_override`
+
+The properties one instance changes on one layer of its main. Every field is optional, and a field that is left out follows the main.
+
+| Field | Value | Default | Meaning |
+|---|---|---|---|
+| `hidden` | boolean | none | Whether the layer is hidden in this copy. Replaces the layer's own `hidden`. |
+| `opacity` | number | none | Opacity of the layer in this copy, 0 to 100. |
+| `fill` | [paint](#paint) | none | The fill in this copy, replacing the layer's as a whole. To show no fill, use a fully transparent colour such as `"#00000000"`. |
+| `stroke` | [stroke_override](#stroke_override) | none | The parts of the stroke this copy changes. The others follow the layer's own stroke. |
+| `content` | string | none | The text of a text layer. Line breaks are `\n`. |
+| `font` | [font_override](#font_override) | none | The parts of the font this copy changes. The others follow the layer's own font. |
+| `font_size` | number | none | Font size in pixels of a text layer, more than 0. |
+| `line_height` | number | none | Distance between baselines of a text layer as a percentage of the font size, more than 0. |
+| `letter_spacing` | number | none | Extra space after every letter of a text layer as a percentage of the font size; may be negative. |
+| `align` | `"left"`, `"center"` or `"right"` | none | Horizontal alignment of the lines of a text layer. |
+| `vertical_align` | `"top"`, `"middle"` or `"bottom"` | none | Vertical alignment of the text of a text layer in its box. |
+| `case` | `"original"`, `"upper"`, `"lower"` or `"title"` | none | Letter case applied when a text layer is drawn. |
+| `source` | string | none | Where an image layer's picture comes from: a path relative to the project file, an absolute path, or a `data:` URI. |
+
+#### `stroke_override`
+
+The parts of a stroke an instance changes: each one that is given replaces that part of the layer's own stroke. On a layer that has no stroke, the parts left out are those of a new stroke (black, 1 pixel, centred). A `width` of 0 takes the stroke away.
+
+| Field | Value | Default | Meaning |
+|---|---|---|---|
+| `paint` | [paint](#paint) | none | Colour or gradient of the outline. |
+| `width` | number | none | Thickness in pixels, 0 or more. 0 shows no stroke. |
+| `position` | `"inside"`, `"center"` or `"outside"` | none | Whether the outline sits inside, on, or outside the edge. |
+| `cap` | `"butt"`, `"round"` or `"square"` | none | Shape of the ends of open paths. |
+| `join` | `"miter"`, `"round"` or `"bevel"` | none | Shape of corners. |
+| `start_style` | [end_style](#end_style) | none | What is drawn at the first anchor of every open path. |
+| `end_style` | [end_style](#end_style) | none | What is drawn at the last anchor of every open path. |
+
+#### `font_override`
+
+The parts of a font an instance changes: each one that is given replaces that part of the layer's own font.
+
+| Field | Value | Default | Meaning |
+|---|---|---|---|
+| `family` | string | none | Family name, for example `"Inter"`. |
+| `weight` | whole number | none | Weight from 1 to 1000; 400 is regular and 700 bold. |
+| `italic` | boolean | none | Whether to use the italic face. |
+
 #### `easing`
 
 The pacing of an animation.
@@ -1338,11 +1383,40 @@ What an instance shows at a moment is what the component's own type draws (its f
 - The component's own placement and effects (position, size, rotation, scale, opacity, blend mode, blur, shadow, glow, noise, directional blur) and the animations that target the component itself belong to where the component is placed. They are not part of what instances show. This is on purpose: each copy keeps its own place, and a move on the main would otherwise pull every copy onto the main. To animate every copy, animate the layers inside the component. The editor's Animate tab says so when the main itself is selected.
 - An instance is a layer of its own: its position, size, rotation, scale, opacity, blend mode, effects and the animations that target it are its own, and it is selected and moved as one layer.
 - When an instance's box is not the size of the component's, what it shows is scaled to fill its box: `width` divided by the component's width across, `height` divided by its height down. A `resize` animation on the instance changes its box the way it changes a group's: the component's fill, stroke and clip follow the box, and the layers keep the scale of the instance's resting `width` and `height`. When the editor or an agent's `update` resizes a component, an instance that was its size takes the new size in the same step, each side on its own, so what it shows is not squeezed; an instance resized by hand keeps its size.
-- Instances hold no layers, and there are no per-instance changes (overrides) yet.
+- Instances hold no layers of their own. What a copy changes on the layers inside the component is stored in its `overrides` (below).
+
+### Overrides
+
+An instance can change a few properties of the layers inside its component, in that copy only. The changes are the instance's `overrides`: an object whose keys are the ids of layers inside the component (at any depth, also inside frames and groups) and whose values name what is changed there. A file with no `overrides` has none; the field is left out when empty.
+
+```json
+{ "id": "cp1", "parent": "ab12", "index": "a1", "type": "instance", "component": "btn",
+  "x": 40, "y": 140, "width": 240, "height": 64,
+  "overrides": { "lbl": { "content": "Sell", "fill": "#FFFFFF", "font": { "weight": 700 } } } }
+```
+
+What a layer can have overridden, with the same meaning and ranges as on the layer itself:
+
+| Property | On | Notes |
+|---|---|---|
+| `hidden`, `opacity` | every layer, including an instance inside the component | |
+| `fill` | layers that have a fill | The whole paint is replaced. A fully transparent colour (`#00000000`) is no fill. |
+| `stroke` | layers that have a stroke | Only the parts that are named change (`paint`, `width`, `position`, `cap`, `join`, `start_style`, `end_style`); the rest follows the component. A `width` of 0 is no stroke. |
+| `content`, `font_size`, `line_height`, `letter_spacing`, `align`, `vertical_align`, `case` | `text` | |
+| `font` | `text` | Only the parts that are named change (`family`, `weight`, `italic`). |
+| `source` | `image` | The picture. |
+
+Position, size, rotation, scale, effects and the other properties are not overridable: they belong to the component, and an instance scales what it shows as a whole. A property a layer does not have is ignored, so an override of `content` on a rectangle changes nothing.
+
+- An override is the layer's **resting** value. The component's animations still play in the copy, on top of it: a `fade_in` on an overridden layer still fades it in to the overridden opacity, and a `text_in` still types the overridden text.
+- Editing the component changes every instance, except in the properties an instance overrides. An override that says what the component says is dropped by the editor, so the copy follows it again.
+- An override does not reach through a nested instance: each instance applies its own overrides, to the layers inside the component *it* shows. To change a layer inside an instance inside a component, override it in that instance.
+- `overrides` keys that name a layer that is not inside the component (it was removed or moved out) change nothing. The editor and the agents' tools take such overrides away when a layer goes, copying a component with its instance renames the layers in the copy's overrides, and detaching an instance writes its overrides into the group's layers. Opening a file that has such keys is not an error; `Document::stale_overrides` finds them.
+- As everywhere, a merge-patch `update` of `overrides` merges: `{"overrides": {"lbl": {"content": "Sell"}}}` adds one override, `{"overrides": {"lbl": null}}` takes everything off one layer, and `{"overrides": null}` takes all of them off.
 
 The rules: an instance's `component` must name a `component` layer; a component cannot be inside another component; and no component may show itself, by holding an instance of itself or of a component that shows it. Instances of other components inside a component are fine. Removing a component that instances still show is refused; the editor and the agents' `remove` first *detach* those instances, replacing each with a `group` that looks the same, with copies of the component's layers and of their animations (except that a group from an instance resized out of proportion keeps stroke widths and font sizes, and one from an instance with a negative `time_offset` squeezes the animations under way at 0 ms into what is left of them; the agents' tools warn when that happens). A `group` and a `component` have the same fields, so an update can turn one into the other by setting `type`.
 
-Version 2 of the format added `component` and `instance`, version 3 added `video` and `audio`, version 4 the effects `glow`, `noise` and `directional_blur`, version 5 added repeating actions and scene guides, and version 6 added `frame`. An older file is read as it is and saved as the current version, except that its groups that are really frames become frames (see [Frames](#frames)).
+Version 2 of the format added `component` and `instance`, version 3 added `video` and `audio`, version 4 the effects `glow`, `noise` and `directional_blur`, version 5 added repeating actions and scene guides, and version 6 added `frame` and, as an optional field of `instance`, `overrides`. An older file is read as it is and saved as the current version, except that its groups that are really frames become frames (see [Frames](#frames)).
 
 ## Lines and arrowheads
 

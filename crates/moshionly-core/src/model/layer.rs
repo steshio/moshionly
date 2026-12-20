@@ -4,6 +4,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::effect::{DirectionalBlur, Glow, Noise};
+use super::overrides::Overrides;
 use super::paint::{BlendMode, CornerRadius, Paint, Shadow, Stroke};
 use super::path::PathData;
 use super::text::{AutoSize, Font, TextAlign, TextCase, VerticalAlign};
@@ -684,7 +685,8 @@ impl From<Component> for Group {
 /// content is scaled to fill it; a resize animation on the instance changes
 /// its box the way it changes a group's, not the content's scale. Its own
 /// placement and effects, and the animations that target the instance, are
-/// its own. It holds no layers.
+/// its own. It holds no layers, but it can change some properties of the
+/// layers inside the component for itself alone: see `overrides`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Instance {
@@ -699,6 +701,17 @@ pub struct Instance {
     /// earlier. Give each copy a little more to stagger them. Default 0.
     #[serde(default, skip_serializing_if = "defaults::is_default")]
     pub time_offset: f64,
+    /// Changes this copy makes to layers inside the main component, by the
+    /// id of the layer: text and its font, fill, stroke, opacity, hidden
+    /// and an image's source. Everything not overridden follows the main,
+    /// and the main's animations play on top of the overridden values.
+    /// Default: none.
+    ///
+    /// ```json
+    /// { "label": { "content": "Buy now" }, "badge": { "fill": "#FF5A1F" } }
+    /// ```
+    #[serde(default, skip_serializing_if = "Overrides::is_empty")]
+    pub overrides: Overrides,
 }
 
 /// How an image fills its box.

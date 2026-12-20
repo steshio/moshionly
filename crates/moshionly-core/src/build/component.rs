@@ -19,6 +19,7 @@ use crate::model::{
     AutoSize, CornerRadius, Family, FrameLayer, Group, Instance, LayerProps, Node, NodeData,
     NodeType, Offset, SizeChange,
 };
+use crate::validate::StaleOverrides;
 
 /// Edits that make a component.
 ///
@@ -132,6 +133,7 @@ pub fn add_instance(
         },
         component: component.clone(),
         time_offset: 0.0,
+        overrides: Default::default(),
     };
     let node = Node::new(instance).with_parent(parent).with_index(index_at(
         document,
@@ -237,7 +239,8 @@ pub fn instances_follow_mains(document: &Document, edits: &[Edit]) -> Vec<Edit> 
 /// The group takes the instance's place, name, box and effects, and the
 /// animations that targeted the instance. It gets the component's look
 /// (fill, stroke, corner radius, clip) and copies of the component's
-/// layers. The animations on those layers are copied too, onto the end of
+/// layers, with what the instance overrides on them (text, fills, strokes,
+/// opacity, visibility, images) as their own values. The animations on those layers are copied too, onto the end of
 /// the instance's artboard's timeline, later by the instance's
 /// `time_offset`. Instances inside the component stay instances, and their
 /// `time_offset` grows by the instance's, so they play later by it too;
@@ -323,6 +326,10 @@ fn detach_with(
     fit.factors(document, &main.id, &mut factors);
     for layer in &layers {
         let mut copy = (*layer).clone().with_id(ids[&layer.id].clone());
+        // What the instance overrides is what the copy has from now on.
+        if let Some(change) = instance.overrides.get(&layer.id) {
+            change.apply_to(&mut copy.data);
+        }
         copy.parent = layer
             .parent
             .as_ref()
@@ -478,6 +485,102 @@ fn inner_animations<'a>(document: &'a Document, main: &NodeId, artboard: &NodeId
                 .target()
                 .is_some_and(|target| inside.contains(target))
         })
+        .collect()
+}
+
+/// Edits that take away the overrides that name a layer that is not inside
+/// the component their instance shows (see [`Document::stale_overrides`]):
+/// they change nothing, and a layer that comes back under the same id would
+/// pick them up by surprise.
+pub fn drop_stale_overrides(document: &Document) -> Vec<Edit> {
+    document
+        .stale_overrides()
+        .iter()
+        .map(|stale| clear_overrides(&stale.instance, &stale.layers))
+        .collect()
+}
+
+/// An edit that takes the overrides of `layers` off `instance`.
+pub(super) fn clear_overrides(instance: &NodeId, layers: &[NodeId]) -> Edit {
+    let cleared: Map<String, Value> = layers
+        .iter()
+        .map(|layer| (layer.to_string(), Value::Null))
+        .collect();
+    Edit::set(instance, "overrides", Value::Object(cleared))
+}
+
+/// What overrides on other instances the removal of `ids` (the way
+/// [`remove`](super::remove) removes them) leaves pointing at layers that
+/// are gone, by instance in id order: instances that go too, or are about
+/// to be detached because their component goes, are not counted.
+pub fn overrides_lost_by_removing(document: &Document, ids: &[NodeId]) -> Vec<StaleOverrides> {
+    let mut gone: HashSet<NodeId> = HashSet::new();
+    for id in top_level(document, ids) {
+        gone.insert(id.clone());
+        gone.extend(
+            document
+                .walk(id, Family::Layer)
+                .map(|(_, node)| node.id.clone()),
+        );
+    }
+    overrides_naming(document, &gone)
+}
+
+/// What overrides on instances name the layers in `gone`, by instance in
+/// id order. Instances that are in `gone`, and instances of a component
+/// in it, are not counted.
+fn overrides_naming(document: &Document, gone: &HashSet<NodeId>) -> Vec<StaleOverrides> {
+    let mut lost = Vec::new();
+    for node in document.nodes_unordered() {
+        let (Some(overrides), Some(main)) = (node.data.overrides(), node.component()) else {
+            continue;
+        };
+        if gone.contains(&node.id) || gone.contains(main) {
+            continue;
+        }
+        let layers: Vec<NodeId> = overrides
+            .keys()
+            .filter(|layer| gone.contains(*layer))
+            .cloned()
+            .collect();
+        if !layers.is_empty() {
+            lost.push(StaleOverrides {
+                instance: node.id.clone(),
+                layers,
+            });
+        }
+    }
+    lost.sort_by(|a, b| a.instance.cmp(&b.instance));
+    lost
+}
+
+/// Edits that take off the instances the overrides of the layer `id` and
+/// of everything in it, for a layer that is about to leave the component
+/// it is in (moved out of it) and so is no longer one of its layers. No
+/// edits when it moves to another place in the same component, or was in
+/// none.
+pub(super) fn forget_overrides_moving(
+    document: &Document,
+    id: &NodeId,
+    parent: &NodeId,
+) -> Vec<Edit> {
+    let main = |id: &NodeId| document.enclosing_component(id).map(|main| main.id.clone());
+    if main(id).is_none() || main(id) == main(parent) {
+        return Vec::new();
+    }
+    overrides_lost_by_removing(document, std::slice::from_ref(id))
+        .iter()
+        .map(|lost| clear_overrides(&lost.instance, &lost.layers))
+        .collect()
+}
+
+/// Edits that take off the instances the overrides of the layer `id`
+/// alone, for a layer that is about to be dissolved while what is inside
+/// it stays.
+pub(super) fn forget_overrides_of(document: &Document, id: &NodeId) -> Vec<Edit> {
+    overrides_naming(document, &HashSet::from([id.clone()]))
+        .iter()
+        .map(|lost| clear_overrides(&lost.instance, &lost.layers))
         .collect()
 }
 
