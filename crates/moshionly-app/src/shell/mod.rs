@@ -21,6 +21,7 @@ mod inspector;
 mod layers_panel;
 pub mod layout;
 mod missing_fonts;
+mod opacity_commands;
 mod parts;
 mod projects;
 mod svg_import;
@@ -275,6 +276,9 @@ pub struct Shell {
     /// (see [`component_commands::disable_inside_a_copy`]), which are turned
     /// on again before the next frame works out which can run.
     held_off_in_a_copy: Vec<CommandId>,
+    /// The number key that set an opacity last, and when: a second one
+    /// right after it is the second digit of the same percentage.
+    opacity_key: Option<(u8, f64)>,
 }
 
 /// What [`Shell::show`] hands back to the app.
@@ -371,6 +375,7 @@ impl Shell {
         edit_commands::explain_edit_commands(&mut commands);
         component_commands::explain_component_commands(&mut commands);
         arrange_commands::explain_arrange_commands(&mut commands);
+        opacity_commands::explain_opacity_commands(&mut commands);
         commands.set_disabled_reason(
             CommandId::ReplaceFonts,
             Some("No fonts are missing from this project.".to_owned()),
@@ -460,6 +465,7 @@ impl Shell {
             menu_swallow: false,
             paste_at: None,
             held_off_in_a_copy: Vec::new(),
+            opacity_key: None,
         }
     }
 
@@ -1715,6 +1721,11 @@ impl Shell {
             &self.editor,
             self.clipboard_kind,
         );
+        opacity_commands::enable_opacity_commands(
+            &mut self.commands,
+            &self.editor,
+            self.inspector.tab == InspectorTab::Animate,
+        );
         component_commands::enable_component_commands(&mut self.commands, &self.editor);
         arrange_commands::enable_arrange_commands(
             &mut self.commands,
@@ -2038,6 +2049,7 @@ impl Shell {
             CommandId::ImportImage => self.import_image_dialog(ctx),
             CommandId::ImportMedia => self.import_media_dialog(),
             other if self.component_command(other) => {}
+            other if self.opacity_command(other) => {}
             other if self.edit_command(ctx, other) => {}
             other if self.arrange_command(other) => {}
             CommandId::NewProject => self.request(FileAction::New),
@@ -2376,7 +2388,8 @@ fn ends_a_canvas_drag(id: CommandId) -> bool {
             | CommandId::ImportMedia
             | CommandId::Export
             | CommandId::ReplaceFonts
-    ) || Tool::from_command(id).is_some()
+    ) || id.opacity_digit().is_some()
+        || Tool::from_command(id).is_some()
 }
 
 /// The pointer shape a tool shows over the canvas.

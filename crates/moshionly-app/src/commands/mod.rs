@@ -227,6 +227,19 @@ commands! {
     OpenPath: Edit, "Open path", None, None;
     // Enabled only while the project uses fonts this computer lacks.
     ReplaceFonts: Edit, "Replace fonts…", Some(icons::TEXT_AA), None;
+    // The number keys, as in Figma: 1 to 9 are 10% to 90% and 0 is 100%. Two
+    // keys pressed quickly one after the other make the two digits: 1 then 5
+    // is 15%, 0 then 5 is 5% (see `CommandId::opacity_digit`).
+    Opacity10: Edit, "Set opacity to 10%", None, key(Key::Num1);
+    Opacity20: Edit, "Set opacity to 20%", None, key(Key::Num2);
+    Opacity30: Edit, "Set opacity to 30%", None, key(Key::Num3);
+    Opacity40: Edit, "Set opacity to 40%", None, key(Key::Num4);
+    Opacity50: Edit, "Set opacity to 50%", None, key(Key::Num5);
+    Opacity60: Edit, "Set opacity to 60%", None, key(Key::Num6);
+    Opacity70: Edit, "Set opacity to 70%", None, key(Key::Num7);
+    Opacity80: Edit, "Set opacity to 80%", None, key(Key::Num8);
+    Opacity90: Edit, "Set opacity to 90%", None, key(Key::Num9);
+    Opacity100: Edit, "Set opacity to 100%", None, key(Key::Num0);
 
     AlignLeft: Arrange, "Align left", Some(icons::ALIGN_LEFT), alt(Key::A);
     AlignHorizontalCenter: Arrange, "Align horizontal center", Some(icons::ALIGN_CENTER_HORIZONTAL), alt(Key::H);
@@ -313,6 +326,24 @@ impl CommandId {
             Self::Actions => ACTIONS,
             _ => &[],
         }
+    }
+
+    /// For the ten opacity commands, the number key that runs it: 1 to 9,
+    /// and 0 for 100%. `None` for every other command.
+    pub fn opacity_digit(self) -> Option<u8> {
+        Some(match self {
+            Self::Opacity10 => 1,
+            Self::Opacity20 => 2,
+            Self::Opacity30 => 3,
+            Self::Opacity40 => 4,
+            Self::Opacity50 => 5,
+            Self::Opacity60 => 6,
+            Self::Opacity70 => 7,
+            Self::Opacity80 => 8,
+            Self::Opacity90 => 9,
+            Self::Opacity100 => 0,
+            _ => return None,
+        })
     }
 
     /// What is not the same as in Figma about this command's key, in a
@@ -1030,6 +1061,10 @@ mod tests {
         // types a character too.
         assert!(typing(&ctx, &mut registry, press(Modifiers::NONE, Key::P)).is_empty());
         assert!(typing(&ctx, &mut registry, press(Modifiers::ALT, Key::L)).is_empty());
+        // A digit typed is a digit, not an opacity.
+        for key in [Key::Num0, Key::Num1, Key::Num5, Key::Num9] {
+            assert!(typing(&ctx, &mut registry, press(Modifiers::NONE, key)).is_empty());
+        }
         // ⌘R, ⇧⌘H, ⇧⌘L and ⌥⌘G belong to the text as the other Edit commands do.
         for (modifiers, key) in [
             (Modifiers::COMMAND, Key::R),
@@ -1320,6 +1355,15 @@ mod tests {
         // ⇧0 is 100%, and ⌘0 still is.
         expect(Modifiers::SHIFT, Key::Num0, &[CommandId::ZoomTo100]);
         expect(Modifiers::COMMAND, Key::Num0, &[CommandId::ZoomTo100]);
+        // The number keys set the opacity: 1 to 9 are 10% to 90%, 0 is 100%.
+        for (key, ran) in [
+            (Key::Num1, CommandId::Opacity10),
+            (Key::Num5, CommandId::Opacity50),
+            (Key::Num9, CommandId::Opacity90),
+            (Key::Num0, CommandId::Opacity100),
+        ] {
+            expect(Modifiers::NONE, key, &[ran]);
+        }
         // The layer commands that had no key.
         expect(command_shift, Key::H, &[CommandId::ToggleHidden]);
         expect(command_shift, Key::L, &[CommandId::ToggleLocked]);
@@ -1340,6 +1384,44 @@ mod tests {
         // M is ours, and the Star tool has no key.
         expect(Modifiers::NONE, Key::M, &[CommandId::SwitchMode]);
         assert_eq!(CommandId::ToolStar.shortcut(), None);
+    }
+
+    #[test]
+    fn the_number_keys_are_the_opacity_commands() {
+        let ctx = Context::default();
+        let mut registry = CommandRegistry::new();
+        let digits = [
+            (Key::Num1, CommandId::Opacity10),
+            (Key::Num2, CommandId::Opacity20),
+            (Key::Num3, CommandId::Opacity30),
+            (Key::Num4, CommandId::Opacity40),
+            (Key::Num5, CommandId::Opacity50),
+            (Key::Num6, CommandId::Opacity60),
+            (Key::Num7, CommandId::Opacity70),
+            (Key::Num8, CommandId::Opacity80),
+            (Key::Num9, CommandId::Opacity90),
+            (Key::Num0, CommandId::Opacity100),
+        ];
+        for (key, id) in digits {
+            assert_eq!(
+                frame(&ctx, &mut registry, press(Modifiers::NONE, key)),
+                [id]
+            );
+            assert_eq!(id.category(), Category::Edit);
+        }
+        // Each knows its digit, and only they do: 1 to 9, then 0.
+        let found: Vec<u8> = CommandId::ALL
+            .iter()
+            .filter_map(|id| id.opacity_digit())
+            .collect();
+        assert_eq!(found, [1, 2, 3, 4, 5, 6, 7, 8, 9, 0]);
+        // Shift and 0 is the zoom, not 100%.
+        assert_eq!(
+            frame(&ctx, &mut registry, press(Modifiers::SHIFT, Key::Num0)),
+            [CommandId::ZoomTo100]
+        );
+        // The Actions panel finds them by "opacity".
+        assert_eq!(registry.search("opacity").len(), 10);
     }
 
     #[test]

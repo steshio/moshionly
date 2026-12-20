@@ -158,3 +158,114 @@ fn option_command_g_puts_the_selection_in_a_frame() {
         .unwrap();
     assert_eq!(document.get(&group).unwrap().node_type(), NodeType::Group);
 }
+
+/// The opacity of the demo's card, in percent.
+fn card_opacity(harness: &Harness<'_, Shell>) -> f64 {
+    let document = harness.state().editor().document().clone();
+    document.get(&id("card")).unwrap().layer().unwrap().opacity
+}
+
+/// Lets longer than the time between two digits of one percentage go by.
+fn wait_a_moment(harness: &mut Harness<'_, Shell>) {
+    for _ in 0..45 {
+        harness.step();
+    }
+}
+
+#[test]
+fn the_number_keys_set_the_opacity_in_tens_and_zero_is_everything() {
+    let mut harness = harness();
+    select_the_card(&mut harness);
+    harness.key_press(Key::Num5);
+    harness.run();
+    assert_eq!(card_opacity(&harness), 50.0);
+    assert_eq!(undo_label(&harness).as_deref(), Some("Undo Change opacity"));
+    wait_a_moment(&mut harness);
+    harness.key_press(Key::Num1);
+    harness.run();
+    assert_eq!(card_opacity(&harness), 10.0);
+    wait_a_moment(&mut harness);
+    harness.key_press(Key::Num0);
+    harness.run();
+    assert_eq!(card_opacity(&harness), 100.0);
+}
+
+#[test]
+fn two_quick_presses_make_the_two_digits_and_each_press_is_an_undo_step() {
+    let mut harness = harness();
+    select_the_card(&mut harness);
+    let before = card_opacity(&harness);
+    harness.key_press(Key::Num1);
+    harness.run();
+    harness.key_press(Key::Num5);
+    harness.run();
+    assert_eq!(card_opacity(&harness), 15.0);
+    // A third key right after starts a new percentage.
+    harness.key_press(Key::Num2);
+    harness.run();
+    assert_eq!(card_opacity(&harness), 20.0);
+    // 0 then 5 is 5%.
+    wait_a_moment(&mut harness);
+    harness.key_press(Key::Num0);
+    harness.run();
+    harness.key_press(Key::Num5);
+    harness.run();
+    assert_eq!(card_opacity(&harness), 5.0);
+    // Each press was a step of its own: undo walks back through them.
+    for expected in [100.0, 20.0, 15.0, 10.0] {
+        harness.state_mut().editor_mut().undo().unwrap();
+        harness.run();
+        assert_eq!(card_opacity(&harness), expected);
+    }
+    harness.state_mut().editor_mut().undo().unwrap();
+    harness.run();
+    assert_eq!(card_opacity(&harness), before);
+}
+
+#[test]
+fn the_number_keys_leave_the_opacity_alone_while_typing_and_with_nothing_selected() {
+    let mut harness = harness();
+    harness.state_mut().editor_mut().selection.clear();
+    harness.run();
+    let before = undo_label(&harness);
+    harness.key_press(Key::Num5);
+    harness.run();
+    assert_eq!(
+        undo_label(&harness),
+        before,
+        "nothing selected, nothing set"
+    );
+
+    // While the name of the layer is typed, a digit is a digit.
+    select_the_card(&mut harness);
+    let opacity = card_opacity(&harness);
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::R);
+    harness.run();
+    harness.get_by_label("Layer name").focus();
+    harness.run();
+    for pressed in [true, false] {
+        harness.event(egui::Event::Key {
+            key: Key::Num5,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        });
+        if pressed {
+            harness.event(egui::Event::Text("5".to_owned()));
+        }
+        harness.run();
+    }
+    assert_eq!(card_opacity(&harness), opacity);
+}
+
+#[test]
+fn the_number_keys_in_the_animate_tab_set_the_opacity_at_rest() {
+    let mut harness = harness();
+    select_the_card(&mut harness);
+    harness.state_mut().inspector_mut().tab = moshionly_app::shell::InspectorTab::Animate;
+    harness.run();
+    harness.key_press(Key::Num3);
+    harness.run();
+    assert_eq!(card_opacity(&harness), 30.0);
+}

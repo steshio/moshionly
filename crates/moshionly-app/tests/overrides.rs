@@ -241,6 +241,27 @@ fn typing_new_words_inside_a_copy_changes_that_copy_only() {
 }
 
 #[test]
+fn a_number_key_inside_a_copy_sets_the_opacity_of_that_copy_only() {
+    let mut harness = harness();
+    let copy = card_and_a_copy(&mut harness);
+    go_into(&mut harness, &copy, TITLE);
+    assert_eq!(selection(&harness), [id("title")]);
+    harness.key_press(Key::Num5);
+    harness.run();
+    assert_eq!(
+        overrides_of(&harness, &copy),
+        json!({ "title": { "opacity": 50.0 } })
+    );
+    // The main keeps its own opacity.
+    let document = harness.state().editor().document().clone();
+    assert_eq!(
+        document.get(&id("title")).unwrap().layer().unwrap().opacity,
+        100.0
+    );
+    assert!(harness.query_by_label("Reset opacity").is_some());
+}
+
+#[test]
 fn a_dot_beside_a_changed_property_resets_it_and_only_it() {
     let mut harness = harness();
     let copy = card_and_a_copy(&mut harness);
