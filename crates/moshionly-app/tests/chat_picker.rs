@@ -1118,6 +1118,7 @@ fn tab_goes_from_the_search_to_the_rest_of_the_sheet_and_the_rows_are_not_stops(
         "cursor-agent",
         "codex",
         "gemini-cli",
+        "grok-build",
         "anthropic",
     ];
     let mut source = ScriptedSource::new(statuses(&all));

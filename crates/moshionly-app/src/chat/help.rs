@@ -155,6 +155,7 @@ fn sign_in_command(provider_id: &str) -> Option<&'static str> {
         "cursor-agent" => Some("cursor-agent login"),
         "codex" => Some("codex login"),
         "gemini-cli" => Some("gemini"),
+        "grok-build" => Some("grok login"),
         _ => None,
     }
 }
@@ -179,6 +180,23 @@ mod tests {
             help.advice.contains("`cursor-agent login`"),
             "{}",
             help.advice
+        );
+    }
+
+    #[test]
+    fn grok_build_says_to_run_grok_login() {
+        let signed_out = help(ErrorKind::NotSignedIn, "grok-build", "Grok Build");
+        assert_eq!(signed_out.title, "Grok Build is not signed in");
+        assert!(
+            signed_out.advice.contains("`grok login`"),
+            "{}",
+            signed_out.advice
+        );
+        let missing = help(ErrorKind::NotInstalled, "grok-build", "Grok Build");
+        assert!(
+            missing.advice.contains("`grok login`"),
+            "{}",
+            missing.advice
         );
     }
 

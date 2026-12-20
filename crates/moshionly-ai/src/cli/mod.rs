@@ -7,6 +7,7 @@ pub(crate) mod cursor_agent;
 pub(crate) mod discover;
 pub(crate) mod files;
 pub(crate) mod gemini;
+pub(crate) mod grok_build;
 pub(crate) mod process;
 pub(crate) mod prompt;
 #[cfg(all(test, unix))]

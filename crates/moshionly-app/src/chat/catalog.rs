@@ -14,8 +14,9 @@ use super::controller::ModelList;
 pub const GROUP_ROWS: usize = 5;
 /// The most model rows a search lists.
 pub const SEARCH_ROWS: usize = 50;
-/// The most AIs listed as not ready.
-pub const NOT_READY_ROWS: usize = 5;
+/// The most AIs listed as not ready: the five that run on this computer and
+/// Anthropic, which is how a key is added.
+pub const NOT_READY_ROWS: usize = 6;
 /// How many rows have a number key, ⌘1 to ⌘9.
 pub const NUMBERED: usize = 9;
 
@@ -1005,6 +1006,11 @@ mod tests {
                     "Not working",
                     Some("Open settings")
                 ),
+                (
+                    "Grok Build".to_owned(),
+                    "Not installed",
+                    Some("How to install")
+                ),
                 ("Anthropic".to_owned(), "No key yet", Some("Add a key")),
             ]
         );
@@ -1030,6 +1036,37 @@ mod tests {
             models: &lookup,
         });
         assert_eq!(rows, [Row::Checking]);
+    }
+
+    #[test]
+    fn a_computer_with_nothing_set_up_lists_every_ai_and_still_the_way_to_add_a_key() {
+        let fresh = statuses(&[]);
+        let lookup = |_: &str| None;
+        let settings = AiSettings::default();
+        let rows = not_ready_rows(&Catalog {
+            statuses: Some(&fresh),
+            selected: None,
+            settings: &settings,
+            models: &lookup,
+        });
+        let names: Vec<&str> = rows
+            .iter()
+            .filter_map(|row| match row {
+                Row::NotReady(row) => Some(row.name.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "Claude Code",
+                "Cursor Agent",
+                "Codex",
+                "Gemini CLI",
+                "Grok Build",
+                "Anthropic"
+            ]
+        );
     }
 
     #[test]

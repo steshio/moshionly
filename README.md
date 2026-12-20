@@ -216,7 +216,7 @@ Done:
 
 - [x] Document model, edits, undo, the `.moshi` file format
 - [x] Animation engine: actions, presets, easing, text animation, counters
-- [x] AI providers: Claude Code, Cursor Agent, Codex and Gemini command-line agents, the Anthropic API and any OpenAI-compatible API
+- [x] AI providers: Claude Code, Cursor Agent, Codex, Gemini and Grok Build command-line agents, the Anthropic API and any OpenAI-compatible API
 - [x] Editor window: theme, controls, canvas with pan and zoom, timeline, Actions panel
 - [x] Skia renderer: shapes, gradients, strokes, masks, shadows, blur, images, text with bundled Inter
 - [x] Agent tools and MCP server, and the endpoint the Figma plugin sends to

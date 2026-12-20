@@ -98,6 +98,7 @@ pub use cli::claude_code::{CLAUDE_CODE_ID, ClaudeCode, ClaudeCodeOptions};
 pub use cli::codex::{CODEX_ID, Codex, CodexOptions};
 pub use cli::cursor_agent::{CURSOR_AGENT_ID, CursorAgent, CursorAgentOptions};
 pub use cli::gemini::{GEMINI_CLI_ID, GeminiCli, GeminiCliOptions};
+pub use cli::grok_build::{GROK_BUILD_ID, GrokBuild, GrokBuildOptions};
 pub use error::{AiError, ErrorKind};
 pub use event::{ChatEvent, EventReceiver, EventSender, StopReason, event_channel};
 pub use keys::{KEYCHAIN_SERVICE, KeyStore, KeyStoreError, KeychainStore, MemoryKeyStore};
