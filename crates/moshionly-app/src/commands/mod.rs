@@ -612,6 +612,13 @@ impl CommandRegistry {
                 if !keyboard.allows(id, &shortcut) {
                     continue;
                 }
+                // egui ignores a Shift or Alt the shortcut does not ask for, but
+                // ⇧2 and ⌥5 are not "2" and "5": the opacity keys are the bare digits.
+                if id.opacity_digit().is_some()
+                    && pressed_with_shift_or_alt(input, shortcut.logical_key)
+                {
+                    continue;
+                }
                 if input.consume_shortcut(&shortcut) && self.is_enabled(id) {
                     out.push(id);
                     // What is typed after opening the panel is its own.
@@ -679,6 +686,16 @@ impl CommandRegistry {
         ranked.sort_by_key(|(rank, order, _)| (*rank, *order));
         ranked.into_iter().map(|(_, _, id)| id).collect()
     }
+}
+
+/// Whether `key` was pressed this frame with Shift or Alt held. egui's
+/// `consume_key` ignores those two when the shortcut does not ask for them,
+/// so a bare ⌘L also takes ⇧⌘L; whoever must tell them apart asks this first.
+pub(crate) fn pressed_with_shift_or_alt(input: &egui::InputState, key: Key) -> bool {
+    input.events.iter().any(|event| {
+        matches!(event, Event::Key { key: pressed, pressed: true, modifiers, .. }
+            if *pressed == key && (modifiers.shift || modifiers.alt))
+    })
 }
 
 fn modifier_count(modifiers: Modifiers) -> u8 {
@@ -1507,6 +1524,18 @@ mod tests {
             frame(&ctx, &mut registry, press(Modifiers::SHIFT, Key::Num0)),
             [CommandId::ZoomTo100]
         );
+        // Shift or Option with a digit is not the opacity (⇧2 is Figma's zoom to
+        // selection, which is not here yet): it runs nothing.
+        for (modifiers, key) in [
+            (Modifiers::SHIFT, Key::Num2),
+            (Modifiers::ALT, Key::Num5),
+            (Modifiers::SHIFT | Modifiers::ALT, Key::Num9),
+        ] {
+            assert_eq!(
+                frame(&ctx, &mut registry, press(modifiers, key)),
+                Vec::<CommandId>::new()
+            );
+        }
         // The Actions panel finds them by "opacity".
         assert_eq!(registry.search("opacity").len(), 10);
     }
