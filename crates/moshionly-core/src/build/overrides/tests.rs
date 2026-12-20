@@ -718,3 +718,35 @@ fn a_document_without_instances_draws_what_the_overrides_showed() {
     said.sort();
     assert_eq!(said, ["Buy", "Buy", "Buy", "Sell"]);
 }
+
+#[test]
+fn a_layer_as_shown_has_the_overrides_of_that_copy_and_no_others() {
+    let document = changed();
+    let main_label = document.get(&id("label")).unwrap();
+    let one = layer_as_shown(&document, &id("one"), &id("label")).unwrap();
+    let other = layer_as_shown(&document, &id("two"), &id("label")).unwrap();
+    assert_eq!(&other, main_label);
+    assert_ne!(one.data, main_label.data);
+    let NodeData::Text(text) = &one.data else {
+        panic!("a text");
+    };
+    assert_eq!(text.content, "Sell");
+    assert_eq!(text.layer.opacity, 50.0);
+    // A hidden layer reads as hidden; a fill that nobody sees reads as none.
+    let boxed = layer_as_shown(&document, &id("one"), &id("box")).unwrap();
+    assert!(boxed.layer().unwrap().hidden);
+    let invisible = through_instance(
+        &document,
+        &id("two"),
+        &[Edit::set("dot", "fill", Value::Null)],
+    )
+    .unwrap();
+    let result = applied(&document, &invisible);
+    let dot = layer_as_shown(&result, &id("two"), &id("dot")).unwrap();
+    assert_eq!(dot.data.fill(), None);
+    // Not an instance, or not a layer of its main.
+    assert!(layer_as_shown(&document, &id("card"), &id("label")).is_none());
+    assert!(layer_as_shown(&document, &id("one"), &id("ab")).is_none());
+    assert!(layer_as_shown(&document, &id("one"), &id("card")).is_none());
+    assert!(layer_as_shown(&document, &id("one"), &id("missing")).is_none());
+}

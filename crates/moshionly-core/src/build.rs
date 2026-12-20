@@ -20,7 +20,7 @@ pub use component::{
     DetachLoss, add_instance, detach, detach_losses, drop_stale_overrides, instances_follow_mains,
     make_component, overrides_lost_by_removing, without_instances,
 };
-pub use overrides::{Reset, reset_overrides, through_instance};
+pub use overrides::{Reset, layer_as_shown, reset_overrides, through_instance};
 
 use crate::color::Color;
 use crate::document::Document;

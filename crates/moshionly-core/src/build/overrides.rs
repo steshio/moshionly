@@ -37,6 +37,27 @@ fn shown(data: &NodeData) -> NodeData {
     data
 }
 
+/// A layer of the component `instance` shows, as that instance shows it at
+/// rest: the layer with what the instance overrides laid over it. A fill
+/// nobody can see and a stroke with no width read as none. `None` when
+/// `instance` is not an instance, or `layer` is not a layer inside its
+/// component.
+pub fn layer_as_shown(document: &Document, instance: &NodeId, layer: &NodeId) -> Option<Node> {
+    let held = match &document.get(instance)?.data {
+        NodeData::Instance(held) => held,
+        _ => return None,
+    };
+    if !inside(document, &held.component, layer) {
+        return None;
+    }
+    let mut shown_layer = document.get(layer)?.clone();
+    if let Some(change) = held.overrides.get(layer) {
+        change.apply_to(&mut shown_layer.data);
+    }
+    shown_layer.data = shown(&shown_layer.data);
+    Some(shown_layer)
+}
+
 /// Edits that make changes to layers inside the component `instance` shows,
 /// as that instance shows them, changes of the instance's overrides.
 ///
