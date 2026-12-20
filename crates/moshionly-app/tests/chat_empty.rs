@@ -120,7 +120,8 @@ fn with_no_ai_the_panel_says_what_each_one_needs_and_how_to_set_one_up() {
     }
     let registry = ProviderRegistry::new(AiSettings::default(), Arc::new(MemoryKeyStore::new()));
     let chat = Chat::with_source(registry, Arc::new(ScriptedSource::new(checked)), None);
-    let mut harness = harness_raw(chat, SIZE, None);
+    // Tall enough for the whole list: five AIs and the Anthropic key row.
+    let mut harness = harness_raw(chat, vec2(SIZE.x, 800.0), None);
     settle(&mut harness, |state| {
         state.chat.controller().statuses().is_some()
     });
@@ -223,7 +224,7 @@ fn the_set_up_button_sits_below_the_list_and_covers_no_row_at_any_width() {
         .flat_map(|reason| harness.query_all_by_label_contains(reason))
         .map(|row| row.rect())
         .collect();
-        assert_eq!(rows.len(), 5, "{width} px: one row for each AI");
+        assert_eq!(rows.len(), 6, "{width} px: one row for each AI");
         let mut by_top = rows.clone();
         by_top.sort_by(|a, b| a.top().total_cmp(&b.top()));
         for pair in by_top.windows(2) {

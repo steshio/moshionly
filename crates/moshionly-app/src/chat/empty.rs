@@ -615,6 +615,12 @@ mod tests {
                 "Not installed",
                 "How to install",
             ),
+            row(
+                "grok-build",
+                "Grok Build",
+                "Not installed",
+                "How to install",
+            ),
             row("anthropic", "Anthropic", "No key yet", "Add a key"),
         ]
     }
@@ -879,7 +885,7 @@ mod tests {
             let shapes: Vec<_> = rows.iter().map(|(shape, _)| *shape).collect();
             assert_eq!(
                 shapes,
-                ["tall", "tall", "stack", "stack", "stack"],
+                ["tall", "tall", "stack", "stack", "stack", "stack"],
                 "{width}"
             );
             // A row with the button below is taller by the button and its gap.
