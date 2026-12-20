@@ -2,12 +2,12 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::build::{
-    BuildError, Place, clone_subtree, detach, drop_stale_overrides, duplicate, move_node,
-    overrides_lost_by_removing, remove, ungroup,
+    BuildError, Place, clone_subtree, detach, drop_stale_overrides, duplicate, hand_over_overrides,
+    move_node, overrides_lost_by_removing, remove, ungroup,
 };
 use crate::eval::evaluate;
 use crate::import::{self, Destination};
-use crate::model::Overrides;
+use crate::model::{OverrideProperty, Overrides};
 use crate::scene::{Content, SceneNode};
 use crate::text::MonospaceMeasurer;
 
@@ -675,6 +675,78 @@ fn moving_a_layer_from_the_top_of_the_main_into_a_frame_of_another_main_takes_th
     let result = applied(&document, &edits);
     assert!(!overrides_of(&result, "two").contains_key(&id("pic")));
     assert!(result.stale_overrides().is_empty());
+}
+
+/// What a rectangle swapped for another shape has in common with it.
+const SHAPE: [OverrideProperty; 4] = [
+    OverrideProperty::Visibility,
+    OverrideProperty::Opacity,
+    OverrideProperty::Fill,
+    OverrideProperty::Stroke,
+];
+
+#[test]
+fn a_layer_swapped_for_another_hands_over_what_the_other_can_show() {
+    let mut document = changed();
+    document
+        .apply(&[
+            Edit::set(
+                "two",
+                "overrides",
+                json!({ "label": { "fill": "#00FF00" }, "box": { "opacity": 30 } }),
+            ),
+            // A third copy that did not change the label.
+            add(
+                json!({ "id": "three", "parent": "ab", "index": "a3", "type": "instance",
+                        "component": "card", "y": 300, "width": 200, "height": 100,
+                        "overrides": { "box": { "hidden": true } } }),
+            ),
+        ])
+        .unwrap();
+    let (handed, losing) = hand_over_overrides(&document, &id("label"), &id("shape"), &SHAPE);
+    assert_eq!(losing, 1, "only the copy that changed the words loses one");
+    let mut edits = vec![add(
+        json!({ "id": "shape", "parent": "card", "index": "a0V", "type": "rect",
+                "width": 100, "height": 20, "fill": "#000000" }),
+    )];
+    edits.extend(handed);
+    edits.push(Edit::remove("label"));
+    let result = applied(&document, &edits);
+    assert_eq!(
+        written(&result, "one"),
+        json!({
+            "shape": { "fill": "#FF0000", "opacity": 50.0 },
+            "box": { "hidden": true },
+        })
+    );
+    assert_eq!(
+        written(&result, "two"),
+        json!({ "shape": { "fill": "#00FF00" }, "box": { "opacity": 30.0 } })
+    );
+    assert_eq!(
+        written(&result, "three"),
+        json!({ "box": { "hidden": true } })
+    );
+    assert!(result.stale_overrides().is_empty());
+    // The copy that changed the fill shows it on the new layer.
+    let shown = layer_as_shown(&result, &id("one"), &id("shape")).unwrap();
+    assert_eq!(
+        serde_json::to_value(shown.data.fill()).unwrap(),
+        json!("#FF0000")
+    );
+}
+
+#[test]
+fn a_layer_swapped_for_another_that_shows_none_of_a_copys_changes_loses_them_all() {
+    let document = changed();
+    let (handed, losing) = hand_over_overrides(&document, &id("label"), &id("shape"), &[]);
+    assert_eq!(losing, 1);
+    assert_eq!(handed.len(), 1, "taken off, and nothing set on the new one");
+    let (nothing, losing) = hand_over_overrides(&document, &id("pic"), &id("shape"), &SHAPE);
+    assert!(
+        nothing.is_empty() && losing == 0,
+        "no copy changed the picture"
+    );
 }
 
 #[test]

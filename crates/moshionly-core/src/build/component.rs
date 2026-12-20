@@ -17,7 +17,7 @@ use crate::geometry::Point;
 use crate::id::NodeId;
 use crate::model::{
     AutoSize, CornerRadius, Family, FrameLayer, Group, Instance, LayerOverride, LayerProps, Node,
-    NodeData, NodeType, Offset, SizeChange,
+    NodeData, NodeType, Offset, OverrideProperty, SizeChange,
 };
 use crate::validate::StaleOverrides;
 
@@ -608,6 +608,52 @@ pub(super) fn forget_overrides_moving(
         .iter()
         .map(|lost| clear_overrides(&lost.instance, &lost.layers))
         .collect()
+}
+
+/// Edits that give the overrides the instances have on the layer `old` to
+/// the layer `new`, which takes its place while `old` is about to go (a
+/// rectangle swapped for a path, say), for those of `kept` that `new` has
+/// too. The other overrides of `old` are taken off the instances, as
+/// removing the layer does. Returns the edits, and how many instances lose
+/// a change that way.
+///
+/// The edits go after the one that adds `new`, and apply to a document
+/// that still has `old`.
+pub fn hand_over_overrides(
+    document: &Document,
+    old: &NodeId,
+    new: &NodeId,
+    kept: &[OverrideProperty],
+) -> (Vec<Edit>, usize) {
+    let mut instances: Vec<(&Node, &LayerOverride)> = document
+        .nodes_unordered()
+        .filter(|node| node.component().is_some())
+        .filter_map(|node| Some((node, node.data.overrides()?.get(old)?)))
+        .collect();
+    instances.sort_by(|a, b| a.0.id.cmp(&b.0.id));
+    let mut edits = Vec::new();
+    let mut losing = 0;
+    for (instance, change) in instances {
+        let mut carried = change.clone();
+        let mut lost = false;
+        for property in OverrideProperty::ALL {
+            if !kept.contains(&property) && carried.has(property) {
+                carried.reset(property);
+                lost = true;
+            }
+        }
+        edits.push(clear_overrides(&instance.id, std::slice::from_ref(old)));
+        if !carried.is_empty() {
+            let mut handed = Map::new();
+            handed.insert(
+                new.to_string(),
+                serde_json::to_value(&carried).unwrap_or(Value::Null),
+            );
+            edits.push(Edit::set(&instance.id, "overrides", Value::Object(handed)));
+        }
+        losing += usize::from(lost);
+    }
+    (edits, losing)
 }
 
 /// Edits that take off the instances the overrides of the layer `id`

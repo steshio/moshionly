@@ -17,8 +17,8 @@ use serde_json::{Map, Value, json};
 pub use arrange::{Align, Arrange, Axis, align, check_arrange, distribute, tidy_up};
 pub(crate) use component::detach_instances_of;
 pub use component::{
-    DetachLoss, add_instance, detach, detach_losses, drop_stale_overrides, instances_follow_mains,
-    make_component, overrides_lost_by_removing, without_instances,
+    DetachLoss, add_instance, detach, detach_losses, drop_stale_overrides, hand_over_overrides,
+    instances_follow_mains, make_component, overrides_lost_by_removing, without_instances,
 };
 pub use overrides::{Reset, layer_as_shown, reset_overrides, through_instance};
 
