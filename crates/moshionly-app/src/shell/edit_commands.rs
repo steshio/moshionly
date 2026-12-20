@@ -329,12 +329,18 @@ impl Shell {
         }
         let (parent, place, beside_own_main) = match at {
             Some(world) => {
-                let scene = self.editor.artboard_near(world);
-                if let Some(board) = scene.as_ref().and_then(|id| self.editor.artboard_rect(id)) {
+                let mut holder = self.editor.artboard_near(world);
+                if let Some((frame, inside)) = self.editor.frame_home(world) {
+                    // Over a frame, the layers go into the deepest one there.
+                    centre_on(&mut nodes, inside);
+                    holder = Some(frame);
+                } else if let Some(board) =
+                    holder.as_ref().and_then(|id| self.editor.artboard_rect(id))
+                {
                     let middle = world.clamp(board.min, board.max);
                     centre_on(&mut nodes, middle - board.min.to_vec2());
                 }
-                (scene, Place::Last, false)
+                (holder, Place::Last, false)
             }
             None => {
                 let (parent, place) = paste_target(&document, &self.editor, &nodes);
@@ -1011,7 +1017,7 @@ fn flag_edits(
 
 /// Moves the layers among `nodes` that were not copied inside another so
 /// that the box around them is centred on `centre`, a point in the
-/// coordinates of the scene they are pasted into. Scenes are not moved:
+/// coordinates of the scene or frame they are pasted into. Scenes are not moved:
 /// they are pasted in a row of their own.
 fn centre_on(nodes: &mut [Node], centre: Pos2) {
     let ids: std::collections::HashSet<NodeId> = nodes.iter().map(|node| node.id.clone()).collect();

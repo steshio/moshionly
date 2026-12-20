@@ -4,11 +4,11 @@
 //! circle, Alt from the centre), a click places it at its default size. A
 //! line or an arrow is drawn from its first end to its second (Shift holds
 //! it to steps of 45 degrees); see [`line`](super::line).
-//! Shapes and text go into the scene under the pointer; a scene can be drawn
-//! anywhere. A frame goes into the scene under the pointer too, and inside
-//! the deepest frame there when the pointer is over one; off every scene it
-//! draws nothing and says so. The new layer is named after its type with the
-//! next free number, and drawing it is one undo step.
+//! Shapes, text, lines and frames go into the scene under the pointer, and
+//! inside the deepest frame there when the pointer is over one; off every
+//! scene a frame draws nothing and says so. A scene can be drawn anywhere
+//! and is never inside anything. The new layer is named after its type with
+//! the next free number, and drawing it is one undo step.
 
 use std::path::Path;
 
@@ -144,8 +144,8 @@ impl Home {
 
 impl Editor {
     /// Where a node of `ty` drawn at `world` goes. A scene goes on the
-    /// canvas. Other layers go into the scene under the pointer, and a frame
-    /// into the deepest frame there is under it, if any.
+    /// canvas. Other layers go into the deepest frame under the pointer, or
+    /// into the scene under it when there is no frame there.
     fn home_for(&self, ty: NodeType, world: Pos2) -> Result<Home, CreateError> {
         if ty == NodeType::Artboard {
             return Ok(Home {
@@ -166,9 +166,7 @@ impl Editor {
             .ok_or(CreateError::NoArtboard)?
             .min;
         let into_scene = Affine::translate(-f64::from(origin.x), -f64::from(origin.y));
-        let frame = (ty == NodeType::Frame)
-            .then(|| self.frame_at(&scene, world))
-            .flatten();
+        let frame = self.frame_at(&scene, world);
         // A frame that cannot be turned back (it is scaled to nothing) holds
         // nothing the pointer could be in: the scene holds the new one.
         let inside = frame.as_ref().and_then(|frame| {
@@ -187,6 +185,21 @@ impl Editor {
                 to_local: into_scene,
             },
         })
+    }
+
+    /// The deepest frame under `world` on a scene, and where `world` is in
+    /// that frame's own coordinates: where "Paste here" puts layers when the
+    /// pointer is over a frame. `None` off every scene and where no frame is.
+    pub fn frame_home(&self, world: Pos2) -> Option<(NodeId, Pos2)> {
+        let scene = self.artboard_at(world)?;
+        let frame = self.frame_at(&scene, world)?;
+        let board = self.artboard_rect(&scene)?;
+        let back = self.document.world_transform(&frame)?.invert()?;
+        let inside = back.apply(Point::new(
+            f64::from(world.x - board.min.x),
+            f64::from(world.y - board.min.y),
+        ));
+        Some((frame, pos2(inside.x as f32, inside.y as f32)))
     }
 
     /// The layer data for a new node of `ty`, named with the next free
@@ -252,9 +265,9 @@ impl Editor {
     pub fn create_at(&mut self, tool: Tool, world: Pos2) -> Result<NodeId, CreateError> {
         let ty = tool_type(tool).ok_or(CreateError::NotADrawingTool)?;
         if tool.is_line() {
-            let artboard = self.artboard_at(world);
+            let home = self.home_for(ty, world)?;
             let end = world + vec2(DEFAULT_LINE, 0.0);
-            let id = self.add_line(tool, world, end, artboard.as_ref())?;
+            let id = self.add_line(tool, world, end, home.parent.as_ref())?;
             self.selection.select(id.clone());
             return Ok(id);
         }
@@ -297,7 +310,7 @@ impl Editor {
         self.begin_gesture(&format!("Add {what}"));
         let rect = Rect::from_min_size(world, Vec2::splat(1.0));
         let added = if tool.is_line() {
-            self.add_line(tool, world, world, artboard.as_ref())
+            self.add_line(tool, world, world, home.parent.as_ref())
         } else {
             self.add_node(ty, rect, &home)
         };
@@ -1153,5 +1166,102 @@ mod tests {
         assert_eq!(node.node_type(), NodeType::Artboard);
         assert_eq!(node.parent, None, "scenes never nest");
         assert_ne!(scene, frame);
+    }
+    #[test]
+    fn shapes_text_and_lines_drawn_over_a_frame_go_into_it_where_the_pointer_was() {
+        let mut editor = editor();
+        let frame = draw_frame(&mut editor, pos2(550.0, 450.0), pos2(950.0, 850.0));
+        let parent_of =
+            |editor: &Editor, id: &NodeId| editor.document().get(id).unwrap().parent.clone();
+        for tool in [Tool::Rectangle, Tool::Ellipse, Tool::Star, Tool::Text] {
+            let id = editor.create_at(tool, pos2(600.0, 500.0)).unwrap();
+            assert_eq!(parent_of(&editor, &id), Some(frame.clone()), "{tool:?}");
+            let l = layer(&editor, &id);
+            assert_eq!(
+                (l.x, l.y),
+                (50.0, 50.0),
+                "{tool:?} is in the frame's coordinates"
+            );
+        }
+        // A drag, too: a rectangle from the pointer's corner to the other.
+        let drag = editor
+            .begin_create(Tool::Rectangle, pos2(650.0, 550.0), Modifiers::NONE, 1.0)
+            .unwrap();
+        editor
+            .drag_create(&drag, pos2(750.0, 650.0), Modifiers::CTRL, 1.0)
+            .unwrap();
+        editor.end_create(&drag);
+        let id = editor.selection.single().unwrap().clone();
+        assert_eq!(parent_of(&editor, &id), Some(frame.clone()));
+        let l = layer(&editor, &id);
+        assert_eq!((l.x, l.y, l.width, l.height), (100.0, 100.0, 100.0, 100.0));
+        // A line, by a click and by a drag, with its ends where they were drawn.
+        for tool in [Tool::Line, Tool::Arrow] {
+            let id = editor.create_at(tool, pos2(600.0, 500.0)).unwrap();
+            assert_eq!(parent_of(&editor, &id), Some(frame.clone()), "{tool:?}");
+            let ends = editor.line_ends(&id).unwrap();
+            assert_eq!(ends.start, pos2(600.0, 500.0), "{tool:?}");
+        }
+        let drag = editor
+            .begin_create(Tool::Line, pos2(700.0, 500.0), Modifiers::CTRL, 1.0)
+            .unwrap();
+        editor
+            .drag_create(&drag, pos2(800.0, 560.0), Modifiers::CTRL, 1.0)
+            .unwrap();
+        editor.end_create(&drag);
+        let id = editor.selection.single().unwrap().clone();
+        assert_eq!(parent_of(&editor, &id), Some(frame));
+        let ends = editor.line_ends(&id).unwrap();
+        assert_eq!(
+            (ends.start, ends.end),
+            (pos2(700.0, 500.0), pos2(800.0, 560.0))
+        );
+        editor.document().validate().unwrap();
+    }
+
+    #[test]
+    fn a_shape_drawn_inside_a_moved_and_turned_frame_lands_where_the_pointer_was() {
+        let mut editor = editor();
+        let frame = draw_frame(&mut editor, pos2(550.0, 450.0), pos2(950.0, 850.0));
+        editor
+            .apply(
+                "Turn",
+                &[moshionly_core::Edit::set(
+                    frame.clone(),
+                    "rotation",
+                    serde_json::json!(90),
+                )],
+            )
+            .unwrap();
+        let drag = editor
+            .begin_create(Tool::Rectangle, pos2(700.0, 600.0), Modifiers::NONE, 1.0)
+            .unwrap();
+        editor
+            .drag_create(&drag, pos2(740.0, 640.0), Modifiers::CTRL, 1.0)
+            .unwrap();
+        editor.end_create(&drag);
+        let id = editor.selection.single().unwrap().clone();
+        assert_eq!(
+            editor.document().get(&id).unwrap().parent.as_ref(),
+            Some(&frame)
+        );
+        let at = editor.box_of(&id).unwrap().bounds();
+        assert!(
+            (at.min.x - 700.0).abs() < 0.01 && (at.min.y - 600.0).abs() < 0.01,
+            "{at:?}"
+        );
+        assert!((at.width() - 40.0).abs() < 0.01, "{at:?}");
+    }
+
+    #[test]
+    fn a_shape_drawn_beside_a_frame_still_goes_into_the_scene() {
+        let mut editor = editor();
+        let frame = draw_frame(&mut editor, pos2(550.0, 450.0), pos2(650.0, 550.0));
+        let id = editor
+            .create_at(Tool::Rectangle, pos2(800.0, 700.0))
+            .unwrap();
+        let parent = editor.document().get(&id).unwrap().parent.clone();
+        assert_eq!(parent, Some(NodeId::from("ab")));
+        assert_ne!(parent, Some(frame));
     }
 }

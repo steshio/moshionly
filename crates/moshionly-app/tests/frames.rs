@@ -716,3 +716,44 @@ fn a_figma_frame_pasted_with_nothing_selected_is_added_as_a_new_scene() {
         .count();
     assert_eq!(inside, 3);
 }
+
+#[test]
+fn paste_here_over_a_frame_puts_the_layers_in_the_deepest_frame_there_centred_on_the_pointer() {
+    let mut harness = harness();
+    click(&mut harness, pos2(940.0, 740.0));
+    assert_eq!(selection(&harness), ["loose"]);
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::C);
+    harness.run();
+    harness.state_mut().editor_mut().selection.clear();
+    harness.run();
+
+    // Inside Inner (at 150,150 on the scene), clear of the chip in it.
+    right_click(&mut harness, pos2(230.0, 230.0));
+    choose(&mut harness, "Paste here");
+    assert_eq!(undo_label(&harness).as_deref(), Some("Undo Paste here"));
+    let pasted = selection(&harness);
+    assert_eq!(pasted.len(), 1);
+    assert_ne!(pasted[0], "loose");
+    assert_eq!(parent_of(&harness, &pasted[0]).as_deref(), Some("inner"));
+    // The 80 by 80 rectangle is centred where the pointer was: 80 across and
+    // down inside Inner.
+    let layer = document(&harness)
+        .get(&id(&pasted[0]))
+        .unwrap()
+        .layer()
+        .unwrap()
+        .clone();
+    assert_eq!((layer.x, layer.y), (40.0, 40.0));
+
+    // Over the plain group, which holds nothing of its own, it is the scene
+    // that gets it, as before.
+    harness.state_mut().editor_mut().selection.clear();
+    harness.run();
+    right_click(&mut harness, pos2(850.0, 250.0));
+    choose(&mut harness, "Paste here");
+    let pasted = selection(&harness);
+    assert_eq!(parent_of(&harness, &pasted[0]).as_deref(), Some("scene"));
+    harness.state_mut().editor_mut().undo().unwrap();
+    harness.state_mut().editor_mut().undo().unwrap();
+    assert_eq!(parent_of(&harness, "loose").as_deref(), Some("scene"));
+}
