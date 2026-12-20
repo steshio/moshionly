@@ -2087,7 +2087,7 @@ impl Shell {
 
     /// Removes the selected layers, with their actions and the timeline
     /// folders that leaves empty. Instances of a main component that goes
-    /// are detached into plain groups, and a toast says so.
+    /// are detached into groups or frames, and a toast says so.
     pub(super) fn delete_selection(&mut self) {
         let ids = self.editor.selection.ids().to_vec();
         if ids.is_empty() {

@@ -31,7 +31,7 @@
 //! pasted instances show. An instance copied without its main keeps
 //! showing it, which works wherever that main is. For a document that does
 //! not have it, the clipboard also carries `"detached"`: the same nodes
-//! with those instances detached into plain groups that look the same,
+//! with those instances detached into groups or frames that look the same,
 //! which are pasted instead, so that nothing is left pointing nowhere.
 
 use std::collections::{HashMap, HashSet};
@@ -140,7 +140,7 @@ fn outside_mains(nodes: &[Node]) -> HashSet<&NodeId> {
 }
 
 /// The nodes [`copied_nodes`] takes for `ids`, with every instance whose
-/// main is not taken along detached into a plain group, in a scratch copy
+/// main is not taken along detached into a group or a frame, in a scratch copy
 /// of `document`. `None` when no instance needs that.
 fn detached_nodes(document: &Document, ids: &[NodeId]) -> Option<Vec<Node>> {
     let mut nodes = copied_nodes(document, ids);
@@ -197,7 +197,7 @@ pub struct Clipboard {
     /// The copied nodes.
     pub nodes: Vec<Node>,
     /// The same nodes with the instances whose main was not copied along
-    /// detached into plain groups, when there are such instances.
+    /// detached into groups or frames, when there are such instances.
     pub detached: Option<Vec<Node>>,
 }
 
@@ -1335,14 +1335,15 @@ mod tests {
         )
         .unwrap();
         let roots = pasted_into(&mut other, &text, "main");
-        // The group came with a group in the place of the instance, which
-        // has the main's look, its dot and the dot's fade.
+        // The group came with a frame in the place of the instance (the main
+        // is red, which a group cannot be), which has the main's look, its
+        // dot and the dot's fade.
         let bag = &roots[0];
         assert_eq!(other.get(bag).unwrap().node_type(), NodeType::Group);
         let inside = other.children(bag, Family::Layer).to_vec();
         assert_eq!(inside.len(), 1);
         let detached = other.get(&inside[0]).unwrap();
-        assert_eq!(detached.node_type(), NodeType::Group);
+        assert_eq!(detached.node_type(), NodeType::Frame);
         assert_eq!(
             detached.data.fill().and_then(|fill| fill.as_solid()),
             Some(moshionly_core::Color::rgb(0xFF, 0, 0))

@@ -42,7 +42,8 @@ make_component (a group, or layers to wrap) and place copies with add \
 time_offset plays the component's animations that many milliseconds later: give each copy a \
 little more to stagger them. Animate a layer inside the component to animate every copy; \
 animate the instance itself (move, fade_in and so on) for that copy alone. detach turns an \
-instance into a plain group to change one copy on its own. Resizing a component resizes the \
+instance into a group (a frame, when the component has a fill, stroke, round corners or \
+clipping) to change one copy on its own. Resizing a component resizes the \
 instances that were its size with it.
 - To line layers up, use align and distribute instead of working out x and y: align puts the \
 layers \"ids\" on their left, horizontal_center, right, top, vertical_center or bottom edge \

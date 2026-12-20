@@ -215,12 +215,13 @@ fn a_component_is_made_placed_edited_and_detached() {
     let after = drawn(&mut harness, "scene", &instance);
     assert_ne!(before, after, "the copy follows its main");
 
-    // Detaching leaves a group in its place that looks the same.
+    // Detaching leaves a frame in its place that looks the same: the card
+    // has a fill and round corners, which a group has not.
     harness.key_press_modifiers(Modifiers::COMMAND | Modifiers::ALT, Key::B);
     harness.run();
     assert_eq!(type_of(&harness, &instance), None);
     let group = selection(&harness)[0].clone();
-    assert_eq!(type_of(&harness, &group), Some(NodeType::Group));
+    assert_eq!(type_of(&harness, &group), Some(NodeType::Frame));
     assert_eq!(frame(&harness, &group), (880.0, 340.0, 600.0, 400.0));
     assert_eq!(
         harness.state().editor().undo_label().as_deref(),
@@ -312,7 +313,7 @@ fn the_components_list_places_instances_and_go_to_main_comes_back() {
 }
 
 #[test]
-fn deleting_a_main_leaves_groups_and_says_so() {
+fn deleting_a_main_leaves_a_copy_and_says_so() {
     let mut harness = harness();
     let card = card_component(&mut harness);
     let instance = insert_instance(&mut harness);
@@ -327,8 +328,8 @@ fn deleting_a_main_leaves_groups_and_says_so() {
     assert_eq!(type_of(&harness, &card), None);
     assert_eq!(type_of(&harness, &instance), None);
     assert!(of_type(&harness, NodeType::Instance).is_empty());
-    // The instance's place holds a group that looks like it.
-    let groups = of_type(&harness, NodeType::Group);
+    // The instance's place holds a frame that looks like it.
+    let groups = of_type(&harness, NodeType::Frame);
     assert_eq!(groups.len(), 1);
     assert_eq!(frame(&harness, &groups[0]), (880.0, 340.0, 600.0, 400.0));
     assert!(
