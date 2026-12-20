@@ -6,7 +6,7 @@
 //! and a drag is a gesture, so however long it takes it is a single step.
 //!
 //! While a guide is dragged it snaps to the edges and centres of its scene
-//! and of the layers in it, like a layer does (Ctrl skips that), and its
+//! and of the layers in it, like a layer does (⌘ skips that), and its
 //! distance from the scene's edges is shown.
 
 use std::collections::HashMap;

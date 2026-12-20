@@ -56,6 +56,9 @@ fn key_text(key: Key, mac: bool) -> &'static str {
         Key::OpenBracket => "[",
         Key::CloseBracket => "]",
         Key::Semicolon => ";",
+        Key::Backslash => "\\",
+        Key::Questionmark => "?",
+        Key::Slash => "/",
         other => other.name(),
     }
 }
@@ -106,6 +109,17 @@ mod tests {
         assert_eq!(
             shortcut_text(&shortcut(Modifiers::COMMAND, Key::Semicolon), mac),
             "⌘;"
+        );
+        assert_eq!(
+            shortcut_text(&shortcut(Modifiers::COMMAND, Key::Backslash), mac),
+            "⌘\\"
+        );
+        assert_eq!(
+            shortcut_text(
+                &shortcut(Modifiers::CTRL.plus(Modifiers::SHIFT), Key::Questionmark),
+                mac
+            ),
+            "⌃⇧?"
         );
     }
 

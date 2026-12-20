@@ -247,7 +247,8 @@ pub(super) fn enable_component_commands(registry: &mut CommandRegistry, editor: 
 
 /// What still works while a copy is gone into: leaving it is Deselect, and
 /// going to the main and resetting its changes are the copy's own. Undo and
-/// redo are the document's, and replacing fonts the project's.
+/// redo are the document's, and replacing fonts the project's. The number
+/// keys that set an opacity work too, as the Design tab's field does.
 const KEPT_INSIDE_A_COPY: [CommandId; 6] = [
     CommandId::Undo,
     CommandId::Redo,
@@ -271,7 +272,9 @@ pub(super) fn disable_inside_a_copy(
     let mut off = Vec::new();
     for id in CommandId::ALL {
         let about_layers = matches!(id.category(), Category::Edit | Category::Arrange);
-        if about_layers && !KEPT_INSIDE_A_COPY.contains(id) && registry.is_enabled(*id) {
+        // The number keys set an opacity, which a copy can change.
+        let kept = KEPT_INSIDE_A_COPY.contains(id) || id.opacity_digit().is_some();
+        if about_layers && !kept && registry.is_enabled(*id) {
             registry.set_enabled(*id, false);
             off.push(*id);
         }
@@ -450,7 +453,12 @@ mod tests {
             assert!(!registry.is_enabled(id), "{id:?} changes the main");
         }
         assert!(off.contains(&CommandId::Delete) && off.contains(&CommandId::Paste));
-        for id in [CommandId::Undo, CommandId::GoToMainComponent] {
+        for id in [
+            CommandId::Undo,
+            CommandId::GoToMainComponent,
+            CommandId::Opacity50,
+            CommandId::Opacity100,
+        ] {
             assert!(registry.is_enabled(id), "{id:?}");
         }
         // Nothing is changed in the copy yet: nothing to reset.

@@ -201,21 +201,23 @@ fn made(harness: &Harness<'_, Shell>, kind: NodeType) -> Vec<NodeId> {
 }
 
 #[test]
-fn the_f_key_picks_the_frame_tool_and_the_a_key_the_scene_tool() {
+fn the_f_key_picks_the_frame_tool_and_the_s_key_the_scene_tool() {
     let mut harness = harness();
     assert_eq!(harness.state().tool(), Tool::Select);
     harness.key_press(Key::F);
     harness.run();
     assert_eq!(harness.state().tool(), Tool::Frame);
     assert_eq!(harness.state().scene_tile_tool(), Tool::Frame);
+    harness.key_press(Key::S);
+    harness.run();
+    assert_eq!(harness.state().tool(), Tool::Artboard, "S is the scene");
+    assert_eq!(harness.state().scene_tile_tool(), Tool::Artboard);
+    // A picks no tool any more.
+    harness.key_press(Key::V);
+    harness.run();
     harness.key_press(Key::A);
     harness.run();
-    assert_eq!(
-        harness.state().tool(),
-        Tool::Artboard,
-        "A is still the scene"
-    );
-    assert_eq!(harness.state().scene_tile_tool(), Tool::Artboard);
+    assert_eq!(harness.state().tool(), Tool::Select);
 }
 
 #[test]
@@ -345,7 +347,7 @@ fn only_a_scene_has_its_name_on_the_canvas_a_frame_has_none() {
 #[test]
 fn the_scene_tool_draws_a_scene_even_over_a_frame() {
     let mut harness = harness();
-    harness.key_press(Key::A);
+    harness.key_press(Key::S);
     harness.run();
     drag(&mut harness, pos2(200.0, 300.0), pos2(260.0, 360.0));
     let scenes = document(&harness).artboards().len();

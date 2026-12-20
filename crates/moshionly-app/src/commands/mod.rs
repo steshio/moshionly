@@ -36,17 +36,20 @@ pub enum Category {
     Playback,
     /// The tools of the tool bar.
     Tools,
+    /// Finding out how to use the app.
+    Help,
 }
 
 impl Category {
     /// Every category, in menu order.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::File,
         Self::Edit,
         Self::Arrange,
         Self::View,
         Self::Playback,
         Self::Tools,
+        Self::Help,
     ];
 
     /// The name shown as a menu heading.
@@ -58,6 +61,7 @@ impl Category {
             Self::View => "View",
             Self::Playback => "Playback",
             Self::Tools => "Tools",
+            Self::Help => "Help",
         }
     }
 }
@@ -117,6 +121,20 @@ const fn ctrl_cmd(logical_key: Key) -> Option<KeyboardShortcut> {
         Modifiers::COMMAND.plus(Modifiers::ALT)
     };
     Some(KeyboardShortcut::new(modifiers, logical_key))
+}
+
+/// Control and Shift (⌃⇧) on a Mac, Ctrl and Shift elsewhere, where the
+/// command key is Ctrl.
+const fn ctrl_shift(logical_key: Key) -> Option<KeyboardShortcut> {
+    let control = if cfg!(target_os = "macos") {
+        Modifiers::CTRL
+    } else {
+        Modifiers::COMMAND
+    };
+    Some(KeyboardShortcut::new(
+        control.plus(Modifiers::SHIFT),
+        logical_key,
+    ))
 }
 
 const fn cmd_shift(logical_key: Key) -> Option<KeyboardShortcut> {
@@ -198,8 +216,8 @@ commands! {
     Deselect: Edit, "Deselect", None, key(Key::Escape);
     Group: Edit, "Group selection", Some(icons::FOLDER_SIMPLE), cmd(Key::G);
     Ungroup: Edit, "Ungroup", None, cmd_shift(Key::G);
-    // No shortcuts for these two tonight: the shortcuts are settled together.
-    FrameSelection: Edit, "Frame selection", Some(icons::HASH), None;
+    // As in Figma. The frame it makes does not clip: Clip content turns that on.
+    FrameSelection: Edit, "Frame selection", Some(icons::HASH), cmd_alt(Key::G);
     FrameToGroup: Edit, "Frame to group", Some(icons::FOLDER_SIMPLE), None;
     UseAsMask: Edit, "Use as mask", Some(icons::MASK_HAPPY), ctrl_cmd(Key::M);
     RemoveMask: Edit, "Remove mask", None, None;
@@ -207,9 +225,9 @@ commands! {
     BringForward: Edit, "Bring forward", None, cmd(Key::CloseBracket);
     SendBackward: Edit, "Send backward", None, cmd(Key::OpenBracket);
     SendToBack: Edit, "Send to back", Some(icons::STACK_SIMPLE), cmd_alt(Key::OpenBracket);
-    ToggleHidden: Edit, "Show or hide layer", Some(icons::EYE), None;
-    ToggleLocked: Edit, "Lock or unlock layer", Some(icons::LOCK_SIMPLE), None;
-    RenameLayer: Edit, "Rename layer", Some(icons::PENCIL_SIMPLE), None;
+    ToggleHidden: Edit, "Show or hide layer", Some(icons::EYE), cmd_shift(Key::H);
+    ToggleLocked: Edit, "Lock or unlock layer", Some(icons::LOCK_SIMPLE), cmd_shift(Key::L);
+    RenameLayer: Edit, "Rename layer", Some(icons::PENCIL_SIMPLE), cmd(Key::R);
     CreateComponent: Edit, "Create component", Some(icons::DIAMONDS_FOUR), cmd_alt(Key::K);
     InsertInstance: Edit, "Insert instance", Some(icons::DIAMOND), None;
     GoToMainComponent: Edit, "Go to main component", Some(icons::ARROW_SQUARE_OUT), None;
@@ -227,6 +245,19 @@ commands! {
     OpenPath: Edit, "Open path", None, None;
     // Enabled only while the project uses fonts this computer lacks.
     ReplaceFonts: Edit, "Replace fonts…", Some(icons::TEXT_AA), None;
+    // The number keys, as in Figma: 1 to 9 are 10% to 90% and 0 is 100%. Two
+    // keys pressed quickly one after the other make the two digits: 1 then 5
+    // is 15%, 0 then 5 is 5% (see `CommandId::opacity_digit`).
+    Opacity10: Edit, "Set opacity to 10%", None, key(Key::Num1);
+    Opacity20: Edit, "Set opacity to 20%", None, key(Key::Num2);
+    Opacity30: Edit, "Set opacity to 30%", None, key(Key::Num3);
+    Opacity40: Edit, "Set opacity to 40%", None, key(Key::Num4);
+    Opacity50: Edit, "Set opacity to 50%", None, key(Key::Num5);
+    Opacity60: Edit, "Set opacity to 60%", None, key(Key::Num6);
+    Opacity70: Edit, "Set opacity to 70%", None, key(Key::Num7);
+    Opacity80: Edit, "Set opacity to 80%", None, key(Key::Num8);
+    Opacity90: Edit, "Set opacity to 90%", None, key(Key::Num9);
+    Opacity100: Edit, "Set opacity to 100%", None, key(Key::Num0);
 
     AlignLeft: Arrange, "Align left", Some(icons::ALIGN_LEFT), alt(Key::A);
     AlignHorizontalCenter: Arrange, "Align horizontal center", Some(icons::ALIGN_CENTER_HORIZONTAL), alt(Key::H);
@@ -241,7 +272,8 @@ commands! {
     ZoomIn: View, "Zoom in", Some(icons::MAGNIFYING_GLASS_PLUS), cmd(Key::Plus);
     ZoomOut: View, "Zoom out", Some(icons::MAGNIFYING_GLASS_MINUS), cmd(Key::Minus);
     ZoomToFit: View, "Zoom to fit", Some(icons::ARROWS_IN_SIMPLE), shift(Key::Num1);
-    ZoomTo100: View, "Zoom to 100%", None, cmd(Key::Num0);
+    // ⇧0 as in Figma; ⌘0, which this had before, is an alternate.
+    ZoomTo100: View, "Zoom to 100%", None, shift(Key::Num0);
     ShowRulers: View, "Show rulers", Some(icons::RULER), shift(Key::R);
     ShowGuides: View, "Show guides", None, cmd(Key::Semicolon);
     LockGuides: View, "Lock guides", Some(icons::LOCK_SIMPLE), None;
@@ -254,6 +286,9 @@ commands! {
     LayoutFloating: View, "Layout: floating panels", Some(icons::LAYOUT), None;
     // ⌘P as in Figma; ⌘K, which people know from it too, is an alternate.
     Actions: View, "Actions", Some(icons::COMMAND), cmd(Key::P);
+    // Hides the panels, the timeline and the tool bar; the canvas and the top
+    // bar stay. Its name says which it does now: "Hide interface".
+    ToggleInterface: View, "Show or hide interface", Some(icons::SIDEBAR_SIMPLE), cmd(Key::Backslash);
     SwitchMode: View, "Switch between Design and Animate", Some(icons::SWAP), key(Key::M);
 
     PlayPause: Playback, "Play or pause", Some(icons::PLAY), key(Key::Space);
@@ -263,23 +298,30 @@ commands! {
     NextFrame: Playback, "Next frame", Some(icons::CARET_RIGHT), key(Key::Period);
     BackTenFrames: Playback, "Back ten frames", Some(icons::CARET_DOUBLE_LEFT), shift(Key::Comma);
     AheadTenFrames: Playback, "Ahead ten frames", Some(icons::CARET_DOUBLE_RIGHT), shift(Key::Period);
-    ToggleLoop: Playback, "Loop playback", Some(icons::REPEAT), key(Key::L);
+    // L is the Line tool, as in Figma, so loop has a key of its own.
+    ToggleLoop: Playback, "Loop playback", Some(icons::REPEAT), alt(Key::L);
 
     ToolSelect: Tools, "Select", Some(icons::CURSOR), key(Key::V);
-    ToolArtboard: Tools, "Scene", Some(icons::FRAME_CORNERS), key(Key::A);
+    // S is the Scene tool here and Slice in Figma, on purpose: scenes are what
+    // this app is drawn on (see `CommandId::figma_difference`).
+    ToolArtboard: Tools, "Scene", Some(icons::FRAME_CORNERS), key(Key::S);
     ToolFrame: Tools, "Frame", Some(icons::HASH), key(Key::F);
     ToolRectangle: Tools, "Rectangle", Some(icons::RECTANGLE), key(Key::R);
     ToolEllipse: Tools, "Ellipse", Some(icons::CIRCLE), key(Key::O);
-    // No key for the line: L is still loop playback, and moving that is for the
-    // shortcuts to settle together. Shift and L is the arrow, as in Figma.
-    ToolLine: Tools, "Line", Some(icons::LINE_SEGMENT), None;
+    // Shift and L is the arrow, as in Figma.
+    ToolLine: Tools, "Line", Some(icons::LINE_SEGMENT), key(Key::L);
     ToolArrow: Tools, "Arrow", Some(icons::ARROW_UP_RIGHT), shift(Key::L);
-    ToolStar: Tools, "Star", Some(icons::STAR), key(Key::S);
+    // No key, as in Figma: S is the Scene tool.
+    ToolStar: Tools, "Star", Some(icons::STAR), None;
     ToolPen: Tools, "Pen", Some(icons::PEN_NIB), key(Key::P);
     ToolText: Tools, "Text", Some(icons::TEXT_T), key(Key::T);
-    ToolImage: Tools, "Image", Some(icons::IMAGE), key(Key::I);
+    // I is for the eyedropper, which does not exist yet.
+    ToolImage: Tools, "Image", Some(icons::IMAGE), cmd_shift(Key::K);
     AskAi: Tools, "Ask AI", Some(icons::SPARKLE), None;
     ConnectAgent: Tools, "Connect an agent…", Some(icons::ROBOT), None;
+
+    // ⌃⇧? as in Figma: every command with its key, searchable.
+    ShowShortcuts: Help, "Keyboard shortcuts", Some(icons::KEYBOARD), ctrl_shift(Key::Questionmark);
 }
 
 impl CommandId {
@@ -296,13 +338,65 @@ impl CommandId {
             Modifiers::SHIFT,
             Key::Exclamationmark,
         )];
+        // ⌘0 was Zoom to 100% before ⇧0 was, and is not shown.
+        const ZOOM_100: &[KeyboardShortcut] =
+            &[KeyboardShortcut::new(Modifiers::COMMAND, Key::Num0)];
+        // "?" is Shift and "/" on a US layout, and egui reports whichever the
+        // system says the key was.
+        const SHORTCUTS: &[KeyboardShortcut] = &[KeyboardShortcut::new(
+            if cfg!(target_os = "macos") {
+                Modifiers::CTRL.plus(Modifiers::SHIFT)
+            } else {
+                Modifiers::COMMAND.plus(Modifiers::SHIFT)
+            },
+            Key::Slash,
+        )];
         match self {
             // On most layouts "+" is Shift and "=", so accept the bare key too.
             Self::ZoomIn => ZOOM_IN,
+            Self::ShowShortcuts => SHORTCUTS,
+            Self::ZoomTo100 => ZOOM_100,
             Self::ZoomToFit => ZOOM_FIT,
             Self::Delete => DELETE,
             Self::Actions => ACTIONS,
             _ => &[],
+        }
+    }
+
+    /// For the ten opacity commands, the number key that runs it: 1 to 9,
+    /// and 0 for 100%. `None` for every other command.
+    pub fn opacity_digit(self) -> Option<u8> {
+        Some(match self {
+            Self::Opacity10 => 1,
+            Self::Opacity20 => 2,
+            Self::Opacity30 => 3,
+            Self::Opacity40 => 4,
+            Self::Opacity50 => 5,
+            Self::Opacity60 => 6,
+            Self::Opacity70 => 7,
+            Self::Opacity80 => 8,
+            Self::Opacity90 => 9,
+            Self::Opacity100 => 0,
+            _ => return None,
+        })
+    }
+
+    /// What is not the same as in Figma about this command's key, in a
+    /// sentence for the list of shortcuts, or `None` when Figma has the same
+    /// key for it, or has nothing like it. Only the differences that are on
+    /// purpose are listed.
+    pub fn figma_difference(self) -> Option<&'static str> {
+        match self {
+            Self::ToolArtboard => {
+                Some("S picks the Scene tool here, on purpose. In Figma it picks the Slice tool.")
+            }
+            Self::SwitchMode => {
+                Some("Figma does not use M. Here it switches between Design and Animate.")
+            }
+            Self::ToggleLoop => Some(
+                "Figma has no loop playback, and L is the Line tool in both, so loop has a key of its own.",
+            ),
+            _ => None,
         }
     }
 
@@ -518,6 +612,13 @@ impl CommandRegistry {
                 if !keyboard.allows(id, &shortcut) {
                     continue;
                 }
+                // egui ignores a Shift or Alt the shortcut does not ask for, but
+                // ⇧2 and ⌥5 are not "2" and "5": the opacity keys are the bare digits.
+                if id.opacity_digit().is_some()
+                    && pressed_with_shift_or_alt(input, shortcut.logical_key)
+                {
+                    continue;
+                }
                 if input.consume_shortcut(&shortcut) && self.is_enabled(id) {
                     out.push(id);
                     // What is typed after opening the panel is its own.
@@ -585,6 +686,16 @@ impl CommandRegistry {
         ranked.sort_by_key(|(rank, order, _)| (*rank, *order));
         ranked.into_iter().map(|(_, _, id)| id).collect()
     }
+}
+
+/// Whether `key` was pressed this frame with Shift or Alt held. egui's
+/// `consume_key` ignores those two when the shortcut does not ask for them,
+/// so a bare ⌘L also takes ⇧⌘L; whoever must tell them apart asks this first.
+pub(crate) fn pressed_with_shift_or_alt(input: &egui::InputState, key: Key) -> bool {
+    input.events.iter().any(|event| {
+        matches!(event, Event::Key { key: pressed, pressed: true, modifiers, .. }
+            if *pressed == key && (modifiers.shift || modifiers.alt))
+    })
 }
 
 fn modifier_count(modifiers: Modifiers) -> u8 {
@@ -802,23 +913,28 @@ mod tests {
             frame(&ctx, &mut registry, press(Modifiers::COMMAND, Key::Z)),
             [CommandId::Undo]
         );
-        // L is still loop playback; the arrow is Shift and L, as in Figma.
+        // L is the line, the arrow is Shift and L as in Figma, and loop
+        // playback is Option and L.
         assert_eq!(
             frame(&ctx, &mut registry, press(Modifiers::NONE, Key::L)),
-            [CommandId::ToggleLoop]
+            [CommandId::ToolLine]
         );
         assert_eq!(
             frame(&ctx, &mut registry, press(Modifiers::SHIFT, Key::L)),
             [CommandId::ToolArrow]
         );
-        // ⌘S saves; plain S is the star tool.
+        assert_eq!(
+            frame(&ctx, &mut registry, press(Modifiers::ALT, Key::L)),
+            [CommandId::ToggleLoop]
+        );
+        // ⌘S saves; plain S is the scene tool.
         assert_eq!(
             frame(&ctx, &mut registry, press(Modifiers::COMMAND, Key::S)),
             [CommandId::Save]
         );
         assert_eq!(
             frame(&ctx, &mut registry, press(Modifiers::NONE, Key::S)),
-            [CommandId::ToolStar]
+            [CommandId::ToolArtboard]
         );
     }
 
@@ -993,8 +1109,33 @@ mod tests {
                 [CommandId::Actions]
             );
         }
-        // A plain P typed there is a letter, not the Pen.
+        // A plain P typed there is a letter, not the Pen, and Option and L
+        // types a character too.
         assert!(typing(&ctx, &mut registry, press(Modifiers::NONE, Key::P)).is_empty());
+        assert!(typing(&ctx, &mut registry, press(Modifiers::ALT, Key::L)).is_empty());
+        // A digit typed is a digit, not an opacity.
+        for key in [Key::Num0, Key::Num1, Key::Num5, Key::Num9] {
+            assert!(typing(&ctx, &mut registry, press(Modifiers::NONE, key)).is_empty());
+        }
+        // Hiding the interface is the app's own, so it works from a field:
+        // it is how to get the panels back.
+        assert_eq!(
+            typing(
+                &ctx,
+                &mut registry,
+                press(Modifiers::COMMAND, Key::Backslash)
+            ),
+            [CommandId::ToggleInterface]
+        );
+        // ⌘R, ⇧⌘H, ⇧⌘L and ⌥⌘G belong to the text as the other Edit commands do.
+        for (modifiers, key) in [
+            (Modifiers::COMMAND, Key::R),
+            (Modifiers::COMMAND | Modifiers::SHIFT, Key::H),
+            (Modifiers::COMMAND | Modifiers::SHIFT, Key::L),
+            (Modifiers::COMMAND | Modifiers::ALT, Key::G),
+        ] {
+            assert!(typing(&ctx, &mut registry, press(modifiers, key)).is_empty());
+        }
     }
 
     #[test]
@@ -1127,9 +1268,8 @@ mod tests {
     fn option_with_a_tool_key_aligns_and_leaves_the_tool_alone() {
         let ctx = Context::default();
         let mut registry = CommandRegistry::new();
-        // A, S and V are tools on their own.
+        // S and V are tools on their own; A is not one any more.
         for (alone, with_alt, align) in [
-            (Key::A, Key::A, CommandId::AlignLeft),
             (Key::S, Key::S, CommandId::AlignBottom),
             (Key::V, Key::V, CommandId::AlignVerticalCenter),
         ] {
@@ -1142,6 +1282,11 @@ mod tests {
                 [command_for_key(alone).unwrap()]
             );
         }
+        assert_eq!(
+            frame(&ctx, &mut registry, press(Modifiers::ALT, Key::A)),
+            [CommandId::AlignLeft]
+        );
+        assert!(frame(&ctx, &mut registry, press(Modifiers::NONE, Key::A)).is_empty());
         // Even while the command cannot run, the tool does not take its key.
         registry.set_enabled(CommandId::AlignLeft, false);
         assert!(frame(&ctx, &mut registry, press(Modifiers::ALT, Key::A)).is_empty());
@@ -1241,6 +1386,176 @@ mod tests {
         assert_eq!(registry.hint(CommandId::AlignTop), None);
         registry.set_hint(CommandId::AlignLeft, None);
         assert_eq!(registry.hint(CommandId::AlignLeft), None);
+    }
+
+    #[test]
+    fn the_keys_are_figmas() {
+        let ctx = Context::default();
+        let mut registry = CommandRegistry::new();
+        let command_shift = Modifiers::COMMAND | Modifiers::SHIFT;
+        let mut expect = |modifiers: Modifiers, key: Key, ran: &[CommandId]| {
+            assert_eq!(
+                frame(&ctx, &mut registry, press(modifiers, key)),
+                ran,
+                "{modifiers:?} {key:?}"
+            );
+        };
+        // The tools. S is the Scene tool on purpose (Slice in Figma), A picks
+        // nothing, F is the frame, L the line, ⇧L the arrow and I nothing
+        // until the eyedropper exists. The image tool is ⇧⌘K, and Import
+        // image or SVG… keeps ⇧⌘I.
+        expect(Modifiers::NONE, Key::S, &[CommandId::ToolArtboard]);
+        expect(Modifiers::NONE, Key::A, &[]);
+        expect(Modifiers::NONE, Key::F, &[CommandId::ToolFrame]);
+        expect(Modifiers::NONE, Key::L, &[CommandId::ToolLine]);
+        expect(Modifiers::SHIFT, Key::L, &[CommandId::ToolArrow]);
+        expect(Modifiers::NONE, Key::I, &[]);
+        expect(command_shift, Key::K, &[CommandId::ToolImage]);
+        expect(command_shift, Key::I, &[CommandId::ImportImage]);
+        // Loop playback is nobody's but ours: Option and L.
+        expect(Modifiers::ALT, Key::L, &[CommandId::ToggleLoop]);
+        // ⇧0 is 100%, and ⌘0 still is.
+        expect(Modifiers::SHIFT, Key::Num0, &[CommandId::ZoomTo100]);
+        expect(Modifiers::COMMAND, Key::Num0, &[CommandId::ZoomTo100]);
+        // The number keys set the opacity: 1 to 9 are 10% to 90%, 0 is 100%.
+        for (key, ran) in [
+            (Key::Num1, CommandId::Opacity10),
+            (Key::Num5, CommandId::Opacity50),
+            (Key::Num9, CommandId::Opacity90),
+            (Key::Num0, CommandId::Opacity100),
+        ] {
+            expect(Modifiers::NONE, key, &[ran]);
+        }
+        // The layer commands that had no key.
+        expect(command_shift, Key::H, &[CommandId::ToggleHidden]);
+        expect(command_shift, Key::L, &[CommandId::ToggleLocked]);
+        expect(Modifiers::COMMAND, Key::R, &[CommandId::RenameLayer]);
+        expect(
+            Modifiers::COMMAND | Modifiers::ALT,
+            Key::G,
+            &[CommandId::FrameSelection],
+        );
+        // Hide or show the interface.
+        expect(
+            Modifiers::COMMAND,
+            Key::Backslash,
+            &[CommandId::ToggleInterface],
+        );
+        // Group and Ungroup are as they were, and Enter still edits the
+        // points of a path.
+        expect(Modifiers::COMMAND, Key::G, &[CommandId::Group]);
+        expect(command_shift, Key::G, &[CommandId::Ungroup]);
+        expect(Modifiers::NONE, Key::Enter, &[CommandId::EditPoints]);
+        // ⌘P and ⌘K both open the Actions panel.
+        expect(Modifiers::COMMAND, Key::P, &[CommandId::Actions]);
+        expect(Modifiers::COMMAND, Key::K, &[CommandId::Actions]);
+        // M is ours, and the Star tool has no key.
+        expect(Modifiers::NONE, Key::M, &[CommandId::SwitchMode]);
+        assert_eq!(CommandId::ToolStar.shortcut(), None);
+        // ⌃⇧? lists the shortcuts, with the slash key that types it too.
+        let control_shift = modifiers_of(CommandId::ShowShortcuts);
+        expect(
+            control_shift,
+            Key::Questionmark,
+            &[CommandId::ShowShortcuts],
+        );
+        expect(control_shift, Key::Slash, &[CommandId::ShowShortcuts]);
+    }
+
+    #[test]
+    fn the_help_menu_has_the_keyboard_shortcuts() {
+        let help: Vec<CommandId> = CommandId::ALL
+            .iter()
+            .copied()
+            .filter(|id| id.category() == Category::Help)
+            .collect();
+        assert_eq!(help, [CommandId::ShowShortcuts]);
+        assert_eq!(Category::Help.label(), "Help");
+        assert_eq!(Category::ALL.last(), Some(&Category::Help));
+        let keys = CommandId::ShowShortcuts.shortcut().unwrap();
+        assert!(keys.modifiers.shift);
+        assert_eq!(
+            shortcut_text(&keys, true),
+            "⌃⇧?",
+            "Control and Shift on a Mac"
+        );
+        // Found by its name or by its menu.
+        let registry = CommandRegistry::new();
+        assert_eq!(registry.search("keyboard"), [CommandId::ShowShortcuts]);
+        assert_eq!(registry.search("help"), [CommandId::ShowShortcuts]);
+        // Control and Shift stay out of a field that is typed into.
+        if cfg!(target_os = "macos") {
+            assert!(!Keyboard::Typing.allows(CommandId::ShowShortcuts, &keys));
+        }
+        assert!(Keyboard::Editor.allows(CommandId::ShowShortcuts, &keys));
+    }
+
+    #[test]
+    fn the_number_keys_are_the_opacity_commands() {
+        let ctx = Context::default();
+        let mut registry = CommandRegistry::new();
+        let digits = [
+            (Key::Num1, CommandId::Opacity10),
+            (Key::Num2, CommandId::Opacity20),
+            (Key::Num3, CommandId::Opacity30),
+            (Key::Num4, CommandId::Opacity40),
+            (Key::Num5, CommandId::Opacity50),
+            (Key::Num6, CommandId::Opacity60),
+            (Key::Num7, CommandId::Opacity70),
+            (Key::Num8, CommandId::Opacity80),
+            (Key::Num9, CommandId::Opacity90),
+            (Key::Num0, CommandId::Opacity100),
+        ];
+        for (key, id) in digits {
+            assert_eq!(
+                frame(&ctx, &mut registry, press(Modifiers::NONE, key)),
+                [id]
+            );
+            assert_eq!(id.category(), Category::Edit);
+        }
+        // Each knows its digit, and only they do: 1 to 9, then 0.
+        let found: Vec<u8> = CommandId::ALL
+            .iter()
+            .filter_map(|id| id.opacity_digit())
+            .collect();
+        assert_eq!(found, [1, 2, 3, 4, 5, 6, 7, 8, 9, 0]);
+        // Shift and 0 is the zoom, not 100%.
+        assert_eq!(
+            frame(&ctx, &mut registry, press(Modifiers::SHIFT, Key::Num0)),
+            [CommandId::ZoomTo100]
+        );
+        // Shift or Option with a digit is not the opacity (⇧2 is Figma's zoom to
+        // selection, which is not here yet): it runs nothing.
+        for (modifiers, key) in [
+            (Modifiers::SHIFT, Key::Num2),
+            (Modifiers::ALT, Key::Num5),
+            (Modifiers::SHIFT | Modifiers::ALT, Key::Num9),
+        ] {
+            assert_eq!(
+                frame(&ctx, &mut registry, press(modifiers, key)),
+                Vec::<CommandId>::new()
+            );
+        }
+        // The Actions panel finds them by "opacity".
+        assert_eq!(registry.search("opacity").len(), 10);
+    }
+
+    #[test]
+    fn the_keys_that_differ_from_figma_say_so() {
+        let differ: Vec<CommandId> = CommandId::ALL
+            .iter()
+            .copied()
+            .filter(|id| id.figma_difference().is_some())
+            .collect();
+        // S is the Scene tool, M switches the tab, and loop has its own key.
+        assert_eq!(
+            differ,
+            [
+                CommandId::SwitchMode,
+                CommandId::ToggleLoop,
+                CommandId::ToolArtboard
+            ]
+        );
     }
 
     #[test]

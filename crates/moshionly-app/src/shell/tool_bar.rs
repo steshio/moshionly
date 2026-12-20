@@ -507,10 +507,9 @@ mod tests {
             let command = tool.command();
             assert_eq!(Tool::from_command(command), Some(tool));
             assert!(command.icon().is_some(), "{tool:?}");
-            // L is still loop playback; the line tool has no key until the
-            // shortcuts are settled together.
+            // The star has no key, as in Figma: S is the Scene tool.
             assert!(
-                command.shortcut().is_some() || tool == Tool::Line,
+                command.shortcut().is_some() || tool == Tool::Star,
                 "{tool:?}"
             );
         }
@@ -577,7 +576,7 @@ mod tests {
         for id in entries {
             assert!(id.icon().is_some(), "{id:?}");
             assert!(
-                id.shortcut().is_some() || id == CommandId::ToolLine,
+                id.shortcut().is_some() || id == CommandId::ToolStar,
                 "{id:?}"
             );
         }
@@ -589,10 +588,10 @@ mod tests {
         assert_eq!(entries, [CommandId::ToolArtboard, CommandId::ToolFrame]);
         assert_eq!(CommandId::ToolArtboard.name(), "Scene");
         assert_eq!(CommandId::ToolFrame.name(), "Frame");
-        // The scene keeps its key, and the frame has its own.
+        // The scene is S (Slice in Figma, on purpose), and the frame is F.
         assert_eq!(
             CommandId::ToolArtboard.shortcut_label().as_deref(),
-            Some("A")
+            Some("S")
         );
         assert_eq!(CommandId::ToolFrame.shortcut_label().as_deref(), Some("F"));
         assert!(Tool::Artboard.is_scene_or_frame() && Tool::Frame.is_scene_or_frame());

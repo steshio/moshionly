@@ -76,9 +76,11 @@ pub enum Drag {
     },
 }
 
-/// Whether a drag snaps: Ctrl held turns snapping off.
+/// Whether a drag snaps: ⌘ held turns snapping off (Ctrl elsewhere), as in
+/// Figma and as on the timeline. Ctrl, which did it before, still does on a
+/// Mac for now.
 pub fn snaps(modifiers: Modifiers) -> bool {
-    !modifiers.ctrl
+    !(modifiers.command || modifiers.ctrl)
 }
 
 impl Editor {
@@ -445,6 +447,32 @@ mod tests {
             .layer()
             .unwrap();
         (l.x, l.y, l.width, l.height, l.rotation)
+    }
+
+    #[test]
+    fn command_turns_snapping_off_and_ctrl_still_does() {
+        assert!(snaps(Modifiers::NONE));
+        assert!(snaps(Modifiers::SHIFT));
+        assert!(snaps(Modifiers::ALT));
+        assert!(!snaps(Modifiers::COMMAND));
+        assert!(!snaps(Modifiers::CTRL));
+        assert!(!snaps(Modifiers::COMMAND | Modifiers::SHIFT));
+        // On the canvas: three short of the card's right edge, a drag with ⌘
+        // held stays where the pointer is, as one with Ctrl does.
+        let mut editor = editor();
+        editor.selection.select(id("loose"));
+        let drag = editor.begin_move(pos2(720.0, 120.0), false).unwrap();
+        for (modifiers, left) in [
+            (Modifiers::NONE, 950.0),
+            (Modifiers::COMMAND, 947.0),
+            (Modifiers::CTRL, 947.0),
+        ] {
+            editor
+                .drag_to(&drag, pos2(967.0, 120.0), modifiers, 1.0)
+                .unwrap();
+            assert_eq!(frame(&editor, "loose").0, left, "{modifiers:?}");
+        }
+        editor.end_drag();
     }
 
     #[test]

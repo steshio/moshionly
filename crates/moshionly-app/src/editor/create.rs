@@ -290,7 +290,7 @@ impl Editor {
 
     /// Starts drawing a node of the tool's type from `world`. Opens a
     /// gesture that [`end_create`](Self::end_create) closes. The first end
-    /// of a line or an arrow snaps like its second end does (Ctrl turns it
+    /// of a line or an arrow snaps like its second end does (⌘ turns it
     /// off); the corner of a shape does not.
     pub fn begin_create(
         &mut self,

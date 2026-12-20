@@ -50,8 +50,9 @@ const COMMAND_WIDTH: f32 = 288.0;
 const VISIBLE_ROWS: f32 = 9.5;
 
 /// Fewest lines the panel is drawn with, however little room the window
-/// leaves: it scrolls rather than shrink below them.
-const LEAST_ROWS: f32 = 6.0;
+/// leaves: it scrolls rather than shrink below them. Room for every
+/// category, which are listed down the left whatever the window.
+const LEAST_ROWS: f32 = Category::ALL.len() as f32;
 
 /// Most rows of a category shown before its commands scroll: File with its
 /// commands and five recent projects fits, and the panel stays a panel over
@@ -573,6 +574,7 @@ fn category_icon(category: Category) -> &'static str {
         Category::View => icons::EYE,
         Category::Playback => icons::PLAY,
         Category::Tools => icons::CURSOR,
+        Category::Help => icons::QUESTION,
     }
 }
 

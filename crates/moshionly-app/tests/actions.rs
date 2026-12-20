@@ -517,7 +517,10 @@ fn a_disabled_line_says_why_when_the_pointer_rests_on_it() {
 
 #[test]
 fn it_scrolls_instead_of_leaving_a_short_window() {
-    let mut harness = harness_with(Settings::default(), vec2(960.0, 600.0));
+    // Short: the longest page, File, is taller than the room above the bar.
+    // The panel keeps a row for each of the seven categories, so the window
+    // is as tall as that and the bar's room above it need.
+    let mut harness = harness_with(Settings::default(), vec2(960.0, 640.0));
     let bar = tool_bar(&harness);
     open(&mut harness);
     let panel = panel_rect(&harness);
@@ -531,6 +534,29 @@ fn it_scrolls_instead_of_leaving_a_short_window() {
     category(&mut harness, "File");
     assert!(panel.top() >= window.top());
     assert!(panel_rect(&harness).bottom() <= bar.top());
+}
+
+#[test]
+fn in_the_smallest_window_it_opens_under_the_bar_and_stays_inside_the_window() {
+    // 960 by 600 is the smallest window the app allows (`app.rs`). The panel
+    // keeps a row for each of its seven categories, which the room above the
+    // bar does not have there, so it opens under the bar, over the timeline.
+    let mut harness = harness_with(Settings::default(), vec2(960.0, 600.0));
+    let bar = tool_bar(&harness);
+    open(&mut harness);
+    let panel = panel_rect(&harness);
+    let window = harness.ctx.content_rect();
+    assert!(window.contains_rect(panel), "{panel:?} in {window:?}");
+    assert!(panel.top() >= bar.bottom(), "{panel:?} under {bar:?}");
+    // Not over the top bar.
+    assert!(panel.top() >= 44.0, "{panel:?}");
+    // Every category is still there to pick.
+    for category in Category::ALL {
+        assert!(
+            in_panel(&harness, category.label()).is_some(),
+            "{category:?}"
+        );
+    }
 }
 
 /// A scratch folder of the test's own with a project in it for each of

@@ -353,6 +353,37 @@ fn command_j_shows_vibe_and_goes_back_to_the_last_tab() {
     }
 }
 
+/// Whether the layer `id` is locked.
+fn locked(harness: &Harness<'_, Shell>, id: &str) -> bool {
+    let document = harness.state().editor().document().clone();
+    document
+        .get(&NodeId::from(id))
+        .unwrap()
+        .layer()
+        .unwrap()
+        .locked
+}
+
+#[test]
+fn shift_command_l_locks_the_layer_while_the_chat_shows_and_plain_command_l_goes_to_the_chat() {
+    let mut harness = harness();
+    select(&mut harness, "accent");
+    cmd_j(&mut harness);
+    assert!(chat_shown(&harness));
+    assert!(!harness.get_by_label("Message").is_focused());
+
+    // Lock layer is ⇧⌘L: it locks, and the box does not take the keyboard.
+    harness.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::L);
+    harness.run_steps(2);
+    assert!(locked(&harness, "accent"));
+    assert!(!harness.get_by_label("Message").is_focused());
+
+    // ⌘L alone is still the chat's.
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::L);
+    harness.run_steps(2);
+    assert!(harness.get_by_label("Message").is_focused());
+}
+
 /// Runs Ask AI from the Actions panel.
 fn ask_ai(harness: &mut Harness<'_, Shell>) {
     harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::P);

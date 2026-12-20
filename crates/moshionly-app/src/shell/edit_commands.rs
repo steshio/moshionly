@@ -417,6 +417,9 @@ impl Shell {
         if node.node_type() == NodeType::Artboard {
             self.start_scene_rename(&Key::new(id.as_str()));
         } else {
+            // The name is typed in the layers panel: it comes back if it was
+            // hidden, or the rename could not be seen.
+            self.interface_hidden = false;
             self.renaming = Some((id.clone(), display_name(node)));
             self.layers_tab = LayersTab::Layers;
             // The field is drawn in the layer's row, so the row must show:

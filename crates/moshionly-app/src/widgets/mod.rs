@@ -16,6 +16,7 @@ pub mod paint;
 mod property_row;
 mod section;
 mod segmented;
+mod shortcut_list;
 mod slider;
 mod splitter;
 mod switch;
@@ -39,6 +40,10 @@ pub use section::{divider, padded, section, section_header};
 pub use segmented::{
     Segment, WhenNarrow, segmented, segmented_mixed, segmented_segments, segmented_segments_with,
     tabs, width_for_all_labels,
+};
+pub use shortcut_list::{
+    DIFFERS_FROM_FIGMA, ShortcutEntry, ShortcutList, ShortcutListResponse,
+    matching as matching_shortcuts,
 };
 pub use slider::{Slider, slider_value, slider_with_value, slider_with_value_mixed};
 pub use splitter::{Grow, resized, splitter};

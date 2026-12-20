@@ -185,6 +185,7 @@ impl Shell {
             editable,
         };
         let renaming = &mut self.scene_rename;
+        let bar_shown = !self.interface_hidden;
         let (viewport, picked) = parts::panel(ui, "canvas", canvas, c.canvas, |ui| {
             let mut viewport = Viewport::new(&mut self.camera)
                 .artboards(&artboards)
@@ -198,15 +199,20 @@ impl Shell {
             let viewport = viewport.show(ui, canvas);
             (
                 viewport,
-                tool_bar::tool_bar(
-                    ui,
-                    canvas,
-                    clear,
-                    tool,
-                    &[self.shape, self.scene_tool],
-                    self.actions.is_open(),
-                    &self.commands,
-                ),
+                // Hidden along with the panels.
+                bar_shown
+                    .then(|| {
+                        tool_bar::tool_bar(
+                            ui,
+                            canvas,
+                            clear,
+                            tool,
+                            &[self.shape, self.scene_tool],
+                            self.actions.is_open(),
+                            &self.commands,
+                        )
+                    })
+                    .flatten(),
             )
         });
         drop(artboards);
