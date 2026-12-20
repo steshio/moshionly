@@ -531,6 +531,20 @@ fn the_keys_that_are_not_figmas_are_marked_and_say_why() {
 }
 
 #[test]
+fn the_list_does_not_say_every_unmarked_key_is_figmas() {
+    // Export is ⌘E here, Vibe ⌘J and the playback keys are the app's own, and
+    // none of them is marked, so the list only says that most are Figma's.
+    let mut harness = harness();
+    press_the_shortcuts_key(&mut harness);
+    harness.get_by_label_contains("Most of these are Figma's. The marked ones are not.");
+    assert!(
+        harness
+            .query_by_label_contains("They are Figma's")
+            .is_none()
+    );
+}
+
+#[test]
 fn the_keys_belong_to_the_list_while_it_is_open() {
     let mut harness = harness();
     select_the_card(&mut harness);

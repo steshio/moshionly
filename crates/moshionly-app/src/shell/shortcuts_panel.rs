@@ -21,7 +21,7 @@ use crate::{
 const WIDTH: f32 = 560.0;
 
 /// What the panel says over the list.
-const INTRO: &str = "These are the keys of the editor. They are Figma's, except the ones marked.";
+const INTRO: &str = "Most of these are Figma's. The marked ones are not.";
 
 /// The one entry of the ten commands that set the opacity, instead of ten
 /// lines: the keys 1 to 9 and 0 (two quick presses make 15%, 25% and so on).
