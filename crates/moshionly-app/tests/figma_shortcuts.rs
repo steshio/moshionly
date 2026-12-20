@@ -5,9 +5,17 @@
 //! checked in `commands/mod.rs`; this is that they do what they say.
 
 use egui::{Key, Modifiers, vec2};
-use egui_kittest::{Harness, kittest::Queryable as _};
+use egui_kittest::{
+    Harness,
+    kittest::{NodeT as _, Queryable as _},
+};
 use moshionly_agent::SessionHandle;
-use moshionly_app::{settings::Settings, shell::Shell, theme};
+use moshionly_app::{
+    commands::CommandId,
+    settings::Settings,
+    shell::{Shell, Tool},
+    theme,
+};
 use moshionly_core::{NodeId, NodeType};
 use moshionly_render::{AssetLoader, FontLibrary, Renderer};
 
@@ -375,4 +383,143 @@ fn a_rename_brings_the_interface_back_to_show_the_field() {
     harness.run();
     assert!(!harness.state().is_interface_hidden());
     assert!(harness.query_by_label("Layer name").is_some());
+}
+
+/// What the search field of the list of shortcuts says while it is empty.
+const SEARCH: &str = "Search shortcuts…";
+
+/// Presses the keys that open the list of shortcuts, as they are on this
+/// computer.
+fn press_the_shortcuts_key(harness: &mut Harness<'_, Shell>) {
+    let keys = CommandId::ShowShortcuts.shortcut().expect("it has a key");
+    harness.key_press_modifiers(keys.modifiers, keys.logical_key);
+    harness.run();
+}
+
+#[test]
+fn the_shortcuts_key_opens_the_list_and_the_same_key_closes_it() {
+    let mut harness = harness();
+    assert!(!harness.state_mut().shortcuts_mut().is_open());
+    assert!(harness.query_by_label(SEARCH).is_none());
+    press_the_shortcuts_key(&mut harness);
+    assert!(harness.state_mut().shortcuts_mut().is_open());
+    assert!(harness.query_by_label(SEARCH).is_some());
+    // A command is a line with its key, and a heading is over its lines.
+    harness.get_by_label("Rectangle, R");
+    harness.get_by_label("Edit");
+    press_the_shortcuts_key(&mut harness);
+    assert!(!harness.state_mut().shortcuts_mut().is_open());
+    assert!(harness.query_by_label(SEARCH).is_none());
+}
+
+#[test]
+fn escape_and_the_close_button_close_the_list() {
+    let mut harness = harness();
+    select_the_card(&mut harness);
+    press_the_shortcuts_key(&mut harness);
+    harness.key_press(Key::Escape);
+    harness.run();
+    assert!(!harness.state_mut().shortcuts_mut().is_open());
+    // Escape did not reach the editor behind it: the card stays selected.
+    assert!(!harness.state().editor().selection.is_empty());
+    press_the_shortcuts_key(&mut harness);
+    harness.get_by_label("Close").click();
+    harness.run();
+    assert!(!harness.state_mut().shortcuts_mut().is_open());
+    assert!(!harness.state().editor().selection.is_empty());
+}
+
+#[test]
+fn the_list_is_found_in_the_help_menu_of_the_actions_panel() {
+    let mut harness = harness();
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::P);
+    harness.run();
+    harness
+        .get_by_label("Search actions…")
+        .type_text("keyboard");
+    harness.run();
+    harness.get_by_label("Keyboard shortcuts").click();
+    harness.run();
+    assert!(harness.state_mut().shortcuts_mut().is_open());
+    // The Actions panel closed on choosing it.
+    assert!(!harness.state_mut().actions_mut().is_open());
+    assert!(harness.query_by_label(SEARCH).is_some());
+}
+
+#[test]
+fn the_search_narrows_the_list_by_name_heading_or_key() {
+    let mut harness = harness();
+    press_the_shortcuts_key(&mut harness);
+    harness.get_by_label(SEARCH).type_text("opacity");
+    harness.run();
+    assert_eq!(harness.state_mut().shortcuts_mut().query(), "opacity");
+    // The ten opacity commands are one line, with the keys that run them.
+    harness.get_by_label_contains("Set opacity (1 is 10%, 0 is 100%), 1 to 9, 0");
+    assert!(harness.query_by_label("Rectangle, R").is_none());
+    // Nothing matches: it says so.
+    harness.get_by_label(SEARCH).type_text("zzzz");
+    harness.run();
+    assert!(
+        harness
+            .query_by_label_contains("No shortcuts found")
+            .is_some()
+    );
+}
+
+#[test]
+fn the_keys_that_are_not_figmas_are_marked_and_say_why() {
+    let mut harness = harness();
+    press_the_shortcuts_key(&mut harness);
+    harness.get_by_label(SEARCH).type_text("figma");
+    harness.run();
+    // S, M and the loop key, and nothing else.
+    let marked: Vec<String> = harness
+        .query_all_by_label_contains("Differs from Figma")
+        .map(|node| node.accesskit_node().label().unwrap_or_default())
+        .collect();
+    assert_eq!(marked.len(), 3, "{marked:?}");
+    assert!(marked.iter().any(|label| label.starts_with("Scene, S.")));
+    assert!(marked.iter().any(|label| label.contains("Slice")));
+    assert!(
+        marked
+            .iter()
+            .any(|label| label.starts_with("Switch between Design and Animate, M."))
+    );
+    assert!(
+        marked
+            .iter()
+            .any(|label| label.starts_with("Loop playback, "))
+    );
+}
+
+#[test]
+fn the_keys_belong_to_the_list_while_it_is_open() {
+    let mut harness = harness();
+    select_the_card(&mut harness);
+    press_the_shortcuts_key(&mut harness);
+    // Even with the search field not holding the keyboard, a tool key picks
+    // no tool and an opacity key sets no opacity.
+    harness.get_by_label("Rectangle, R").click();
+    harness.run();
+    harness.key_press(Key::R);
+    harness.key_press(Key::Num4);
+    harness.run();
+    assert_eq!(harness.state().tool(), Tool::Select);
+    assert_ne!(card_opacity(&harness), 40.0);
+    // Closed, they work again.
+    harness.key_press(Key::Escape);
+    harness.run();
+    harness.key_press(Key::R);
+    harness.run();
+    assert_eq!(harness.state().tool(), Tool::Rectangle);
+}
+
+#[test]
+fn the_list_opens_with_the_interface_hidden() {
+    let mut harness = harness();
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Backslash);
+    harness.run();
+    press_the_shortcuts_key(&mut harness);
+    assert!(harness.query_by_label(SEARCH).is_some());
+    assert!(harness.state().is_interface_hidden());
 }

@@ -36,17 +36,20 @@ pub enum Category {
     Playback,
     /// The tools of the tool bar.
     Tools,
+    /// Finding out how to use the app.
+    Help,
 }
 
 impl Category {
     /// Every category, in menu order.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::File,
         Self::Edit,
         Self::Arrange,
         Self::View,
         Self::Playback,
         Self::Tools,
+        Self::Help,
     ];
 
     /// The name shown as a menu heading.
@@ -58,6 +61,7 @@ impl Category {
             Self::View => "View",
             Self::Playback => "Playback",
             Self::Tools => "Tools",
+            Self::Help => "Help",
         }
     }
 }
@@ -117,6 +121,20 @@ const fn ctrl_cmd(logical_key: Key) -> Option<KeyboardShortcut> {
         Modifiers::COMMAND.plus(Modifiers::ALT)
     };
     Some(KeyboardShortcut::new(modifiers, logical_key))
+}
+
+/// Control and Shift (⌃⇧) on a Mac, Ctrl and Shift elsewhere, where the
+/// command key is Ctrl.
+const fn ctrl_shift(logical_key: Key) -> Option<KeyboardShortcut> {
+    let control = if cfg!(target_os = "macos") {
+        Modifiers::CTRL
+    } else {
+        Modifiers::COMMAND
+    };
+    Some(KeyboardShortcut::new(
+        control.plus(Modifiers::SHIFT),
+        logical_key,
+    ))
 }
 
 const fn cmd_shift(logical_key: Key) -> Option<KeyboardShortcut> {
@@ -301,6 +319,9 @@ commands! {
     ToolImage: Tools, "Image", Some(icons::IMAGE), cmd_shift(Key::K);
     AskAi: Tools, "Ask AI", Some(icons::SPARKLE), None;
     ConnectAgent: Tools, "Connect an agent…", Some(icons::ROBOT), None;
+
+    // ⌃⇧? as in Figma: every command with its key, searchable.
+    ShowShortcuts: Help, "Keyboard shortcuts", Some(icons::KEYBOARD), ctrl_shift(Key::Questionmark);
 }
 
 impl CommandId {
@@ -320,9 +341,20 @@ impl CommandId {
         // ⌘0 was Zoom to 100% before ⇧0 was, and is not shown.
         const ZOOM_100: &[KeyboardShortcut] =
             &[KeyboardShortcut::new(Modifiers::COMMAND, Key::Num0)];
+        // "?" is Shift and "/" on a US layout, and egui reports whichever the
+        // system says the key was.
+        const SHORTCUTS: &[KeyboardShortcut] = &[KeyboardShortcut::new(
+            if cfg!(target_os = "macos") {
+                Modifiers::CTRL.plus(Modifiers::SHIFT)
+            } else {
+                Modifiers::COMMAND.plus(Modifiers::SHIFT)
+            },
+            Key::Slash,
+        )];
         match self {
             // On most layouts "+" is Shift and "=", so accept the bare key too.
             Self::ZoomIn => ZOOM_IN,
+            Self::ShowShortcuts => SHORTCUTS,
             Self::ZoomTo100 => ZOOM_100,
             Self::ZoomToFit => ZOOM_FIT,
             Self::Delete => DELETE,
@@ -1403,6 +1435,42 @@ mod tests {
         // M is ours, and the Star tool has no key.
         expect(Modifiers::NONE, Key::M, &[CommandId::SwitchMode]);
         assert_eq!(CommandId::ToolStar.shortcut(), None);
+        // ⌃⇧? lists the shortcuts, with the slash key that types it too.
+        let control_shift = modifiers_of(CommandId::ShowShortcuts);
+        expect(
+            control_shift,
+            Key::Questionmark,
+            &[CommandId::ShowShortcuts],
+        );
+        expect(control_shift, Key::Slash, &[CommandId::ShowShortcuts]);
+    }
+
+    #[test]
+    fn the_help_menu_has_the_keyboard_shortcuts() {
+        let help: Vec<CommandId> = CommandId::ALL
+            .iter()
+            .copied()
+            .filter(|id| id.category() == Category::Help)
+            .collect();
+        assert_eq!(help, [CommandId::ShowShortcuts]);
+        assert_eq!(Category::Help.label(), "Help");
+        assert_eq!(Category::ALL.last(), Some(&Category::Help));
+        let keys = CommandId::ShowShortcuts.shortcut().unwrap();
+        assert!(keys.modifiers.shift);
+        assert_eq!(
+            shortcut_text(&keys, true),
+            "⌃⇧?",
+            "Control and Shift on a Mac"
+        );
+        // Found by its name or by its menu.
+        let registry = CommandRegistry::new();
+        assert_eq!(registry.search("keyboard"), [CommandId::ShowShortcuts]);
+        assert_eq!(registry.search("help"), [CommandId::ShowShortcuts]);
+        // Control and Shift stay out of a field that is typed into.
+        if cfg!(target_os = "macos") {
+            assert!(!Keyboard::Typing.allows(CommandId::ShowShortcuts, &keys));
+        }
+        assert!(Keyboard::Editor.allows(CommandId::ShowShortcuts, &keys));
     }
 
     #[test]

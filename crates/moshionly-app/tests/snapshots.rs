@@ -522,6 +522,29 @@ fn shell_floating() {
     }
 }
 
+/// The Keyboard shortcuts panel over the editor, with every command, and
+/// again searched for "figma", which lists the keys that are not Figma's
+/// with the reason under each.
+#[test]
+fn keyboard_shortcuts() {
+    if !can_render() {
+        return;
+    }
+    let size = vec2(1440.0, 900.0);
+    for (name, query) in [("shortcuts", ""), ("shortcuts-differing", "figma")] {
+        for variant in Variant::ALL {
+            let mut shell = demo_shell();
+            shell.shortcuts_mut().open();
+            shell.shortcuts_mut().set_query(query);
+            let (path, image) = snapshot(name, size, variant, move |ui| {
+                shell.show(ui);
+            });
+            assert_rendered(&image, size, variant);
+            println!("wrote {}", path.display());
+        }
+    }
+}
+
 /// The editor with rulers along the top and left of the canvas, docked and
 /// floating, with a layer selected so that its extent is marked on them.
 #[test]

@@ -539,7 +539,16 @@ fn every_page_of_the_actions_panel_has_rows_of_one_width() {
                     && rect.width() > 100.0
             })
             .collect();
-        assert!(rows.len() >= 3, "{category:?} has {} rows", rows.len());
+        // Three rows at least, or all there are in a short page such as Help.
+        let listed = moshionly_app::commands::CommandId::ALL
+            .iter()
+            .filter(|id| id.category() == category)
+            .count();
+        assert!(
+            rows.len() >= listed.min(3),
+            "{category:?} has {} rows",
+            rows.len()
+        );
         for rect in &rows {
             assert!(
                 (rect.max.x - rows[0].max.x).abs() < 0.5,

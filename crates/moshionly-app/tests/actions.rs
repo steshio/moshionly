@@ -517,7 +517,10 @@ fn a_disabled_line_says_why_when_the_pointer_rests_on_it() {
 
 #[test]
 fn it_scrolls_instead_of_leaving_a_short_window() {
-    let mut harness = harness_with(Settings::default(), vec2(960.0, 600.0));
+    // Short: the longest page, File, is taller than the room above the bar.
+    // The panel keeps a row for each of the seven categories, so the window
+    // is as tall as that and the bar's room above it need.
+    let mut harness = harness_with(Settings::default(), vec2(960.0, 640.0));
     let bar = tool_bar(&harness);
     open(&mut harness);
     let panel = panel_rect(&harness);

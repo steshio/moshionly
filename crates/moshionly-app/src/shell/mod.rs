@@ -24,6 +24,7 @@ mod missing_fonts;
 mod opacity_commands;
 mod parts;
 mod projects;
+mod shortcuts_panel;
 mod svg_import;
 mod tool_bar;
 mod top_bar;
@@ -48,6 +49,7 @@ pub use self::{
         CANVAS_MIN, LayoutStyle, PANEL_GAP, PanelLimits, PanelSizes, SIDE_PANEL_MIN_HEIGHT,
         ShellLayout,
     },
+    shortcuts_panel::{ShortcutsPanel, shortcut_entries},
     tool_bar::{Tool, ToolGroup},
 };
 use self::{
@@ -109,6 +111,8 @@ pub struct Shell {
     toasts: Toasts,
     /// The Actions panel, which opens above the tool bar.
     actions: ActionsPanel,
+    /// The list of keyboard shortcuts (Help), which opens over the window.
+    shortcuts: ShortcutsPanel,
     /// The playhead tied to the clock while playing.
     playback: Playback,
     /// The scene's sound, played in step with the playhead.
@@ -398,6 +402,7 @@ impl Shell {
             inspector,
             toasts: Toasts::default(),
             actions: ActionsPanel::default(),
+            shortcuts: ShortcutsPanel::default(),
             playback: Playback::new(),
             soundtrack: Soundtrack::default(),
             shown_playhead: 0.0,
@@ -659,6 +664,11 @@ impl Shell {
     /// The Actions panel, for opening it from outside.
     pub fn actions_mut(&mut self) -> &mut ActionsPanel {
         &mut self.actions
+    }
+
+    /// The Keyboard shortcuts panel, for opening it from outside.
+    pub fn shortcuts_mut(&mut self) -> &mut ShortcutsPanel {
+        &mut self.shortcuts
     }
 
     /// What the layers panel lists.
@@ -935,6 +945,9 @@ impl Shell {
             Some(Chosen::Recent(path)) => self.request(FileAction::Open(Some(path))),
             None => {}
         }
+        if self.shortcuts.is_open() {
+            self.shortcuts.show(&ctx, &shortcut_entries());
+        }
         self.connect_dialog(&ctx);
         self.export_dialog(&ctx);
         self.replace_fonts_dialog(&ctx);
@@ -985,6 +998,7 @@ impl Shell {
     fn overlay_open(&self, ctx: &Context) -> bool {
         egui::Popup::is_any_open(ctx)
             || self.actions.is_open()
+            || self.shortcuts.is_open()
             || self.pending.is_some()
             || self.is_recovery_asking()
             || self.text_edit.is_some()
@@ -1001,11 +1015,11 @@ impl Shell {
             || self.canvas_menu.is_some()
     }
 
-    /// Who has the keyboard right now: the editor, or a field or the
-    /// Actions panel being typed into. Everything that reacts to keys
-    /// asks this first.
+    /// Who has the keyboard right now: the editor, or a field, the Actions
+    /// panel or the list of shortcuts being typed into. Everything that
+    /// reacts to keys asks this first.
     fn keyboard(&self, ctx: &Context) -> Keyboard {
-        Keyboard::of(ctx, self.actions.is_open())
+        Keyboard::of(ctx, self.actions.is_open() || self.shortcuts.is_open())
     }
 
     /// Whether the canvas holds an undo step open: a drag of the selection,
@@ -2040,6 +2054,7 @@ impl Shell {
                 self.editor.select_all_points();
             }
             CommandId::Actions => self.actions.toggle(),
+            CommandId::ShowShortcuts => self.shortcuts.open(),
             CommandId::Undo => self.undo_or_redo(true),
             CommandId::Redo => self.undo_or_redo(false),
             CommandId::Delete if self.on_actions() => {
