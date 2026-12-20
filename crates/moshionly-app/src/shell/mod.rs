@@ -271,6 +271,10 @@ pub struct Shell {
     /// Where "Paste here" chosen from the canvas menu pastes: a point on
     /// the canvas.
     paste_at: Option<Pos2>,
+    /// The commands turned off because a copy of a component is gone into
+    /// (see [`component_commands::disable_inside_a_copy`]), which are turned
+    /// on again before the next frame works out which can run.
+    held_off_in_a_copy: Vec<CommandId>,
 }
 
 /// What [`Shell::show`] hands back to the app.
@@ -455,6 +459,7 @@ impl Shell {
             canvas_menu: None,
             menu_swallow: false,
             paste_at: None,
+            held_off_in_a_copy: Vec::new(),
         }
     }
 
@@ -1664,6 +1669,12 @@ impl Shell {
     /// Enables the commands that make sense now, and names undo and redo
     /// after their steps.
     fn update_commands(&mut self) {
+        // What a copy gone into held off is the work of the frame it was
+        // in: those that are worked out below are worked out again, and the
+        // rest were on before.
+        for id in self.held_off_in_a_copy.drain(..) {
+            self.commands.set_enabled(id, true);
+        }
         let undo = self.editor.undo_label();
         let redo = self.editor.redo_label();
         self.commands.set_label(
@@ -1708,6 +1719,8 @@ impl Shell {
             &self.editor,
             self.inspector.tab == InspectorTab::Animate,
         );
+        self.held_off_in_a_copy =
+            component_commands::disable_inside_a_copy(&mut self.commands, &self.editor);
         // Selected actions can be deleted, copied and grouped on their own.
         // Not while the canvas menu is open: its lines are about the layers,
         // and choosing one lets go of the actions first.
@@ -1984,6 +1997,8 @@ impl Shell {
                 );
                 self.editor.selection.set(all);
             }
+            // Escape leaves a copy that is gone into, and then deselects.
+            CommandId::Deselect if self.editor.selection.inside().is_some() => self.leave_copy(),
             CommandId::Deselect => {
                 self.editor.selection.clear();
                 self.editor.set_actions([]);
@@ -2095,6 +2110,7 @@ impl Shell {
         }
         let document = std::sync::Arc::clone(self.editor.document());
         let detached = crate::editor::components::detach_message(&document, &ids);
+        let unchanged = crate::editor::components::overrides_message(&document, &ids);
         let edits = match with_emptied_folders(&document, build::remove(&document, &ids)) {
             Ok(edits) => edits,
             Err(error) => {
@@ -2109,7 +2125,7 @@ impl Shell {
         };
         if self.apply_or_toast(summary, &edits) {
             self.editor.selection.clear();
-            if let Some(message) = detached {
+            for message in [detached, unchanged].into_iter().flatten() {
                 self.toasts.push(Toast::info(message));
             }
         }
@@ -2336,6 +2352,7 @@ fn ends_a_canvas_drag(id: CommandId) -> bool {
             | CommandId::InsertInstance
             | CommandId::GoToMainComponent
             | CommandId::DetachInstance
+            | CommandId::ResetChanges
             | CommandId::AlignLeft
             | CommandId::AlignHorizontalCenter
             | CommandId::AlignRight

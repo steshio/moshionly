@@ -284,12 +284,14 @@ impl<'a> Design<'a> {
 }
 
 /// A copy of a node of a design whose `component`, when it names a
-/// component of the design, names that component's new id instead. An
+/// component of the design, names that component's new id instead, and
+/// whose overrides name the new ids of that component's layers. An
 /// instance of a component outside the design keeps its `component`.
 fn with_components(node: &Node, ids: &HashMap<NodeId, NodeId>) -> Node {
     let mut copy = node.clone();
     if let Some(component) = node.component().and_then(|component| ids.get(component)) {
         copy.data.set_component(component.clone());
+        copy.data.rename_overridden(|layer| ids.get(layer).cloned());
     }
     copy
 }
@@ -691,6 +693,7 @@ fn keep_components(
                 for instance in document.instances_of(&old.id) {
                     if !gone.contains(&instance.id) {
                         follow.push(Edit::set(&instance.id, "component", json!(new)));
+                        follow.extend(carry_overrides(instance, matched));
                     }
                 }
             }
@@ -700,6 +703,29 @@ fn keep_components(
         }
     }
     (detach_instances_of(document, &doomed, &gone), follow)
+}
+
+/// Edits that make what `instance` overrides apply to the layers of the new
+/// component that took the place of those of its old one, as `matched`
+/// pairs them. Overrides of a layer with no counterpart go.
+fn carry_overrides(instance: &Node, matched: &HashMap<NodeId, NodeId>) -> Vec<Edit> {
+    let Some(overrides) = instance.data.overrides().filter(|all| !all.is_empty()) else {
+        return Vec::new();
+    };
+    let moved: crate::model::Overrides = overrides
+        .iter()
+        .filter_map(|(layer, change)| Some((matched.get(layer)?.clone(), change.clone())))
+        .collect();
+    // A merge patch merges objects, so the old ones are cleared first.
+    let mut edits = vec![Edit::set(&instance.id, "overrides", Value::Null)];
+    if !moved.is_empty() {
+        edits.push(Edit::set(
+            &instance.id,
+            "overrides",
+            serde_json::to_value(&moved).unwrap_or(Value::Null),
+        ));
+    }
+    edits
 }
 
 #[cfg(test)]

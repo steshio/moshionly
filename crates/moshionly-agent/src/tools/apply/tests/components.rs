@@ -6,7 +6,7 @@ use moshionly_core::text::MonospaceMeasurer;
 use moshionly_core::{NodeId, NodeType};
 use serde_json::{Value, json};
 
-use super::{apply, created_id, document, refused};
+use super::{apply, created_id, document, field, refused};
 use crate::tools::testing::{call, demo_tools};
 
 fn node_type(tools: &crate::Tools, id: &str) -> Option<NodeType> {
@@ -492,4 +492,224 @@ fn get_node_and_query_nodes_show_the_links() {
         json!({ "type": ["component"], "fields": ["instance_count"] }),
     );
     assert_eq!(counted["nodes"][0]["instance_count"], 1);
+}
+
+/// The card as a component with two instances in "second", "one" and
+/// "two". Returns their ids.
+fn card_and_two_copies(tools: &crate::Tools) -> [String; 2] {
+    let made = apply(
+        tools,
+        json!([
+            { "op": "make_component", "id": "card" },
+            { "op": "add", "temp_id": "one", "parent": "second",
+              "node": { "type": "instance", "component": "card", "name": "One" } },
+            { "op": "add", "temp_id": "two", "parent": "second",
+              "node": { "type": "instance", "component": "card", "name": "Two", "y": 450 } },
+        ]),
+    );
+    ["one", "two"].map(|temp| created_id(&made, temp))
+}
+
+/// The text the artboard "second" draws in `layer`, once the title has
+/// faded in.
+fn drawn_text(tools: &crate::Tools, layer: &str) -> Vec<String> {
+    fn walk(node: &moshionly_core::scene::SceneNode, found: &mut Vec<String>) {
+        if let moshionly_core::scene::Content::Text(text) = &node.content {
+            found.push(text.text.clone());
+        }
+        for child in node.children() {
+            walk(child, found);
+        }
+    }
+    let scene = evaluate(
+        &document(tools),
+        &NodeId::from("second"),
+        2000.0,
+        &MonospaceMeasurer::default(),
+    )
+    .unwrap();
+    let mut found = Vec::new();
+    walk(scene.find(&NodeId::from(layer)).unwrap(), &mut found);
+    found
+}
+
+#[test]
+fn one_copy_gets_its_own_label_through_an_update_as_the_guide_says() {
+    let tools = demo_tools();
+    let [one, two] = card_and_two_copies(&tools);
+    let result = apply(
+        &tools,
+        json!([{ "op": "update", "id": one,
+                 "set": { "overrides": { "title": { "content": "Sell day" } } } }]),
+    );
+    assert_eq!(result["applied"], 1, "{result}");
+    assert!(result["warnings"].is_null(), "{result}");
+    assert_eq!(drawn_text(&tools, &one), ["Sell day"]);
+    assert_eq!(drawn_text(&tools, &two), ["Launch day"]);
+    assert_eq!(
+        field(&tools, "title", "content"),
+        "Launch day",
+        "the component is as it was"
+    );
+    // The guide says how to do this.
+    let guide = crate::guide::GUIDE;
+    assert!(
+        guide.contains("label of this copy"),
+        "the guide explains overrides"
+    );
+}
+
+#[test]
+fn more_overrides_are_added_and_one_layer_or_all_of_them_are_taken_off_with_null() {
+    let tools = demo_tools();
+    let [one, _] = card_and_two_copies(&tools);
+    apply(
+        &tools,
+        json!([
+            { "op": "update", "id": one,
+              "set": { "overrides": { "title": { "content": "Sell day" } } } },
+            { "op": "update", "id": one,
+              "set": { "overrides": { "title": { "fill": "#FF0000" },
+                                      "dot": { "hidden": true } } } },
+        ]),
+    );
+    let overrides = field(&tools, &one, "overrides");
+    assert_eq!(
+        overrides,
+        json!({
+            "title": { "content": "Sell day", "fill": "#FF0000" },
+            "dot": { "hidden": true },
+        })
+    );
+    apply(
+        &tools,
+        json!([{ "op": "update", "id": one, "set": { "overrides": { "title": null } } }]),
+    );
+    assert_eq!(
+        field(&tools, &one, "overrides"),
+        json!({ "dot": { "hidden": true } })
+    );
+    assert_eq!(drawn_text(&tools, &one), ["Launch day"]);
+    apply(
+        &tools,
+        json!([{ "op": "update", "id": one, "set": { "overrides": null } }]),
+    );
+    assert_eq!(field(&tools, &one, "overrides"), Value::Null, "none left");
+}
+
+#[test]
+fn an_override_of_a_layer_that_is_not_in_the_component_is_dropped_with_a_warning() {
+    let tools = demo_tools();
+    let [one, _] = card_and_two_copies(&tools);
+    let result = apply(
+        &tools,
+        json!([{ "op": "update", "id": one,
+                 "set": { "overrides": { "titel": { "content": "Sell" },
+                                         "badge": { "hidden": true },
+                                         "title": { "content": "Sell day" } } } }]),
+    );
+    let warning = warnings(&result)[0];
+    assert!(warning.contains("\"titel\""), "{warning}");
+    assert!(
+        warning.contains("\"badge\""),
+        "a layer outside the component: {warning}"
+    );
+    assert!(warning.contains("dropped"), "{warning}");
+    assert_eq!(
+        field(&tools, &one, "overrides"),
+        json!({ "title": { "content": "Sell day" } }),
+        "the good one is kept"
+    );
+}
+
+#[test]
+fn an_override_with_a_value_that_is_not_allowed_names_the_field() {
+    let tools = demo_tools();
+    let [one, _] = card_and_two_copies(&tools);
+    let error = refused(
+        &tools,
+        json!([{ "op": "update", "id": one,
+                 "set": { "overrides": { "title": { "opacity": 500 } } } }]),
+    );
+    assert_eq!(error["field"], "set.overrides.title.opacity", "{error}");
+    let error = refused(
+        &tools,
+        json!([{ "op": "update", "id": one,
+                 "set": { "overrides": { "title": { "colour": "#FF0000" } } } }]),
+    );
+    assert!(
+        error["message"].as_str().unwrap().contains("colour"),
+        "{error}"
+    );
+}
+
+#[test]
+fn removing_a_layer_of_the_component_says_which_copies_lose_an_override() {
+    let tools = demo_tools();
+    let [one, two] = card_and_two_copies(&tools);
+    apply(
+        &tools,
+        json!([
+            { "op": "update", "id": one,
+              "set": { "overrides": { "title": { "content": "Sell day" },
+                                      "dot": { "hidden": true } } } },
+            { "op": "update", "id": two,
+              "set": { "overrides": { "dot": { "fill": "#FF0000" } } } },
+        ]),
+    );
+    let result = apply(&tools, json!([{ "op": "remove", "id": "dot" }]));
+    let warning = warnings(&result)[0];
+    assert!(warning.contains("One"), "{warning}");
+    assert!(warning.contains("Two"), "{warning}");
+    assert_eq!(
+        field(&tools, &one, "overrides"),
+        json!({ "title": { "content": "Sell day" } })
+    );
+    assert_eq!(field(&tools, &two, "overrides"), Value::Null, "none left");
+    assert!(document(&tools).stale_overrides().is_empty());
+    // One undo step gives the layer and its overrides back.
+    call(&tools, "undo_last_agent_change", json!({}));
+    assert_eq!(
+        field(&tools, &one, "overrides"),
+        json!({ "title": { "content": "Sell day" }, "dot": { "hidden": true } })
+    );
+}
+
+#[test]
+fn a_copy_detached_keeps_its_changed_text() {
+    let tools = demo_tools();
+    let [one, _] = card_and_two_copies(&tools);
+    apply(
+        &tools,
+        json!([{ "op": "update", "id": one,
+                 "set": { "overrides": { "title": { "content": "Sell day" } } } }]),
+    );
+    let result = apply(
+        &tools,
+        json!([{ "op": "detach", "id": one, "temp_id": "own" }]),
+    );
+    let group = created_id(&result, "own");
+    assert_eq!(drawn_text(&tools, &group), ["Sell day"]);
+    assert_eq!(field(&tools, "title", "content"), "Launch day");
+}
+
+#[test]
+fn get_node_tells_what_a_copy_can_override() {
+    let tools = demo_tools();
+    let [one, _] = card_and_two_copies(&tools);
+    apply(
+        &tools,
+        json!([{ "op": "update", "id": one,
+                 "set": { "overrides": { "title": { "content": "Sell day" } } } }]),
+    );
+    let node = call(&tools, "get_node", json!({ "id": one }));
+    assert_eq!(
+        node["node"]["overrides"]["title"]["content"], "Sell day",
+        "{node}"
+    );
+    let note = node["overrides_note"].as_str().unwrap();
+    assert!(note.contains("overrides"), "{note}");
+    let schema =
+        crate::tools::testing::call_text(&tools, "get_schema", json!({ "type": "instance" }));
+    assert!(schema.contains("overrides"), "{schema}");
 }

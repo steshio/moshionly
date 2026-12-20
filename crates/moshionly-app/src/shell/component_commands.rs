@@ -1,6 +1,14 @@
 //! The commands about components: making one from the selection, placing
-//! instances of it, going from an instance to its main, and detaching an
-//! instance into a group or a frame.
+//! instances of it, going from an instance to its main, detaching an
+//! instance into a group or a frame, and taking off what a copy changes in
+//! its main's layers.
+//!
+//! While a copy is gone into (see
+//! [`Selection::inside`](crate::editor::Selection::inside)) the selection
+//! is layers of the main, seen in the copy, and only what a copy can do
+//! with them is on: undo and redo, leaving, going to the main and resetting
+//! changes. The rest would change the main (delete, move, group), so it is
+//! off there until the main is gone to.
 
 use egui::Pos2;
 use moshionly_core::build;
@@ -8,7 +16,7 @@ use moshionly_core::{NodeId, Point};
 
 use super::{Shell, files::sentence};
 use crate::{
-    commands::{CommandId, CommandRegistry},
+    commands::{Category, CommandId, CommandRegistry},
     editor::{
         Editor,
         components::{instance_at, instance_beside, instances_in, mains_in, shown_main},
@@ -24,6 +32,7 @@ impl Shell {
             CommandId::InsertInstance => self.insert_instance(),
             CommandId::GoToMainComponent => self.go_to_main(),
             CommandId::DetachInstance => self.detach_instances(),
+            CommandId::ResetChanges => self.reset_changes(),
             _ => return false,
         }
         true
@@ -82,10 +91,48 @@ impl Shell {
     }
 
     /// Selects the main component the selected instances show, switches to
-    /// its artboard and brings it into view.
+    /// its artboard and brings it into view. From inside a copy, selects
+    /// the same layers in the main instead.
     fn go_to_main(&mut self) {
+        if let Some(copy) = self.editor.selection.inside().cloned() {
+            let layers = self.editor.selection.ids().to_vec();
+            let main = self
+                .editor
+                .document()
+                .get(&copy)
+                .and_then(|node| node.component())
+                .cloned();
+            if let Some(main) = main {
+                self.editor.selection.set(layers);
+                self.editor.set_actions([]);
+                self.editor.follow_selection();
+                match (self.canvas, self.editor.selection_box()) {
+                    (Some(canvas), Some(found)) => self.fit(canvas, found.bounds()),
+                    _ => self.show_main(main),
+                }
+            }
+            return;
+        }
         if let Some(main) = shown_main(self.editor.document(), self.editor.selection.ids()) {
             self.show_main(main);
+        }
+    }
+
+    /// Takes off what the selected copies change in their main's layers, or
+    /// from inside a copy, what it changes on the selected layers.
+    fn reset_changes(&mut self) {
+        match self.editor.reset_changes() {
+            Ok(true) => {}
+            Ok(false) => self.toasts.push(Toast::info("Nothing is changed here.")),
+            Err(message) => self.toasts.push(Toast::error(sentence(&message))),
+        }
+    }
+
+    /// Leaves the copy that is gone into, and selects the copy.
+    pub(super) fn leave_copy(&mut self) {
+        if let Some(copy) = self.editor.selection.inside().cloned() {
+            self.editor.selection.select(copy);
+            self.editor.set_actions([]);
         }
     }
 
@@ -195,6 +242,43 @@ pub(super) fn enable_component_commands(registry: &mut CommandRegistry, editor: 
         CommandId::DetachInstance,
         !instances_in(document, ids).is_empty(),
     );
+    registry.set_enabled(CommandId::ResetChanges, editor.changes_in_selection() > 0);
+}
+
+/// What still works while a copy is gone into: leaving it is Deselect, and
+/// going to the main and resetting its changes are the copy's own. Undo and
+/// redo are the document's, and replacing fonts the project's.
+const KEPT_INSIDE_A_COPY: [CommandId; 6] = [
+    CommandId::Undo,
+    CommandId::Redo,
+    CommandId::Deselect,
+    CommandId::ReplaceFonts,
+    CommandId::GoToMainComponent,
+    CommandId::ResetChanges,
+];
+
+/// Turns off the commands that would change the main's layers when a copy
+/// is gone into, and turns on going to the main. Returns the commands it
+/// turned off, so that they can be turned on again when the copy is left.
+/// Nothing is turned off for any other selection.
+pub(super) fn disable_inside_a_copy(
+    registry: &mut CommandRegistry,
+    editor: &Editor,
+) -> Vec<CommandId> {
+    if editor.selection.inside().is_none() {
+        return Vec::new();
+    }
+    let mut off = Vec::new();
+    for id in CommandId::ALL {
+        let about_layers = matches!(id.category(), Category::Edit | Category::Arrange);
+        if about_layers && !KEPT_INSIDE_A_COPY.contains(id) && registry.is_enabled(*id) {
+            registry.set_enabled(*id, false);
+            off.push(*id);
+        }
+    }
+    registry.set_enabled(CommandId::GoToMainComponent, true);
+    registry.set_enabled(CommandId::ResetChanges, editor.changes_in_selection() > 0);
+    off
 }
 
 /// Why the component commands cannot run when they cannot, for the
@@ -214,6 +298,10 @@ pub(super) fn explain_component_commands(registry: &mut CommandRegistry) {
             "Select an instance to go to its main component.",
         ),
         (CommandId::DetachInstance, "Select an instance to detach."),
+        (
+            CommandId::ResetChanges,
+            "Select a copy, or a layer inside one, that has changes to take off.",
+        ),
     ] {
         registry.set_disabled_reason(id, Some(reason.to_owned()));
     }
@@ -327,5 +415,52 @@ mod tests {
         );
         // Artboards are never components.
         assert!(enabled(&mut editor, &["ab"]).is_empty());
+    }
+
+    #[test]
+    fn inside_a_copy_only_what_a_copy_can_do_is_on() {
+        let mut editor = editor();
+        let mut registry = CommandRegistry::new();
+        // Selected on the main, as the shell works out each frame.
+        editor.selection.set([NodeId::from("copy")]);
+        enable_component_commands(&mut registry, &editor);
+        registry.set_enabled(CommandId::Undo, true);
+        for id in [CommandId::Delete, CommandId::Group, CommandId::Paste] {
+            registry.set_enabled(id, true);
+        }
+        assert!(disable_inside_a_copy(&mut registry, &editor).is_empty());
+        assert!(
+            registry.is_enabled(CommandId::Delete),
+            "not inside: as it was"
+        );
+
+        // Inside the copy, looking at the layer of the main there.
+        editor
+            .selection
+            .select_inside(NodeId::from("copy"), [NodeId::from("dot")]);
+        let off = disable_inside_a_copy(&mut registry, &editor);
+        for id in [
+            CommandId::Delete,
+            CommandId::Group,
+            CommandId::Paste,
+            CommandId::Duplicate,
+            CommandId::DetachInstance,
+            CommandId::AlignLeft,
+        ] {
+            assert!(!registry.is_enabled(id), "{id:?} changes the main");
+        }
+        assert!(off.contains(&CommandId::Delete) && off.contains(&CommandId::Paste));
+        for id in [CommandId::Undo, CommandId::GoToMainComponent] {
+            assert!(registry.is_enabled(id), "{id:?}");
+        }
+        // Nothing is changed in the copy yet: nothing to reset.
+        assert!(!registry.is_enabled(CommandId::ResetChanges));
+
+        // Once something is, resetting is on.
+        editor
+            .apply_in_copy("Hide", &[moshionly_core::Edit::set("dot", "hidden", true)])
+            .unwrap();
+        disable_inside_a_copy(&mut registry, &editor);
+        assert!(registry.is_enabled(CommandId::ResetChanges));
     }
 }

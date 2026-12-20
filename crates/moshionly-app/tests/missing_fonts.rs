@@ -5,7 +5,9 @@ mod font_support;
 
 use egui::{Key, Modifiers, Rect, pos2, vec2};
 use egui_kittest::kittest::Queryable as _;
-use font_support::{family_of, font_of, harness, harness_in, installed, press, scene, undo_label};
+use font_support::{
+    family_of, font_of, harness, harness_in, harness_on, installed, press, scene, undo_label,
+};
 use moshionly_agent::SessionHandle;
 use moshionly_app::{
     commands::CommandId,
@@ -96,6 +98,59 @@ fn the_replace_fonts_dialog_replaces_every_missing_font_in_one_undo_step() {
     assert_eq!(family_of(&harness, "b"), "Playfair Display");
     assert_eq!(family_of(&harness, "c"), "Zapfino");
     assert_eq!(undo_label(&harness), None, "all of it was one step");
+}
+
+#[test]
+fn replace_fonts_inside_a_copy_of_a_component_fixes_the_main_and_every_copy() {
+    // A card whose label is in a font that is not there, two copies of it
+    // and another text in the same font.
+    let document = moshionly_core::io::parse(
+        r##"{"format":"moshionly","version":6,"name":"Fonts","nodes":[
+        {"id":"board","parent":null,"index":"a0","type":"artboard","width":800,"height":600,"fill":"#FFFFFF"},
+        {"id":"card","parent":"board","index":"a0","type":"component","width":300,"height":100},
+        {"id":"label","parent":"card","index":"a0","type":"text","content":"Hello","font":{"family":"Zapfino","weight":400}},
+        {"id":"one","parent":"board","index":"a1","type":"instance","component":"card","x":400,"width":300,"height":100},
+        {"id":"two","parent":"board","index":"a2","type":"instance","component":"card","x":400,"y":200,"width":300,"height":100},
+        {"id":"other","parent":"board","index":"a3","type":"text","content":"Hi","y":300,"font":{"family":"Zapfino","weight":400}}
+        ]}"##,
+    )
+    .unwrap();
+    let mut harness = harness_on(SessionHandle::from_document(document));
+    harness
+        .state_mut()
+        .inspector_mut()
+        .set_families(vec![installed("Inter"), installed("Lora")]);
+    // Gone into the first copy, with its label selected.
+    harness.state_mut().editor_mut().selection.select_inside(
+        moshionly_core::NodeId::from("one"),
+        [moshionly_core::NodeId::from("label")],
+    );
+    harness.run();
+    harness.get_by_label("Replace fonts…").click();
+    harness.run();
+    harness
+        .get_by_label_contains("Replacement for Zapfino, Regular · 400")
+        .click();
+    harness.run();
+    harness.get_by_label("Search fonts").type_text("inter");
+    harness.run();
+    press(&mut harness, Key::Enter);
+    harness.get_by_label("Replace").click();
+    harness.run();
+
+    // The main and the text outside it are fixed, so both copies show it.
+    assert_eq!(family_of(&harness, "label"), "Inter");
+    assert_eq!(family_of(&harness, "other"), "Inter");
+    // Nothing became a change of the one copy.
+    let document = harness.state().editor().document().clone();
+    for copy in ["one", "two"] {
+        let held = document.get(&moshionly_core::NodeId::from(copy)).unwrap();
+        assert_eq!(
+            serde_json::to_value(held.data.overrides().unwrap()).unwrap(),
+            serde_json::json!({}),
+            "{copy} follows the main"
+        );
+    }
 }
 
 #[test]

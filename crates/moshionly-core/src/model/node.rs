@@ -18,6 +18,7 @@ use super::layer::{
     MaskGroup, PathLayer, RectLayer, StarLayer, TextLayer,
 };
 use super::media::{Audio, ClipTiming, VideoLayer};
+use super::overrides::Overrides;
 use super::paint::{CornerRadius, Paint, Stroke};
 use crate::defaults;
 use crate::easing::Easing;
@@ -236,7 +237,7 @@ node_types! {
     Text, "text", layer, "A block of text in one font and style.";
     Image, "image", layer, "A bitmap image from a file or a data URI.";
     Component, "component", layer, "A main component: a group whose look, layers and their animations every instance of it shows; edit it and every instance changes.";
-    Instance, "instance", layer, "A copy of a main component: shows its look, layers and animations, time_offset milliseconds later; holds no layers of its own.";
+    Instance, "instance", layer, "A copy of a main component: shows its look, layers and animations, time_offset milliseconds later, with the changes its `overrides` make to layers inside the main (text, font, fill, stroke, opacity, visibility, an image's source); holds no layers of its own.";
     Video, "video", layer, "A video clip from a file: between start and end it shows the file's frames like an image and plays its sound.";
 
     Move, "move", property, "Shifts a layer by an offset from its resting position. Additive: several moves add up.";
@@ -460,6 +461,41 @@ impl NodeData {
         }
     }
 
+    /// Mutable access to the fill at rest, for layer types that have a
+    /// fill.
+    pub fn fill_mut(&mut self) -> Option<&mut Option<Paint>> {
+        match self {
+            NodeData::Artboard(n) => Some(&mut n.fill),
+            NodeData::Frame(n) => Some(&mut n.fill),
+            NodeData::Group(n) => Some(&mut n.fill),
+            NodeData::Rect(n) => Some(&mut n.fill),
+            NodeData::Ellipse(n) => Some(&mut n.fill),
+            NodeData::Star(n) => Some(&mut n.fill),
+            NodeData::Path(n) => Some(&mut n.fill),
+            NodeData::Text(n) => Some(&mut n.fill),
+            NodeData::Component(n) => Some(&mut n.fill),
+            _ => None,
+        }
+    }
+
+    /// Mutable access to the stroke at rest, for layer types that have a
+    /// stroke.
+    pub fn stroke_mut(&mut self) -> Option<&mut Option<Stroke>> {
+        match self {
+            NodeData::Frame(n) => Some(&mut n.stroke),
+            NodeData::Group(n) => Some(&mut n.stroke),
+            NodeData::Rect(n) => Some(&mut n.stroke),
+            NodeData::Ellipse(n) => Some(&mut n.stroke),
+            NodeData::Star(n) => Some(&mut n.stroke),
+            NodeData::Path(n) => Some(&mut n.stroke),
+            NodeData::Text(n) => Some(&mut n.stroke),
+            NodeData::Image(n) => Some(&mut n.stroke),
+            NodeData::Component(n) => Some(&mut n.stroke),
+            NodeData::Video(n) => Some(&mut n.stroke),
+            _ => None,
+        }
+    }
+
     /// Whether the node cuts its children off at its box, for the types
     /// that can: a frame, a group and a component.
     pub fn clips(&self) -> Option<bool> {
@@ -589,6 +625,33 @@ impl NodeData {
         }
     }
 
+    /// What an instance overrides, by the id of the layer in its component.
+    /// `None` for every other node.
+    pub fn overrides(&self) -> Option<&Overrides> {
+        match self {
+            NodeData::Instance(instance) => Some(&instance.overrides),
+            _ => None,
+        }
+    }
+
+    /// Points the overrides of an instance at other layers: each one
+    /// `renamed` gives a new id for goes to that id, and the others stay.
+    /// For code that copies a component and the instances of it, whose
+    /// layers get new ids. Does nothing for other nodes.
+    pub fn rename_overridden(&mut self, renamed: impl Fn(&NodeId) -> Option<NodeId>) {
+        if let NodeData::Instance(instance) = self
+            && instance
+                .overrides
+                .keys()
+                .any(|layer| renamed(layer).is_some())
+        {
+            instance.overrides = std::mem::take(&mut instance.overrides)
+                .into_iter()
+                .map(|(layer, change)| (renamed(&layer).unwrap_or(layer), change))
+                .collect();
+        }
+    }
+
     /// Start and end of an animation or an audio item in milliseconds.
     /// Instants start and end at the same moment. `None` for layers (video
     /// layers included: see [`NodeData::clip`]) and animation groups.
@@ -651,6 +714,31 @@ impl NodeData {
             NodeData::Audio(n) => Some(&mut n.source),
             _ => None,
         }
+    }
+
+    /// The files an instance shows in the images of its main instead of
+    /// theirs (see [`LayerOverride::source`](super::overrides::LayerOverride::source)), with the id of each image
+    /// layer, in the order of the ids. Nothing for every other node, whose
+    /// file is [`NodeData::source`].
+    pub fn override_sources(&self) -> impl Iterator<Item = (&NodeId, &str)> {
+        match self {
+            NodeData::Instance(instance) => Some(instance.overrides.iter()),
+            _ => None,
+        }
+        .into_iter()
+        .flatten()
+        .filter_map(|(layer, change)| Some((layer, change.source.as_deref()?)))
+    }
+
+    /// Mutable access to [`NodeData::override_sources`], for moving files.
+    pub fn override_sources_mut(&mut self) -> impl Iterator<Item = (&NodeId, &mut String)> {
+        match self {
+            NodeData::Instance(instance) => Some(instance.overrides.iter_mut()),
+            _ => None,
+        }
+        .into_iter()
+        .flatten()
+        .filter_map(|(layer, change)| Some((layer, change.source.as_mut()?)))
     }
 
     /// The easing of an animation that has one.
@@ -1315,6 +1403,45 @@ mod tests {
         assert_eq!(video.source(), Some("other.mp4"));
         assert!(!NodeType::Video.holds_layers());
         assert_eq!(NodeData::from(RectLayer::default()).source(), None);
+    }
+
+    #[test]
+    fn an_instance_names_the_pictures_its_overrides_show() {
+        let mut copy = Node::from_value(json!({
+            "id": "c1", "parent": "ab12", "index": "a0", "type": "instance", "component": "m1",
+            "overrides": {
+                "b": { "source": "assets/b.png", "opacity": 50 },
+                "a": { "source": "a.png" },
+                "t": { "content": "Hi" }
+            }
+        }))
+        .unwrap();
+        let named: Vec<(String, String)> = copy
+            .data
+            .override_sources()
+            .map(|(layer, source)| (layer.to_string(), source.to_owned()))
+            .collect();
+        assert_eq!(
+            named,
+            [
+                ("a".to_owned(), "a.png".to_owned()),
+                ("b".to_owned(), "assets/b.png".to_owned())
+            ]
+        );
+        assert_eq!(
+            copy.data.source(),
+            None,
+            "an instance has no file of its own"
+        );
+        for (_, source) in copy.data.override_sources_mut() {
+            source.insert_str(0, "x/");
+        }
+        let named: Vec<&str> = copy.data.override_sources().map(|(_, s)| s).collect();
+        assert_eq!(named, ["x/a.png", "x/assets/b.png"]);
+        // Every other node has none.
+        let mut rect = NodeData::from(RectLayer::default());
+        assert_eq!(rect.override_sources().count(), 0);
+        assert_eq!(rect.override_sources_mut().count(), 0);
     }
 
     #[test]

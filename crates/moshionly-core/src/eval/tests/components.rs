@@ -24,7 +24,7 @@ fn with_component(extra: Value) -> Document {
 /// A node's content with every id replaced by `id`.
 fn relabeled(content: &Content, id: &str) -> Content {
     let mut content = content.clone();
-    relabel(&mut content, &NodeId::from(id));
+    relabel(&mut content, Label::Instance(&NodeId::from(id)));
     content
 }
 

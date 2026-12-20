@@ -63,6 +63,15 @@
 //! an instance carries the instance's id, so the instance is one layer to
 //! hit testing and selection.
 //!
+//! The instance's `overrides` change the resting values of layers inside the
+//! component, by id, before any animation is applied: an overridden label
+//! is the text its `text_in` types out, an overridden fill is the one a
+//! `fill` animation without a `to` ends on, and an overridden opacity is
+//! what a `fade_in` fades up to. Everything not overridden follows the
+//! component, so editing the component changes every instance but the
+//! properties they override. [`evaluate_opened`] leaves one instance's layers
+//! carrying their own ids, so that the editor can pick a layer inside it.
+//!
 //! # Video and sound
 //!
 //! A `video` layer shows the frame of its file at `trim_start + (t -
@@ -80,6 +89,7 @@ mod tween;
 
 pub use sound::{Sound, sounds};
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -91,7 +101,7 @@ use crate::geometry::{Affine, Point, Rect};
 use crate::id::NodeId;
 use crate::model::{
     AutoSize, CornerRadius, DirectionalBlur, Family, Glow, Gradient, Instance, Node, NodeData,
-    NodeType, Noise, Paint, Shadow, Stroke, TextLayer,
+    NodeType, Noise, Overrides, Paint, Shadow, Stroke, TextLayer,
 };
 use crate::scene::{
     Clip, Content, Scene, SceneNode, ScenePaint, SceneStroke, TextContent, TextStyle,
@@ -390,7 +400,14 @@ pub fn evaluate(
     time_ms: f64,
     measurer: &dyn TextMeasurer,
 ) -> Result<Scene, EvalError> {
-    Evaluator::new(document, artboard, Some(clean_time(time_ms)), measurer)?.scene()
+    Evaluator::new(
+        document,
+        artboard,
+        Some(clean_time(time_ms)),
+        measurer,
+        None,
+    )?
+    .scene()
 }
 
 /// Evaluates an artboard as it is designed, with no animation applied: what
@@ -400,7 +417,42 @@ pub fn evaluate_at_rest(
     artboard: &NodeId,
     measurer: &dyn TextMeasurer,
 ) -> Result<Scene, EvalError> {
-    Evaluator::new(document, artboard, None, measurer)?.scene()
+    Evaluator::new(document, artboard, None, measurer, None)?.scene()
+}
+
+/// [`evaluate`] (at `time_ms`) or [`evaluate_at_rest`] (without one), with the
+/// instance `opened` drawn so that the layers inside it can be told apart:
+/// for the editor, which hit tests and measures the layers inside an
+/// instance it has gone into. Only what the component draws itself (its
+/// background, outline and clip) carries the instance's id; the scene node
+/// of a layer inside the component carries [`inside_id`] of the instance
+/// and the layer, which is not the id of any node of the document, so that
+/// it cannot be mistaken for the layer in the component itself. The
+/// picture is the same.
+pub fn evaluate_opened(
+    document: &Document,
+    artboard: &NodeId,
+    time_ms: Option<f64>,
+    measurer: &dyn TextMeasurer,
+    opened: &NodeId,
+) -> Result<Scene, EvalError> {
+    let time = time_ms.map(clean_time);
+    Evaluator::new(document, artboard, time, measurer, Some(opened))?.scene()
+}
+
+/// The id of the scene node of `layer`, a layer inside the component that
+/// `instance` shows, in a scene from [`evaluate_opened`] for that instance.
+/// A `/` cannot be part of a node's id, so it is never the id of a node of
+/// the document.
+pub fn inside_id(instance: &NodeId, layer: &NodeId) -> NodeId {
+    NodeId::from(format!("{instance}/{layer}"))
+}
+
+/// The instance and the layer inside it that an id made by [`inside_id`]
+/// names. `None` for any other id.
+pub fn split_inside_id(id: &NodeId) -> Option<(NodeId, NodeId)> {
+    let (instance, layer) = id.as_str().split_once('/')?;
+    Some((NodeId::from(instance), NodeId::from(layer)))
 }
 
 /// Negative and undefined times count as the start.
@@ -470,6 +522,11 @@ struct Evaluator<'a> {
     timelines: Rc<Timelines<'a>>,
     /// How many instances deep this evaluator draws: 0 for the artboard.
     depth: usize,
+    /// What the instance being drawn overrides on the layers of its
+    /// component. `None` for the artboard's own layers.
+    overrides: Option<&'a Overrides>,
+    /// The instance whose layers keep their own ids, if any.
+    opened: Option<&'a NodeId>,
 }
 
 impl<'a> Evaluator<'a> {
@@ -478,6 +535,7 @@ impl<'a> Evaluator<'a> {
         artboard: &NodeId,
         time: Option<f64>,
         measurer: &'a dyn TextMeasurer,
+        opened: Option<&'a NodeId>,
     ) -> Result<Self, EvalError> {
         let node = document
             .get(artboard)
@@ -504,6 +562,8 @@ impl<'a> Evaluator<'a> {
             animations: timelines.of(&node.id),
             timelines,
             depth: 0,
+            overrides: None,
+            opened,
         })
     }
 
@@ -538,8 +598,23 @@ impl<'a> Evaluator<'a> {
             .collect()
     }
 
+    /// The layer as the instance being drawn shows it: with its overrides
+    /// laid over the component's own resting values.
+    fn overridden(&self, node: &'a Node) -> Cow<'a, Node> {
+        match self.overrides.and_then(|all| all.get(&node.id)) {
+            Some(change) if !change.is_empty() => {
+                let mut copy = node.clone();
+                change.apply_to(&mut copy.data);
+                Cow::Owned(copy)
+            }
+            _ => Cow::Borrowed(node),
+        }
+    }
+
     /// The scene node of one layer, or `None` when nothing of it shows.
-    fn layer(&self, node: &Node) -> Option<SceneNode> {
+    fn layer(&self, original: &'a Node) -> Option<SceneNode> {
+        let node = self.overridden(original);
+        let node: &Node = &node;
         let mut state = self.state(node)?;
         if !state.is_drawn() {
             return None;
@@ -549,7 +624,12 @@ impl<'a> Evaluator<'a> {
             NodeData::Group(group) => self.frame(node, group.clip, &state),
             NodeData::Frame(frame) => self.frame(node, frame.clip, &state),
             NodeData::Component(component) => self.frame(node, component.clip, &state),
-            NodeData::Instance(instance) => self.instance(node, instance, &state),
+            // The instance is read from the document, not from the copy
+            // with overrides: its own properties are not overridable.
+            NodeData::Instance(_) => match &original.data {
+                NodeData::Instance(instance) => self.instance(node, instance, &state),
+                _ => return None,
+            },
             NodeData::MaskGroup(_) => {
                 let mut layers = self.document.child_nodes(&node.id, Family::Layer);
                 // Without a mask, or with one that cannot be seen, nothing
@@ -684,7 +764,7 @@ impl<'a> Evaluator<'a> {
     /// the instance's time minus its offset, with every scene node carrying
     /// the instance's id. Nothing when the component is missing or
     /// instances nest too deep.
-    fn instance(&self, node: &Node, instance: &Instance, state: &LayerState) -> Content {
+    fn instance(&self, node: &Node, instance: &'a Instance, state: &LayerState) -> Content {
         let nothing = Content::Group {
             children: Vec::new(),
         };
@@ -709,6 +789,17 @@ impl<'a> Evaluator<'a> {
             animations: self.timelines.of(&artboard.id),
             timelines: Rc::clone(&self.timelines),
             depth: self.depth + 1,
+            overrides: Some(&instance.overrides),
+            opened: self.opened,
+        };
+        // An instance the editor has opened tells its layers apart.
+        let label = if self.opened == Some(&node.id) {
+            Label::Inside {
+                instance: &node.id,
+                main: &main.id,
+            }
+        } else {
+            Label::Instance(&node.id)
         };
         // Animations on the component itself belong to where it is placed,
         // so its own look is the one at rest.
@@ -751,13 +842,13 @@ impl<'a> Evaluator<'a> {
             look.width = state.width;
             look.height = state.height;
             let mut content = inner.frame_around(main, component.clip, &look, layers);
-            relabel(&mut content, &node.id);
+            relabel(&mut content, label);
             return content;
         }
         look.width = state.width / sx;
         look.height = state.height / sy;
         let mut content = inner.frame(main, component.clip, &look);
-        relabel(&mut content, &node.id);
+        relabel(&mut content, label);
         if sx == 1.0 && sy == 1.0 {
             return content;
         }
@@ -847,18 +938,38 @@ fn plain(id: &NodeId, state: &LayerState, content: Content) -> SceneNode {
     }
 }
 
-/// Gives every scene node in `content`, masks included, the id `id`.
-fn relabel(content: &mut Content, id: &NodeId) {
-    fn relabel_node(node: &mut SceneNode, id: &NodeId) {
-        node.id = id.clone();
+/// What the scene nodes of an instance are called.
+#[derive(Clone, Copy)]
+enum Label<'a> {
+    /// Every node carries the instance's id.
+    Instance(&'a NodeId),
+    /// The nodes of the layers inside the component carry [`inside_id`] of
+    /// the instance and the layer; what the component draws itself, the
+    /// instance's id.
+    Inside {
+        instance: &'a NodeId,
+        main: &'a NodeId,
+    },
+}
+
+/// Names every scene node in `content`, masks included, as `label` says.
+fn relabel(content: &mut Content, label: Label<'_>) {
+    fn relabel_node(node: &mut SceneNode, label: Label<'_>) {
+        node.id = match label {
+            Label::Instance(id) => id.clone(),
+            Label::Inside { instance, main } if node.id == *main || node.id == *instance => {
+                instance.clone()
+            }
+            Label::Inside { instance, .. } => inside_id(instance, &node.id),
+        };
         if let Some(mask) = node.mask.as_deref_mut() {
-            relabel_node(mask, id);
+            relabel_node(mask, label);
         }
-        relabel(&mut node.content, id);
+        relabel(&mut node.content, label);
     }
     if let Content::Group { children } = content {
         for child in children {
-            relabel_node(child, id);
+            relabel_node(child, label);
         }
     }
 }

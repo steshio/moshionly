@@ -15,13 +15,14 @@ mod place;
 mod structure;
 mod warn;
 
+use moshionly_core::build;
 use serde_json::{Value, json};
 
 use super::args::{Args, closest, short_name};
 use super::{Context, ToolDef, input_schema};
 use crate::session::Origin;
 use crate::tool::{EditFailure, ToolError, ToolOutput};
-use batch::Batch;
+use batch::{Batch, Owner};
 
 pub(crate) static APPLY_EDITS: ToolDef = ToolDef {
     name: "apply_edits",
@@ -332,6 +333,9 @@ fn run(context: &Context<'_>, args: &Args) -> Result<ToolOutput, ToolError> {
                 return Err(ToolError::Edit(Box::new(batch.to_failure(error))));
             }
         }
+        if let Err(error) = drop_stale_overrides(&mut batch, operations.len()) {
+            return Err(ToolError::Edit(Box::new(batch.to_failure(error))));
+        }
         let summary = label.unwrap_or_else(|| batch.summary());
         if dry_run {
             return Ok(report(&batch, operations.len(), &summary, None));
@@ -388,6 +392,37 @@ fn read_operations(args: &Args) -> Result<Vec<Value>, ToolError> {
         ));
     }
     Ok(operations)
+}
+
+/// Takes off the overrides of copies that name a layer that is not inside
+/// the component the copy shows (a typo, or a layer that moved out), which
+/// would change nothing, and says so.
+fn drop_stale_overrides(batch: &mut Batch, operations: usize) -> Result<(), ToolError> {
+    let stale = batch.scratch.stale_overrides();
+    if stale.is_empty() {
+        return Ok(());
+    }
+    batch.begin(operations.saturating_sub(1), "");
+    let edits = build::drop_stale_overrides(&batch.scratch);
+    for named in &stale {
+        let Some(instance) = batch.scratch.get(&named.instance) else {
+            continue;
+        };
+        let layers: Vec<String> = named
+            .layers
+            .iter()
+            .map(|layer| format!("\"{layer}\""))
+            .collect();
+        batch.warnings.push(format!(
+            "The overrides of {} name {} that {} not inside the component it shows, so they \
+             would change nothing and were dropped. Overrides are keyed by the id of a layer \
+             inside the component, and query_nodes lists those.",
+            instance.label(),
+            layers.join(", "),
+            if layers.len() == 1 { "is" } else { "are" },
+        ));
+    }
+    batch.commit(edits, Owner::Operation)
 }
 
 /// Runs operation `index` of the batch.

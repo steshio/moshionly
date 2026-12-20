@@ -9,6 +9,7 @@ pub mod effect;
 pub mod layer;
 pub mod media;
 pub mod node;
+pub mod overrides;
 pub mod paint;
 pub mod path;
 pub mod repeat;
@@ -30,6 +31,7 @@ pub use layer::{
 };
 pub use media::{Audio, ClipTiming, VideoLayer};
 pub use node::{Family, Node, NodeData, NodeType};
+pub use overrides::{FontOverride, LayerOverride, OverrideProperty, Overrides, StrokeOverride};
 pub use paint::{
     BlendMode, CornerRadius, EndStyle, Gradient, GradientStop, LinearGradient, Paint,
     RadialGradient, Shadow, Stroke, StrokeCap, StrokeJoin, StrokePosition,

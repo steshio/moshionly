@@ -8,6 +8,7 @@
 
 mod arrange;
 mod component;
+mod overrides;
 
 use std::collections::{HashMap, HashSet};
 
@@ -16,9 +17,10 @@ use serde_json::{Map, Value, json};
 pub use arrange::{Align, Arrange, Axis, align, check_arrange, distribute, tidy_up};
 pub(crate) use component::detach_instances_of;
 pub use component::{
-    DetachLoss, add_instance, detach, detach_losses, instances_follow_mains, make_component,
-    without_instances,
+    DetachLoss, add_instance, detach, detach_losses, drop_stale_overrides, hand_over_overrides,
+    instances_follow_mains, make_component, overrides_lost_by_removing, without_instances,
 };
+pub use overrides::{Reset, layer_as_shown, reset_overrides, through_instance};
 
 use crate::color::Color;
 use crate::document::Document;
@@ -33,10 +35,10 @@ use crate::model::{
     DirectionalBlurChange, EllipseLayer, FadePreset, Family, FillAnimation, FrameLayer,
     GlowAnimation, GlowChange, Group, GrowIn, GrowOut, ImageFit, ImageLayer, Instance,
     InstantAnimation, LayerProps, MaskGroup, MoveAnimation, Node, NodeData, NodeType,
-    NoiseAnimation, NoiseChange, Offset, OpacityAnimation, Paint, PathData, PathLayer, RectLayer,
-    ResizeAnchor, ResizeAnimation, RevealPreset, RotateAnimation, ScaleAnimation, ShadowAnimation,
-    ShadowChange, ShrinkIn, ShrinkOut, SizeChange, SlidePreset, SpinPreset, StarLayer,
-    StrokeAnimation, StrokeChange, TextAnimation, TextLayer, Timing, VideoLayer,
+    NoiseAnimation, NoiseChange, Offset, OpacityAnimation, Overrides, Paint, PathData, PathLayer,
+    RectLayer, ResizeAnchor, ResizeAnimation, RevealPreset, RotateAnimation, ScaleAnimation,
+    ShadowAnimation, ShadowChange, ShrinkIn, ShrinkOut, SizeChange, SlidePreset, SpinPreset,
+    StarLayer, StrokeAnimation, StrokeChange, TextAnimation, TextLayer, Timing, VideoLayer,
 };
 use crate::validate::animation_applies_to;
 
@@ -123,6 +125,13 @@ pub enum BuildError {
     /// The operation needs an instance and got something else.
     #[error("{0} is not an instance, so there is nothing to detach")]
     NotAnInstance(String),
+    /// The operation needs an instance, which holds the overrides, and got
+    /// something else.
+    #[error("{0} is not an instance, so it has no overrides")]
+    NoOverrides(String),
+    /// A change to a layer in a copy of a component cannot be an override.
+    #[error("{0}")]
+    CannotOverride(String),
     /// The layer is a component already.
     #[error("{0} is a component already")]
     AlreadyAComponent(String),
@@ -278,6 +287,7 @@ pub fn default_layer(ty: NodeType) -> Option<NodeData> {
             layer: LayerProps::default(),
             component: NodeId::from(PLACEHOLDER_COMPONENT),
             time_offset: 0.0,
+            overrides: Overrides::default(),
         }
         .into(),
         NodeType::Video => VideoLayer {
@@ -874,7 +884,9 @@ pub fn reorder(document: &Document, id: &NodeId, step: Reorder) -> Result<Vec<Ed
 /// parent. Without it those fields are left alone and the layer jumps.
 ///
 /// When a layer moves to another artboard, the animations that target it or
-/// its descendants move to the end of that artboard's timeline with it.
+/// its descendants move to the end of that artboard's timeline with it. A
+/// layer that moves out of its component stops being overridden by the
+/// copies of it.
 pub fn move_node(
     document: &Document,
     id: &NodeId,
@@ -907,7 +919,10 @@ pub fn move_node(
         let local = into_parent(document, parent) * world;
         patch.extend(placement(local, layer.width, layer.height));
     }
-    let mut edits = vec![Edit::update(id, patch)];
+    // A layer that leaves its component is no longer one of the layers the
+    // copies of the component override.
+    let mut edits = component::forget_overrides_moving(document, id, parent);
+    edits.push(Edit::update(id, patch));
 
     // Animations cannot reach into another artboard, so they come along.
     let from = document.artboard_of(id).map(|artboard| &artboard.id);
@@ -1085,8 +1100,9 @@ pub fn group_animations(
 /// The children take the group's place among its siblings, in their order.
 /// Layers keep their place, turn and size on the artboard. What the group
 /// itself added is lost with it: its opacity, effects, fill, stroke, clip
-/// and mask, and the animations that targeted it. Dissolving a frame is
-/// what Figma's Ungroup does to one.
+/// and mask, the animations that targeted it, and what copies of its
+/// component overrode on it. Dissolving a frame is what Figma's Ungroup
+/// does to one.
 pub fn ungroup(document: &Document, id: &NodeId) -> Result<Vec<Edit>, BuildError> {
     let node = existing(document, id)?;
     let family = match node.node_type() {
@@ -1108,7 +1124,8 @@ pub fn ungroup(document: &Document, id: &NodeId) -> Result<Vec<Edit>, BuildError
         &[],
     )?;
     let group_transform = node.layer().map(LayerProps::transform);
-    let mut edits = Vec::with_capacity(children.len() + 1);
+    let mut edits = component::forget_overrides_of(document, id);
+    edits.reserve(children.len() + 1);
     for (child, index) in children.into_iter().zip(indices) {
         let mut patch = Map::new();
         patch.insert("parent".into(), json!(parent));
@@ -1156,7 +1173,9 @@ pub fn frame_to_group(document: &Document, id: &NodeId) -> Result<Vec<Edit>, Bui
 ///
 /// A component that goes, listed or inside a listed node, first has its
 /// instances detached (see [`detach`]), so that they keep their look as
-/// plain groups. It all happens in the one batch.
+/// plain groups. Instances that overrode a layer that goes lose that
+/// override (see [`overrides_lost_by_removing`]). It all happens in the one
+/// batch.
 pub fn remove(document: &Document, ids: &[NodeId]) -> Vec<Edit> {
     remove_with_losses(document, ids).0
 }
@@ -1189,7 +1208,13 @@ pub fn remove_with_losses(
                 })
         })
         .collect();
-    let (mut edits, losses) = component::detach_orphans(document, &removed);
+    // The copies that overrode a layer that goes forget it, before it goes.
+    let mut edits: Vec<Edit> = overrides_lost_by_removing(document, ids)
+        .iter()
+        .map(|lost| component::clear_overrides(&lost.instance, &lost.layers))
+        .collect();
+    let (detached, losses) = component::detach_orphans(document, &removed);
+    edits.extend(detached);
     edits.extend(removed.into_iter().map(Edit::remove));
     (edits, losses)
 }
@@ -1297,6 +1322,10 @@ pub fn clone_subtree(
         if let Some(component) = copy.component().and_then(|component| ids.get(component)) {
             copy.data.set_component(component.clone());
         }
+        // What an instance overrides in a copied component is overridden
+        // in the copy of it. An instance of a component that was not
+        // copied keeps the layers it names.
+        copy.data.rename_overridden(|layer| ids.get(layer).cloned());
     }
     Ok((copies.into_iter().map(Edit::add).collect(), ids))
 }
@@ -1348,6 +1377,7 @@ pub fn duplicate(
             && let Some(main) = node.component().and_then(|main| map.get(main)).cloned()
         {
             node.data.set_component(main);
+            node.data.rename_overridden(|layer| map.get(layer).cloned());
         }
     }
     Ok((edits, map))

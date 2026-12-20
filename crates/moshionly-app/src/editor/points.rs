@@ -350,6 +350,9 @@ impl Editor {
         if self.animating {
             return Err("Switch to the Design tab to edit points.");
         }
+        if self.selection.inside().is_some() {
+            return Err("Go to the main component to edit its points.");
+        }
         let Some(id) = self.selection.single() else {
             return Err("Select one path to edit its points.");
         };
@@ -425,7 +428,9 @@ impl Editor {
         }
         let selected = self.selection.single()?.clone();
         let target = self.layer_at(world, Pick::EnterGroup, zoom)?;
-        (target == selected && self.points_target().is_ok()).then_some(target)
+        // Points belong to the main's path: not edited through a copy.
+        (target.inside.is_none() && target.id == selected && self.points_target().is_ok())
+            .then_some(target.id)
     }
 
     /// A path layer's box and its path in the pixels of the box.
@@ -591,7 +596,7 @@ impl Editor {
             None => {
                 let other = self
                     .layer_at(world, Pick::Normal, zoom)
-                    .is_some_and(|target| target != layer);
+                    .is_some_and(|target| target.id != layer);
                 let none_selected = self
                     .points
                     .as_ref()

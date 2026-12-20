@@ -6,8 +6,8 @@
 use egui::{Rect, Ui, Vec2, pos2};
 use moshionly_core::build::instances_follow_mains;
 use moshionly_core::model::{
-    BlendMode, DirectionalBlur, EndStyle, Glow, LayerProps, NodeData, Noise, Paint, Shadow, Stroke,
-    StrokePosition,
+    BlendMode, DirectionalBlur, EndStyle, Glow, LayerProps, NodeData, Noise, OverrideProperty,
+    Paint, Shadow, Stroke, StrokePosition,
 };
 use moshionly_core::{Color, Edit, Node, NodeId, NodeType, schema};
 use serde_json::{Value, json};
@@ -545,8 +545,9 @@ pub fn normal_angle(degrees: f64) -> f64 {
     }
 }
 
-/// Opacity and blend mode.
-fn appearance_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspected<'_>) {
+/// Opacity and blend mode. Inside a copy of a component, visibility and
+/// opacity only: the blend mode is the main's.
+pub(super) fn appearance_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspected<'_>) {
     let ids = inspected.ids_where(|node| node.node_type() != NodeType::Artboard);
     let opacity = inspected.number(|node| {
         (node.node_type() != NodeType::Artboard).then(|| node.layer().map(|l| l.opacity))?
@@ -557,36 +558,63 @@ fn appearance_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspected<'_
     let (Some(opacity), Some(blend)) = (opacity, blend) else {
         return;
     };
+    let inside = bind.marks.is_inside();
+    // Layers that disagree show the switch off, and turn them all on.
+    let hidden = inspected.read(|node| node.layer().map(|l| l.hidden));
+    let mut shown = hidden
+        .as_ref()
+        .is_none_or(|hidden| !*hidden.value() && !hidden.is_mixed());
+    let mut flipped = false;
     let mut value = *opacity.value();
     let mut mode = *blend.value();
     let mut slid = None;
     let mut blended = false;
     let mut open = bind.state.open.appearance;
+    let marks = &bind.marks;
     section(
         ui,
         "Appearance",
         &mut open,
         |_| {},
         |ui| {
-            property_row(ui, "Opacity", |ui| {
-                slid = Some(slider_with_value_mixed(
-                    ui,
-                    &mut value,
-                    "Opacity",
-                    0.0..=100.0,
-                    "%",
-                    opacity.is_mixed(),
-                ));
+            if inside {
+                marks.mark(ui, &[OverrideProperty::Visibility], |ui| {
+                    property_row(ui, "Visible", |ui| {
+                        let at = ui.available_rect_before_wrap();
+                        let rect = Rect::from_center_size(
+                            pos2(at.left() + 14.0, at.center().y),
+                            Vec2::new(28.0, 16.0),
+                        );
+                        flipped = switch(ui, rect, &mut shown, "Visible");
+                    });
+                });
+            }
+            marks.mark(ui, &[OverrideProperty::Opacity], |ui| {
+                property_row(ui, "Opacity", |ui| {
+                    slid = Some(slider_with_value_mixed(
+                        ui,
+                        &mut value,
+                        "Opacity",
+                        0.0..=100.0,
+                        "%",
+                        opacity.is_mixed(),
+                    ));
+                });
             });
-            property_row(ui, "Blend", |ui| {
-                blended = Dropdown::new(&mut mode, "Blend mode", &BLENDS)
-                    .mixed(blend.is_mixed())
-                    .show(ui)
-                    .changed();
-            });
+            if !inside {
+                property_row(ui, "Blend", |ui| {
+                    blended = Dropdown::new(&mut mode, "Blend mode", &BLENDS)
+                        .mixed(blend.is_mixed())
+                        .show(ui)
+                        .changed();
+                });
+            }
         },
     );
     bind.state.open.appearance = open;
+    if flipped {
+        bind.apply("Change visibility", &set_all(&ids, "hidden", !shown));
+    }
     if let Some(response) = slid {
         bind.field(&response, "Change opacity", || {
             set_all(&ids, "opacity", tidy(value.clamp(0.0, 100.0)))
@@ -702,7 +730,7 @@ enum FillToggle {
 }
 
 /// The paint inside shapes, text and frames.
-fn fill_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspected<'_>) {
+pub(super) fn fill_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspected<'_>) {
     let ids = inspected
         .ids_where(|node| has_field(node, "fill") && node.node_type() != NodeType::Artboard);
     if ids.is_empty() {
@@ -759,6 +787,7 @@ fn fill_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspected<'_>) {
     let mut steps: Vec<Step> = Vec::new();
     let mut toggled = None;
     let mut open = bind.state.open.fill;
+    let marks = &bind.marks;
     section(
         ui,
         "Fill",
@@ -775,6 +804,7 @@ fn fill_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspected<'_>) {
             {
                 toggled = Some(change);
             }
+            marks.reset_button(ui, OverrideProperty::Fill);
         },
         |ui| match &current {
             Some(paint) if !mixed || all_solid => {
@@ -835,7 +865,7 @@ enum StrokeChange {
 }
 
 /// The outline of shapes, text, groups and images.
-fn stroke_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspected<'_>) {
+pub(super) fn stroke_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspected<'_>) {
     let ids = inspected.ids_where(|node| has_field(node, "stroke"));
     if ids.is_empty() {
         return;
@@ -896,6 +926,7 @@ fn stroke_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspected<'_>) {
     let mut changes: Vec<StrokeChange> = Vec::new();
     let mut toggled = None;
     let mut open = bind.state.open.stroke;
+    let marks = &bind.marks;
     section(
         ui,
         "Stroke",
@@ -912,6 +943,7 @@ fn stroke_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspected<'_>) {
             {
                 toggled = Some(change);
             }
+            marks.reset_button(ui, OverrideProperty::Stroke);
         },
         |ui| {
             let Some(stroke) = &current else {

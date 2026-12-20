@@ -787,6 +787,62 @@ fn an_instance_that_starts_part_way_through_its_animations_is_warned_about() {
 }
 
 #[test]
+fn a_copy_exports_what_it_changed_and_the_others_keep_the_look_of_the_main() {
+    let nodes = r##",{"id":"main","parent":"board","index":"a0","type":"component","name":"Main",
+            "x":10,"y":10,"width":200,"height":100}
+        ,{"id":"dot","parent":"main","index":"a0","type":"rect","name":"Dot",
+            "width":50,"height":50,"fill":"#FF0000"}
+        ,{"id":"tag","parent":"main","index":"a1","type":"rect","name":"Tag",
+            "x":100,"width":50,"height":50,"fill":"#0000FF"}
+        ,{"id":"copy","parent":"board","index":"a1","type":"instance","name":"Copy",
+            "component":"main","x":500,"y":10,"width":200,"height":100,
+            "overrides":{"dot":{"fill":"#00FF00","opacity":40},"tag":{"hidden":true}}}
+        ,{"id":"plain","parent":"board","index":"a2","type":"instance","name":"Plain",
+            "component":"main","x":500,"y":300,"width":200,"height":100}"##;
+    let (lottie, exported) = export_document(document(1000.0, nodes), Settings::default());
+    assert!(exported.warnings.is_empty(), "{:?}", exported.warnings);
+    let layers = all_layers(&lottie);
+    let in_group = |name: &str, group: &str| -> Option<&Value> {
+        let index = &any_layer(&lottie, group)["ind"];
+        layers
+            .iter()
+            .copied()
+            .find(|layer| layer["nm"] == name && layer["parent"] == *index)
+    };
+    let colour = |layer: &Value| -> Vec<f64> {
+        let fill = layer["shapes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["ty"] == "fl")
+            .expect("a fill");
+        fill["c"]["k"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|part| part.as_f64().unwrap())
+            .collect()
+    };
+    let green = colour(in_group("Dot", "Copy").unwrap());
+    assert_eq!(green[..3], [0.0, 1.0, 0.0], "the copy's own fill");
+    let red = colour(in_group("Dot", "Plain").unwrap());
+    assert_eq!(red[..3], [1.0, 0.0, 0.0], "the other copy follows the main");
+    assert_eq!(colour(in_group("Dot", "Main").unwrap())[..3], red[..3]);
+    let see_through = in_group("Dot", "Copy").unwrap()["ks"]["o"]["k"]
+        .as_f64()
+        .unwrap();
+    assert!(
+        (see_through - 40.0).abs() < 0.01,
+        "the copy's own opacity: {see_through}"
+    );
+    assert!(
+        in_group("Tag", "Copy").is_none(),
+        "hidden in this copy only"
+    );
+    assert!(in_group("Tag", "Plain").is_some());
+}
+
+#[test]
 fn video_and_sound_are_left_out_and_named() {
     let nodes = r##",{"id":"film","parent":"board","index":"a0","type":"video","name":"Film",
             "source":"film.mp4","width":320,"height":180,"start":0,"end":1000}

@@ -43,10 +43,20 @@ make_component (a group, or layers to wrap) and place copies with add \
 {\"type\":\"instance\",\"component\":<id>}, which can sit in any artboard. An instance's \
 time_offset plays the component's animations that many milliseconds later: give each copy a \
 little more to stagger them. Animate a layer inside the component to animate every copy; \
-animate the instance itself (move, fade_in and so on) for that copy alone. detach turns an \
-instance into a group (a frame, when the component has a fill, stroke, round corners or \
-clipping) to change one copy on its own. Resizing a component resizes the \
-instances that were its size with it.
+animate the instance itself (move, fade_in and so on) for that copy alone. To change one copy's \
+text, or its colours, use overrides: update the instance with \
+{\"overrides\":{<id of a layer inside the component>:{\"content\":\"Sell\"}}} (change the \
+label of this copy). A copy can override, on any layer inside the component (inside frames \
+too), the text (content, font, font_size, line_height, letter_spacing, align, vertical_align, \
+case), fill, stroke, opacity, hidden and an image's source, and nothing else: position and \
+size belong to the component. The component's animations still play in the copy, on the \
+overridden values; every other copy and the component keep theirs. Overrides merge like any \
+update: {\"overrides\":{<layer id>:null}} takes one layer's off and {\"overrides\":null} takes \
+all of them off, so the copy follows the component again. Overrides that name a layer that is \
+not inside the component are dropped with a warning. detach turns an instance into a group (a \
+frame, when the component has a fill, stroke, round corners or clipping) with its overrides \
+built in, to change one copy in other ways. Resizing a component resizes the instances that \
+were its size with it.
 - To line layers up, use align and distribute instead of working out x and y: align puts the \
 layers \"ids\" on their left, horizontal_center, right, top, vertical_center or bottom edge \
 (several layers line up on the box around all of them, one layer inside its parent), and \

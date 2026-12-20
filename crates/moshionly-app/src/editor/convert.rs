@@ -27,7 +27,7 @@
 use std::collections::BTreeSet;
 
 use moshionly_core::build::{self, Place};
-use moshionly_core::model::{NodeData, PathLayer};
+use moshionly_core::model::{NodeData, OverrideProperty, PathLayer};
 use moshionly_core::scene::SceneNode;
 use moshionly_core::validate::animation_applies_to;
 use moshionly_core::{Document, Edit, EditError, Family, Node, NodeId, NodeType, evaluate_at_rest};
@@ -66,6 +66,11 @@ pub struct Converted {
     pub dropped: Vec<String>,
     /// Letters left out because they have no outline (colour emoji).
     pub letters_left_out: usize,
+    /// How many copies of a component had changed something about a
+    /// converted layer that a path cannot show (the words and the font of
+    /// a text), which they lose. What a path does show (fill, stroke,
+    /// opacity, visibility) moves over to it.
+    pub copies_losing_changes: usize,
 }
 
 impl LeftAlone {
@@ -127,6 +132,18 @@ impl Converted {
             said.push(format!(
                 "A path has no use for these actions, so they were removed: {list}."
             ));
+        }
+        match self.copies_losing_changes {
+            0 => {}
+            1 => said.push(
+                "1 copy had changed the words or the font of what became a path. \
+                 Its changes to those are gone."
+                    .to_owned(),
+            ),
+            copies => said.push(format!(
+                "{copies} copies had changed the words or the font of what became a path. \
+                 Their changes to those are gone."
+            )),
         }
         if self.letters_left_out > 0 {
             let (letters, they) = if self.letters_left_out == 1 {
@@ -316,10 +333,25 @@ fn plan(editor: &Editor, selected: &[NodeId]) -> (Vec<Edit>, Converted) {
                     .push(format!("{} on “{name}”", display_name(action)));
             }
         }
+        // The copies of a main that changed the layer keep what a path can
+        // show of it; they cannot keep the rest.
+        let (handed, losing) = build::hand_over_overrides(&document, id, &fresh, &KEPT_BY_A_PATH);
+        edits.extend(handed);
+        converted.copies_losing_changes += losing;
         edits.push(Edit::remove(id.clone()));
     }
     (edits, converted)
 }
+
+/// What a copy of a component can change on a layer that a path has too:
+/// the rest (the words and the font of a text) goes when the layer becomes
+/// a path.
+const KEPT_BY_A_PATH: [OverrideProperty; 4] = [
+    OverrideProperty::Visibility,
+    OverrideProperty::Opacity,
+    OverrideProperty::Fill,
+    OverrideProperty::Stroke,
+];
 
 /// The path layer `id` that takes the place of `node` (at `index`, just in
 /// front of it), which the scene shows as `shown`, with the outline `path`
@@ -485,6 +517,110 @@ mod tests {
         // One step undoes all of it, the layer and its actions.
         editor.undo().unwrap();
         assert_eq!(**editor.document(), *before);
+    }
+
+    /// A component "card" with a rectangle "r" and a text "t", and two
+    /// copies of it: "one" changes the fill and opacity of the rectangle
+    /// and the words and fill of the text, "two" only the text's size.
+    fn editor_with_copies() -> Editor {
+        editor_from(
+            r##"{"format":"moshionly","version":6,"name":"Test","nodes":[
+            {"id":"ab","parent":null,"index":"a0","type":"artboard","width":400,"height":300,"fill":"#FFFFFF"},
+            {"id":"card","parent":"ab","index":"a0","type":"component","width":200,"height":100},
+            {"id":"r","parent":"card","index":"a0","type":"rect","width":100,"height":50,"fill":"#3366FF"},
+            {"id":"t","parent":"card","index":"a1","type":"text","y":60,"content":"Hi","font_size":30,"fill":"#000000"},
+            {"id":"one","parent":"ab","index":"a1","type":"instance","component":"card","x":220,"width":200,"height":100,
+             "overrides":{"r":{"fill":"#FF0000","opacity":50},"t":{"content":"Yo","fill":"#00FF00"}}},
+            {"id":"two","parent":"ab","index":"a2","type":"instance","component":"card","y":150,"width":200,"height":100,
+             "overrides":{"t":{"font_size":40}}}
+            ]}"##,
+        )
+    }
+
+    fn overrides_written(editor: &Editor, copy: &str) -> serde_json::Value {
+        serde_json::to_value(editor.document().get(&id(copy)).unwrap().data.overrides()).unwrap()
+    }
+
+    #[test]
+    fn what_copies_changed_about_a_rectangle_a_path_shows_too_moves_to_the_path() {
+        let mut editor = editor_with_copies();
+        select(&mut editor, &["r"]);
+        let done = editor.convert_to_path().unwrap();
+        let path = new_id(&done, "r");
+        assert_eq!(done.copies_losing_changes, 0);
+        assert!(done.messages(editor.document()).is_empty());
+        assert_eq!(
+            overrides_written(&editor, "one"),
+            serde_json::json!({
+                path.to_string(): { "fill": "#FF0000", "opacity": 50.0 },
+                "t": { "content": "Yo", "fill": "#00FF00" },
+            })
+        );
+        assert!(editor.document().stale_overrides().is_empty());
+        // The copy still draws the path red, as it drew the rectangle.
+        let shown = moshionly_core::build::layer_as_shown(editor.document(), &id("one"), &path)
+            .expect("the path is a layer of the copy's main");
+        assert_eq!(
+            serde_json::to_value(shown.data.fill()).unwrap(),
+            serde_json::json!("#FF0000")
+        );
+        // One undo gives the rectangle and the copy's changes back.
+        editor.undo().unwrap();
+        assert!(editor.document().get(&id("r")).is_some());
+        assert_eq!(
+            overrides_written(&editor, "one")["r"],
+            serde_json::json!({ "fill": "#FF0000", "opacity": 50.0 })
+        );
+        assert!(editor.document().stale_overrides().is_empty());
+    }
+
+    #[test]
+    fn the_words_and_font_copies_changed_about_a_text_are_lost_with_a_message() {
+        let mut editor = editor_with_copies();
+        select(&mut editor, &["t"]);
+        let done = editor.convert_to_path().unwrap();
+        let path = new_id(&done, "t");
+        // The fill moves over; the words of one copy and the size of the
+        // other cannot.
+        assert_eq!(
+            overrides_written(&editor, "one")[path.to_string()],
+            serde_json::json!({ "fill": "#00FF00" })
+        );
+        assert_eq!(
+            overrides_written(&editor, "two"),
+            serde_json::json!({}),
+            "nothing is left for the copy that changed the size"
+        );
+        assert!(editor.document().stale_overrides().is_empty());
+        assert_eq!(done.copies_losing_changes, 2);
+        assert_eq!(
+            done.messages(editor.document()),
+            [
+                "2 copies had changed the words or the font of what became a path. \
+                 Their changes to those are gone."
+            ]
+        );
+        // One copy says it in the singular.
+        let mut editor = editor_with_copies();
+        editor
+            .apply(
+                "Forget",
+                &[moshionly_core::Edit::set(
+                    "two",
+                    "overrides",
+                    serde_json::Value::Null,
+                )],
+            )
+            .unwrap();
+        select(&mut editor, &["t"]);
+        let done = editor.convert_to_path().unwrap();
+        assert_eq!(
+            done.messages(editor.document()),
+            [
+                "1 copy had changed the words or the font of what became a path. \
+                 Its changes to those are gone."
+            ]
+        );
     }
 
     #[test]

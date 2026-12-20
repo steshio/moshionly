@@ -257,6 +257,7 @@ pub(super) fn layers_panel(ui: &mut Ui, panel: &mut LayersPanel<'_>) -> LayersOu
                         CommandId::InsertInstance,
                         CommandId::GoToMainComponent,
                         CommandId::DetachInstance,
+                        CommandId::ResetChanges,
                     ]
                     .into_iter()
                     .filter(|id| panel.registry.is_enabled(*id))

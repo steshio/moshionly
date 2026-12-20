@@ -15,7 +15,52 @@ use std::collections::{HashMap, HashSet};
 use super::{Problem, ProblemKind};
 use crate::document::Document;
 use crate::id::NodeId;
-use crate::model::{Node, NodeType};
+use crate::model::{Family, Node, NodeType};
+
+/// The overrides of one instance that name layers which are not inside the
+/// component it shows: the layer was removed from the component, or moved
+/// out of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StaleOverrides {
+    /// The instance.
+    pub instance: NodeId,
+    /// The layers its overrides name that are not in its component, in id
+    /// order.
+    pub layers: Vec<NodeId>,
+}
+
+/// The overrides in `document` that name a layer that is not inside the
+/// component their instance shows, by instance in id order. An instance
+/// whose component is missing is not looked at: that is a broken document,
+/// reported by the rules above.
+pub(crate) fn stale_overrides(document: &Document) -> Vec<StaleOverrides> {
+    let mut found = Vec::new();
+    for node in document.nodes_unordered() {
+        let Some(overrides) = node.data.overrides().filter(|all| !all.is_empty()) else {
+            continue;
+        };
+        let Some(main) = node.component().filter(|main| document.contains(main)) else {
+            continue;
+        };
+        let inside: HashSet<&NodeId> = document
+            .walk(main, Family::Layer)
+            .map(|(_, layer)| &layer.id)
+            .collect();
+        let layers: Vec<NodeId> = overrides
+            .keys()
+            .filter(|layer| !inside.contains(layer))
+            .cloned()
+            .collect();
+        if !layers.is_empty() {
+            found.push(StaleOverrides {
+                instance: node.id.clone(),
+                layers,
+            });
+        }
+    }
+    found.sort_by(|a, b| a.instance.cmp(&b.instance));
+    found
+}
 
 /// Checks that an instance names a component. Every other node passes.
 pub(crate) fn check_reference(document: &Document, node: &Node) -> Result<(), Problem> {

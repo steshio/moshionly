@@ -35,8 +35,11 @@
 //! - [`svg`]: placing an imported SVG on an artboard as one group.
 //! - [`clipboard`]: copying and pasting layers, actions and easing as
 //!   Moshionly's JSON.
-//! - [`components`]: main components, where new instances of them go, and
-//!   what deleting a main does to its instances.
+//! - [`components`]: main components, where new instances of them go, what
+//!   deleting a main does to its instances, and going into a copy to change
+//!   a layer of its main in that copy only (overrides).
+//! - [`overrides`]: what a copy of a component changes on its main's
+//!   layers, as the inspector reads it, and taking those changes off.
 //! - [`snap`]: snapping to edges and centres, with guides.
 //! - [`guides`]: the guide lines pulled out of the rulers: making, moving
 //!   and removing them.
@@ -69,6 +72,7 @@ pub mod inspect;
 pub mod line;
 pub mod media;
 pub mod motion;
+pub mod overrides;
 pub mod path_ops;
 pub mod pen;
 pub mod playback;
@@ -89,10 +93,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use moshionly_agent::{Origin, SessionHandle, Step, Subscription};
+use moshionly_core::eval::evaluate_opened;
 use moshionly_core::{Document, Edit, EditError, NodeId, Scene, evaluate, evaluate_at_rest};
 use moshionly_render::Renderer;
 
-pub use self::selection::{Pick, Selection};
+pub use self::selection::{Pick, Picked, Selection};
 use crate::shell::Tool;
 
 /// Wakes the window when the document changes from elsewhere.
@@ -119,6 +124,8 @@ impl Notifier {
 struct CachedScene {
     version: u64,
     time: Option<f64>,
+    /// The copy of a component whose layers the scene tells apart.
+    opened: Option<NodeId>,
     scene: Option<Arc<Scene>>,
 }
 
@@ -359,6 +366,11 @@ impl Editor {
 
     /// Applies a batch of edits as one undo step made by the person, and
     /// catches up. Returns whether anything changed.
+    ///
+    /// The edits are made as they are, also while a copy of a component is
+    /// gone into (see [`Selection::inside`]): a change to a layer of the
+    /// main changes the main. What is meant for the copy only goes through
+    /// [`apply_in_copy`](Self::apply_in_copy).
     pub fn apply(&mut self, summary: &str, edits: &[Edit]) -> Result<bool, EditError> {
         if edits.is_empty() {
             return Ok(false);
@@ -366,6 +378,84 @@ impl Editor {
         let changed = self.session.apply(Origin::User, summary, edits)?;
         self.sync();
         Ok(changed)
+    }
+
+    /// [`apply`](Self::apply) for what the person changes on the layers
+    /// they have selected: the Design panel's fields, and Replace image.
+    ///
+    /// While a copy of a component is gone into (see
+    /// [`Selection::inside`]), changes to the layers of its main are made
+    /// to that copy only: they become its overrides (see
+    /// [`through_copy`](Self::through_copy)). With no copy gone into it is
+    /// `apply`.
+    pub fn apply_in_copy(&mut self, summary: &str, edits: &[Edit]) -> Result<bool, EditError> {
+        if edits.is_empty() {
+            return Ok(false);
+        }
+        let through = self.through_copy(summary, edits)?;
+        self.apply(summary, through.as_ref())
+    }
+
+    /// `edits`, with the changes to layers inside the main component of
+    /// the copy being gone into made changes of that copy's overrides
+    /// instead. Edits that do not touch those layers are as they were.
+    /// Adding or removing a layer of the main there is refused: that is
+    /// not something one copy can do.
+    fn through_copy<'a>(
+        &self,
+        summary: &str,
+        edits: &'a [Edit],
+    ) -> Result<std::borrow::Cow<'a, [Edit]>, EditError> {
+        use moshionly_core::ProblemKind;
+        let Some(instance) = self.selection.inside() else {
+            return Ok(std::borrow::Cow::Borrowed(edits));
+        };
+        let Some(main) = self
+            .document
+            .get(instance)
+            .and_then(|node| node.component())
+        else {
+            return Ok(std::borrow::Cow::Borrowed(edits));
+        };
+        let in_main = |id: &NodeId| id != main && self.document.is_ancestor(main, id);
+        let refused = |index: usize, message: String| EditError {
+            index,
+            total: edits.len(),
+            summary: summary.to_owned(),
+            problem: moshionly_core::Problem {
+                kind: ProblemKind::Component,
+                node: Some(instance.clone()),
+                field: None,
+                message,
+            },
+        };
+        for (index, edit) in edits.iter().enumerate() {
+            let inside = match edit {
+                Edit::Update { .. } => false,
+                Edit::Remove { id } => in_main(id),
+                Edit::Add { node } => node
+                    .parent
+                    .as_ref()
+                    .is_some_and(|parent| parent == main || in_main(parent)),
+            };
+            if inside {
+                return Err(refused(
+                    index,
+                    "A layer inside a copy of a component cannot be added or removed there: that \
+                     changes the main component. Go to the main component to do it."
+                        .to_owned(),
+                ));
+            }
+        }
+        let touches = edits
+            .iter()
+            .any(|edit| matches!(edit, Edit::Update { id, .. } if in_main(id)));
+        if !touches {
+            return Ok(std::borrow::Cow::Borrowed(edits));
+        }
+        moshionly_core::build::through_instance(&self.document, instance, edits)
+            .map(std::borrow::Cow::Owned)
+            .map_err(|error| refused(0, error.to_string()))
     }
 
     /// Opens a gesture: everything applied until
@@ -452,7 +542,7 @@ impl Editor {
             .selection
             .ids()
             .first()
-            .and_then(|id| self.document.artboard_of(id))
+            .and_then(|id| self.artboard_of_shown(id))
             .map(|node| node.id.clone());
         if artboard.is_some() {
             self.artboard = artboard;
@@ -487,19 +577,28 @@ impl Editor {
 
     /// The scene of `artboard` as the canvas shows it now, evaluated once
     /// per revision and time. `None` when the artboard cannot be evaluated.
+    ///
+    /// While a copy of a component on `artboard` is gone into, the layers
+    /// inside that copy have the ids [`inside_id`](moshionly_core::eval::inside_id)
+    /// makes, so that they are not mistaken for the layers of the main.
     pub fn scene(&mut self, artboard: &NodeId) -> Option<Arc<Scene>> {
         let time = self.view_time();
         let version = self.artboard_version(artboard);
+        let opened = self.opened_on(artboard);
         if let Some(cached) = self.scenes.get(artboard)
             && cached.version == version
             && cached.time == time
+            && cached.opened == opened
         {
             return cached.scene.clone();
         }
         let fonts = self.renderer.fonts();
-        let scene = match time {
-            Some(time) => evaluate(&self.document, artboard, time, fonts),
-            None => evaluate_at_rest(&self.document, artboard, fonts),
+        let scene = match (&opened, time) {
+            (Some(instance), time) => {
+                evaluate_opened(&self.document, artboard, time, fonts, instance)
+            }
+            (None, Some(time)) => evaluate(&self.document, artboard, time, fonts),
+            (None, None) => evaluate_at_rest(&self.document, artboard, fonts),
         }
         .ok()
         .map(Arc::new);
@@ -508,10 +607,28 @@ impl Editor {
             CachedScene {
                 version,
                 time,
+                opened,
                 scene: scene.clone(),
             },
         );
         scene
+    }
+
+    /// The copy of a component that is gone into, when it is on `artboard`.
+    fn opened_on(&self, artboard: &NodeId) -> Option<NodeId> {
+        let instance = self.selection.inside()?;
+        (self.document.artboard_of(instance)?.id == *artboard).then(|| instance.clone())
+    }
+
+    /// The artboard `id` is shown on: a layer inside the copy being gone
+    /// into is shown where the copy is, and any other layer where it is.
+    pub(crate) fn artboard_of_shown(&self, id: &NodeId) -> Option<&moshionly_core::Node> {
+        match self.selection.inside() {
+            Some(instance) if self.selection.is_inside_layer(&self.document, id) => {
+                self.document.artboard_of(instance)
+            }
+            _ => self.document.artboard_of(id),
+        }
     }
 }
 

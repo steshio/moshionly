@@ -454,6 +454,11 @@ impl Editor {
     /// The gradient that all the selected layers that have a fill have, and
     /// which layers those are, when they share one and none is locked.
     fn shared_gradient(&self) -> Option<(Vec<NodeId>, Gradient)> {
+        // Inside a copy of a component, the canvas does not draw handles:
+        // the gradient there is the main's, which is changed in the main.
+        if self.selection.inside().is_some() {
+            return None;
+        }
         let document = &self.document;
         let ids: Vec<NodeId> = self
             .selection
@@ -485,8 +490,9 @@ impl Editor {
     }
 
     /// The handles of the gradient the selected layers share, to draw on the
-    /// canvas and to drag, or `None` when they do not share one or the
-    /// canvas shows the playhead's moment rather than the design at rest.
+    /// canvas and to drag, or `None` when they do not share one, the canvas
+    /// shows the playhead's moment rather than the design at rest, or the
+    /// layers are inside a copy of a component.
     pub fn gradient_handles(&mut self) -> Option<GradientHandles> {
         if self.is_animating() {
             return None;
