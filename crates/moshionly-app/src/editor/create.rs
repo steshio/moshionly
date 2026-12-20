@@ -4,16 +4,18 @@
 //! circle, Alt from the centre), a click places it at its default size. A
 //! line or an arrow is drawn from its first end to its second (Shift holds
 //! it to steps of 45 degrees); see [`line`](super::line).
-//! Shapes and text go into the artboard under the pointer; an artboard can
-//! be drawn anywhere. The new layer is named after its type with the next
-//! free number, and drawing it is one undo step.
+//! Shapes, text, lines and frames go into the scene under the pointer, and
+//! inside the deepest frame there when the pointer is over one; off every
+//! scene a frame draws nothing and says so. A scene can be drawn anywhere
+//! and is never inside anything. The new layer is named after its type with
+//! the next free number, and drawing it is one undo step.
 
 use std::path::Path;
 
 use egui::{Modifiers, Pos2, Rect, Vec2, pos2, vec2};
 use moshionly_agent::{Host, Tools};
 use moshionly_core::model::NodeData;
-use moshionly_core::{Edit, EditError, Family, NodeId, NodeType, build};
+use moshionly_core::{Affine, Edit, EditError, Family, NodeId, NodeType, Point, build};
 use serde_json::{Value, json};
 
 use super::Editor;
@@ -39,6 +41,9 @@ pub enum CreateError {
     /// There is no artboard to put a layer in.
     #[error("Layers go inside a scene. Draw on one, or draw a scene first with A.")]
     NoArtboard,
+    /// A frame was drawn where there is no scene to hold it.
+    #[error("Frames go inside a scene. Draw the frame on a scene, or draw a scene first.")]
+    FrameOutsideAScene,
     /// The tool does not make layers.
     #[error("This tool does not draw layers.")]
     NotADrawingTool,
@@ -63,6 +68,7 @@ impl From<build::BuildError> for CreateError {
 pub fn tool_type(tool: Tool) -> Option<NodeType> {
     Some(match tool {
         Tool::Artboard => NodeType::Artboard,
+        Tool::Frame => NodeType::Frame,
         Tool::Rectangle => NodeType::Rect,
         Tool::Ellipse => NodeType::Ellipse,
         Tool::Star => NodeType::Star,
@@ -94,9 +100,10 @@ pub struct CreateDrag {
     pub id: NodeId,
     /// Where the drag started.
     pub start: Pos2,
-    /// The top-left corner of the artboard it is in (for an artboard: the
-    /// canvas origin).
-    pub origin: Pos2,
+    /// From the canvas to the coordinates of what holds the new node: the
+    /// scene it is in, or the frame inside that (for a scene: the canvas
+    /// itself).
+    pub to_local: Affine,
     /// What the dragged corner snaps to.
     pub targets: SnapTargets,
     /// Whether it is text, which gets a fixed width when drawn.
@@ -105,7 +112,96 @@ pub struct CreateDrag {
     pub line: bool,
 }
 
+/// Where a new node goes: what holds it, and how the canvas maps into that
+/// holder's own coordinates, which the node's `x` and `y` are in.
+#[derive(Clone, Debug)]
+struct Home {
+    /// The scene the node is in, `None` for a scene itself.
+    scene: Option<NodeId>,
+    /// The node that holds it: the scene, or a frame in it. `None` for a
+    /// scene, which has no parent.
+    parent: Option<NodeId>,
+    /// From the canvas to the holder's coordinates.
+    to_local: Affine,
+}
+
+impl Home {
+    /// The rectangle `world`, on the canvas, in the holder's coordinates.
+    fn local(&self, world: Rect) -> Rect {
+        Self::local_in(&self.to_local, world)
+    }
+
+    /// The rectangle `world`, on the canvas, in the coordinates `to_local`
+    /// leads to: the one with the same two opposite corners there.
+    fn local_in(to_local: &Affine, world: Rect) -> Rect {
+        let at = |corner: Pos2| {
+            let moved = to_local.apply(Point::new(f64::from(corner.x), f64::from(corner.y)));
+            pos2(moved.x as f32, moved.y as f32)
+        };
+        Rect::from_two_pos(at(world.min), at(world.max))
+    }
+}
+
 impl Editor {
+    /// Where a node of `ty` drawn at `world` goes. A scene goes on the
+    /// canvas. Other layers go into the deepest frame under the pointer, or
+    /// into the scene under it when there is no frame there.
+    fn home_for(&self, ty: NodeType, world: Pos2) -> Result<Home, CreateError> {
+        if ty == NodeType::Artboard {
+            return Ok(Home {
+                scene: None,
+                parent: None,
+                to_local: Affine::IDENTITY,
+            });
+        }
+        let Some(scene) = self.artboard_at(world) else {
+            return Err(if ty == NodeType::Frame {
+                CreateError::FrameOutsideAScene
+            } else {
+                CreateError::NoArtboard
+            });
+        };
+        let origin = self
+            .artboard_rect(&scene)
+            .ok_or(CreateError::NoArtboard)?
+            .min;
+        let into_scene = Affine::translate(-f64::from(origin.x), -f64::from(origin.y));
+        let frame = self.frame_at(&scene, world);
+        // A frame that cannot be turned back (it is scaled to nothing) holds
+        // nothing the pointer could be in: the scene holds the new one.
+        let inside = frame.as_ref().and_then(|frame| {
+            let back = self.document.world_transform(frame)?.invert()?;
+            Some((frame.clone(), back * into_scene))
+        });
+        Ok(match inside {
+            Some((frame, to_local)) => Home {
+                scene: Some(scene),
+                parent: Some(frame),
+                to_local,
+            },
+            None => Home {
+                parent: Some(scene.clone()),
+                scene: Some(scene),
+                to_local: into_scene,
+            },
+        })
+    }
+
+    /// The deepest frame under `world` on a scene, and where `world` is in
+    /// that frame's own coordinates: where "Paste here" puts layers when the
+    /// pointer is over a frame. `None` off every scene and where no frame is.
+    pub fn frame_home(&self, world: Pos2) -> Option<(NodeId, Pos2)> {
+        let scene = self.artboard_at(world)?;
+        let frame = self.frame_at(&scene, world)?;
+        let board = self.artboard_rect(&scene)?;
+        let back = self.document.world_transform(&frame)?.invert()?;
+        let inside = back.apply(Point::new(
+            f64::from(world.x - board.min.x),
+            f64::from(world.y - board.min.y),
+        ));
+        Some((frame, pos2(inside.x as f32, inside.y as f32)))
+    }
+
     /// The layer data for a new node of `ty`, named with the next free
     /// number, with its box at `rect` relative to its artboard.
     fn new_layer(&self, ty: NodeType, rect: Rect) -> Option<NodeData> {
@@ -141,31 +237,24 @@ impl Editor {
         Some(data)
     }
 
-    /// Adds a node of `ty` with its box at `world` on the canvas (inside
-    /// `artboard`, unless it is an artboard itself). Returns its id.
-    fn add_node(
-        &mut self,
-        ty: NodeType,
-        world: Rect,
-        artboard: Option<&NodeId>,
-    ) -> Result<NodeId, CreateError> {
-        let (id, edits) = if ty == NodeType::Artboard {
-            let data = self
-                .new_layer(ty, world)
-                .ok_or(CreateError::NotADrawingTool)?;
-            let index = build::last_index(&self.document, None, Family::Layer)?;
-            let node = moshionly_core::Node::new(data).with_index(index);
-            (node.id.clone(), vec![Edit::add(node)])
-        } else {
-            let artboard = artboard.ok_or(CreateError::NoArtboard)?;
-            let origin = self
-                .artboard_rect(artboard)
-                .ok_or(CreateError::NoArtboard)?
-                .min;
-            let data = self
-                .new_layer(ty, world.translate(-origin.to_vec2()))
-                .ok_or(CreateError::NotADrawingTool)?;
-            build::add_layer(&self.document, artboard, data)?
+    /// Adds a node of `ty` with its box at `world` on the canvas, in the place
+    /// `home` says. Returns its id.
+    fn add_node(&mut self, ty: NodeType, world: Rect, home: &Home) -> Result<NodeId, CreateError> {
+        let (id, edits) = match &home.parent {
+            None => {
+                let data = self
+                    .new_layer(ty, world)
+                    .ok_or(CreateError::NotADrawingTool)?;
+                let index = build::last_index(&self.document, None, Family::Layer)?;
+                let node = moshionly_core::Node::new(data).with_index(index);
+                (node.id.clone(), vec![Edit::add(node)])
+            }
+            Some(parent) => {
+                let data = self
+                    .new_layer(ty, home.local(world))
+                    .ok_or(CreateError::NotADrawingTool)?;
+                build::add_layer(&self.document, parent, data)?
+            }
         };
         self.apply(&format!("Add {}", type_label(ty).to_lowercase()), &edits)?;
         Ok(id)
@@ -176,9 +265,9 @@ impl Editor {
     pub fn create_at(&mut self, tool: Tool, world: Pos2) -> Result<NodeId, CreateError> {
         let ty = tool_type(tool).ok_or(CreateError::NotADrawingTool)?;
         if tool.is_line() {
-            let artboard = self.artboard_at(world);
+            let home = self.home_for(ty, world)?;
             let end = world + vec2(DEFAULT_LINE, 0.0);
-            let id = self.add_line(tool, world, end, artboard.as_ref())?;
+            let id = self.add_line(tool, world, end, home.parent.as_ref())?;
             self.selection.select(id.clone());
             return Ok(id);
         }
@@ -193,8 +282,8 @@ impl Editor {
         } else {
             Rect::from_min_size(world, Vec2::splat(side))
         };
-        let artboard = self.artboard_at(world);
-        let id = self.add_node(ty, rect, artboard.as_ref())?;
+        let home = self.home_for(ty, world)?;
+        let id = self.add_node(ty, rect, &home)?;
         self.selection.select(id.clone());
         Ok(id)
     }
@@ -211,16 +300,8 @@ impl Editor {
         zoom: f32,
     ) -> Result<CreateDrag, CreateError> {
         let ty = tool_type(tool).ok_or(CreateError::NotADrawingTool)?;
-        let artboard = self.artboard_at(world);
-        if ty != NodeType::Artboard && artboard.is_none() {
-            return Err(CreateError::NoArtboard);
-        }
-        let origin = match (&artboard, ty) {
-            (Some(artboard), t) if t != NodeType::Artboard => {
-                self.artboard_rect(artboard).map_or(Pos2::ZERO, |r| r.min)
-            }
-            _ => Pos2::ZERO,
-        };
+        let home = self.home_for(ty, world)?;
+        let artboard = home.scene.clone();
         let what = match tool {
             Tool::Line => "line".to_owned(),
             Tool::Arrow => "arrow".to_owned(),
@@ -229,9 +310,9 @@ impl Editor {
         self.begin_gesture(&format!("Add {what}"));
         let rect = Rect::from_min_size(world, Vec2::splat(1.0));
         let added = if tool.is_line() {
-            self.add_line(tool, world, world, artboard.as_ref())
+            self.add_line(tool, world, world, home.parent.as_ref())
         } else {
-            self.add_node(ty, rect, artboard.as_ref())
+            self.add_node(ty, rect, &home)
         };
         let id = match added {
             Ok(id) => id,
@@ -285,7 +366,7 @@ impl Editor {
         Ok(CreateDrag {
             id,
             start,
-            origin,
+            to_local: home.to_local,
             targets,
             text: ty == NodeType::Text,
             line: tool.is_line(),
@@ -327,7 +408,7 @@ impl Editor {
             end += snapped.offset;
             guides = snapped.guides;
         }
-        let rect = drawn_rect(drag.start, end, modifiers).translate(-drag.origin.to_vec2());
+        let rect = Home::local_in(&drag.to_local, drawn_rect(drag.start, end, modifiers));
         let mut patch = serde_json::Map::new();
         patch.insert("x".into(), tidy(f64::from(rect.min.x)).into());
         patch.insert("y".into(), tidy(f64::from(rect.min.y)).into());
@@ -969,5 +1050,221 @@ mod tests {
         assert_eq!((l.x, l.y), (499.0, 499.5));
         assert_eq!(editor.selection.ids(), ids.as_slice());
         let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// Draws a frame from `from` to `to` on the canvas and returns its id.
+    fn draw_frame(editor: &mut Editor, from: Pos2, to: Pos2) -> NodeId {
+        let drag = editor
+            .begin_create(Tool::Frame, from, Modifiers::NONE, 1.0)
+            .unwrap();
+        editor.drag_create(&drag, to, Modifiers::CTRL, 1.0).unwrap();
+        editor.end_create(&drag);
+        editor.selection.single().unwrap().clone()
+    }
+
+    #[test]
+    fn a_frame_is_drawn_straight_into_the_scene_when_no_frame_is_there() {
+        let mut editor = editor();
+        let id = draw_frame(&mut editor, pos2(550.0, 150.0), pos2(650.0, 250.0));
+        let node = editor.document().get(&id).unwrap();
+        assert_eq!(node.node_type(), NodeType::Frame);
+        assert_eq!(node.name(), "Frame 1");
+        assert_eq!(node.parent.as_ref().unwrap(), &NodeId::from("ab"));
+        // It shows on the white scene: a white frame there looks like nothing.
+        let fill = node.data.fill().and_then(|fill| fill.as_solid());
+        assert!(fill.is_some_and(|fill| fill != moshionly_core::Color::WHITE));
+        let l = layer(&editor, &id);
+        assert_eq!((l.x, l.y, l.width, l.height), (550.0, 150.0, 100.0, 100.0));
+        assert_eq!(editor.undo_label().as_deref(), Some("Undo Add frame"));
+        editor.undo().unwrap();
+        assert!(!editor.document().contains(&id), "one undo takes it away");
+    }
+
+    #[test]
+    fn a_frame_drawn_inside_a_frame_goes_into_it_at_any_depth() {
+        let mut editor = editor();
+        let outer = draw_frame(&mut editor, pos2(550.0, 450.0), pos2(950.0, 850.0));
+        let middle = draw_frame(&mut editor, pos2(600.0, 500.0), pos2(900.0, 800.0));
+        let inner = draw_frame(&mut editor, pos2(650.0, 560.0), pos2(750.0, 660.0));
+        let parent_of =
+            |editor: &Editor, id: &NodeId| editor.document().get(id).unwrap().parent.clone();
+        assert_eq!(parent_of(&editor, &outer), Some(NodeId::from("ab")));
+        assert_eq!(parent_of(&editor, &middle), Some(outer.clone()));
+        assert_eq!(parent_of(&editor, &inner), Some(middle.clone()));
+        // Each box is given in the one that holds it.
+        let l = layer(&editor, &middle);
+        assert_eq!((l.x, l.y, l.width, l.height), (50.0, 50.0, 300.0, 300.0));
+        let l = layer(&editor, &inner);
+        assert_eq!((l.x, l.y, l.width, l.height), (50.0, 60.0, 100.0, 100.0));
+        // On the canvas the innermost one is where it was drawn.
+        let at = editor.box_of(&inner).unwrap().bounds();
+        assert_eq!(
+            at,
+            Rect::from_min_max(pos2(650.0, 560.0), pos2(750.0, 660.0))
+        );
+        editor.document().validate().unwrap();
+    }
+
+    #[test]
+    fn a_frame_is_not_drawn_into_a_locked_frame() {
+        let mut editor = editor();
+        let outer = draw_frame(&mut editor, pos2(550.0, 450.0), pos2(950.0, 850.0));
+        editor
+            .apply(
+                "Lock",
+                &[moshionly_core::Edit::set(
+                    outer.clone(),
+                    "locked",
+                    serde_json::json!(true),
+                )],
+            )
+            .unwrap();
+        let drawn = draw_frame(&mut editor, pos2(600.0, 500.0), pos2(700.0, 600.0));
+        assert_eq!(
+            editor
+                .document()
+                .get(&drawn)
+                .unwrap()
+                .parent
+                .as_ref()
+                .unwrap(),
+            &NodeId::from("ab"),
+            "it goes into the scene instead"
+        );
+    }
+
+    #[test]
+    fn a_frame_off_every_scene_draws_nothing_and_says_where_frames_go() {
+        let mut editor = editor();
+        let before = editor.document().clone();
+        let error = editor
+            .begin_create(Tool::Frame, pos2(1050.0, 10.0), Modifiers::NONE, 1.0)
+            .unwrap_err();
+        assert_eq!(error, CreateError::FrameOutsideAScene);
+        assert!(error.to_string().contains("Frames go inside a scene"));
+        assert_eq!(editor.document().nodes().count(), before.nodes().count());
+        assert_eq!(editor.undo_label(), None, "no undo step was made");
+        // A click with the tool, which would place one, says the same.
+        assert_eq!(
+            editor
+                .create_at(Tool::Frame, pos2(1050.0, 10.0))
+                .unwrap_err(),
+            CreateError::FrameOutsideAScene
+        );
+    }
+
+    #[test]
+    fn the_scene_tool_always_draws_a_top_level_scene_even_over_a_frame() {
+        let mut editor = editor();
+        let frame = draw_frame(&mut editor, pos2(550.0, 450.0), pos2(950.0, 850.0));
+        let drag = editor
+            .begin_create(Tool::Artboard, pos2(700.0, 600.0), Modifiers::NONE, 1.0)
+            .unwrap();
+        editor
+            .drag_create(&drag, pos2(720.0, 620.0), Modifiers::CTRL, 1.0)
+            .unwrap();
+        editor.end_create(&drag);
+        let scene = editor.selection.single().unwrap().clone();
+        let node = editor.document().get(&scene).unwrap();
+        assert_eq!(node.node_type(), NodeType::Artboard);
+        assert_eq!(node.parent, None, "scenes never nest");
+        assert_ne!(scene, frame);
+    }
+    #[test]
+    fn shapes_text_and_lines_drawn_over_a_frame_go_into_it_where_the_pointer_was() {
+        let mut editor = editor();
+        let frame = draw_frame(&mut editor, pos2(550.0, 450.0), pos2(950.0, 850.0));
+        let parent_of =
+            |editor: &Editor, id: &NodeId| editor.document().get(id).unwrap().parent.clone();
+        for tool in [Tool::Rectangle, Tool::Ellipse, Tool::Star, Tool::Text] {
+            let id = editor.create_at(tool, pos2(600.0, 500.0)).unwrap();
+            assert_eq!(parent_of(&editor, &id), Some(frame.clone()), "{tool:?}");
+            let l = layer(&editor, &id);
+            assert_eq!(
+                (l.x, l.y),
+                (50.0, 50.0),
+                "{tool:?} is in the frame's coordinates"
+            );
+        }
+        // A drag, too: a rectangle from the pointer's corner to the other.
+        let drag = editor
+            .begin_create(Tool::Rectangle, pos2(650.0, 550.0), Modifiers::NONE, 1.0)
+            .unwrap();
+        editor
+            .drag_create(&drag, pos2(750.0, 650.0), Modifiers::CTRL, 1.0)
+            .unwrap();
+        editor.end_create(&drag);
+        let id = editor.selection.single().unwrap().clone();
+        assert_eq!(parent_of(&editor, &id), Some(frame.clone()));
+        let l = layer(&editor, &id);
+        assert_eq!((l.x, l.y, l.width, l.height), (100.0, 100.0, 100.0, 100.0));
+        // A line, by a click and by a drag, with its ends where they were drawn.
+        for tool in [Tool::Line, Tool::Arrow] {
+            let id = editor.create_at(tool, pos2(600.0, 500.0)).unwrap();
+            assert_eq!(parent_of(&editor, &id), Some(frame.clone()), "{tool:?}");
+            let ends = editor.line_ends(&id).unwrap();
+            assert_eq!(ends.start, pos2(600.0, 500.0), "{tool:?}");
+        }
+        let drag = editor
+            .begin_create(Tool::Line, pos2(700.0, 500.0), Modifiers::CTRL, 1.0)
+            .unwrap();
+        editor
+            .drag_create(&drag, pos2(800.0, 560.0), Modifiers::CTRL, 1.0)
+            .unwrap();
+        editor.end_create(&drag);
+        let id = editor.selection.single().unwrap().clone();
+        assert_eq!(parent_of(&editor, &id), Some(frame));
+        let ends = editor.line_ends(&id).unwrap();
+        assert_eq!(
+            (ends.start, ends.end),
+            (pos2(700.0, 500.0), pos2(800.0, 560.0))
+        );
+        editor.document().validate().unwrap();
+    }
+
+    #[test]
+    fn a_shape_drawn_inside_a_moved_and_turned_frame_lands_where_the_pointer_was() {
+        let mut editor = editor();
+        let frame = draw_frame(&mut editor, pos2(550.0, 450.0), pos2(950.0, 850.0));
+        editor
+            .apply(
+                "Turn",
+                &[moshionly_core::Edit::set(
+                    frame.clone(),
+                    "rotation",
+                    serde_json::json!(90),
+                )],
+            )
+            .unwrap();
+        let drag = editor
+            .begin_create(Tool::Rectangle, pos2(700.0, 600.0), Modifiers::NONE, 1.0)
+            .unwrap();
+        editor
+            .drag_create(&drag, pos2(740.0, 640.0), Modifiers::CTRL, 1.0)
+            .unwrap();
+        editor.end_create(&drag);
+        let id = editor.selection.single().unwrap().clone();
+        assert_eq!(
+            editor.document().get(&id).unwrap().parent.as_ref(),
+            Some(&frame)
+        );
+        let at = editor.box_of(&id).unwrap().bounds();
+        assert!(
+            (at.min.x - 700.0).abs() < 0.01 && (at.min.y - 600.0).abs() < 0.01,
+            "{at:?}"
+        );
+        assert!((at.width() - 40.0).abs() < 0.01, "{at:?}");
+    }
+
+    #[test]
+    fn a_shape_drawn_beside_a_frame_still_goes_into_the_scene() {
+        let mut editor = editor();
+        let frame = draw_frame(&mut editor, pos2(550.0, 450.0), pos2(650.0, 550.0));
+        let id = editor
+            .create_at(Tool::Rectangle, pos2(800.0, 700.0))
+            .unwrap();
+        let parent = editor.document().get(&id).unwrap().parent.clone();
+        assert_eq!(parent, Some(NodeId::from("ab")));
+        assert_ne!(parent, Some(frame));
     }
 }

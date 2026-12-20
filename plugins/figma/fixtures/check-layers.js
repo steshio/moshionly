@@ -8,7 +8,7 @@
 
 const fields = require('./core-fields.json');
 
-const LAYER_HOLDERS = new Set(['artboard', 'group', 'mask_group']);
+const LAYER_HOLDERS = new Set(['artboard', 'frame', 'group', 'mask_group']);
 
 const ENUMS = {
   blend_mode: [

@@ -161,7 +161,7 @@ fn quoted_name(node: &Node) -> String {
 
 /// What deleting `ids` does to the instances of the main components that
 /// go with them (listed, or inside a listed layer): those instances are
-/// detached into plain groups. Returns the message that says so, such as
+/// detached into groups or frames. Returns the message that says so, such as
 /// "Detached 3 instances of Card", or `None` when no instance is left
 /// without its main.
 pub fn detach_message(document: &Document, ids: &[NodeId]) -> Option<String> {

@@ -61,6 +61,50 @@ impl Editor {
             .cloned()
     }
 
+    /// The frame a frame drawn at `world` goes into: the one nested deepest
+    /// of the frames in `scene` whose box, where it rests, holds the point
+    /// (the frontmost of two at the same depth). `None` when no frame is
+    /// there, and the new frame goes straight into the scene.
+    ///
+    /// A frame that is hidden or locked, or inside something that is, is not
+    /// offered, and neither is one whose box is cut off at that spot by a
+    /// clipping frame or group around it: the point must be inside every
+    /// box that clips it.
+    pub fn frame_at(&self, scene: &NodeId, world: Pos2) -> Option<NodeId> {
+        let local = world - self.artboard_rect(scene)?.min;
+        let point = Point::new(f64::from(local.x), f64::from(local.y));
+        let holds = |id: &NodeId| -> bool {
+            let (Some(layer), Some(transform)) = (
+                self.document.get(id).and_then(|node| node.layer()),
+                self.document.world_transform(id),
+            ) else {
+                return false;
+            };
+            transform.invert().is_some_and(|back| {
+                let inside = back.apply(point);
+                (0.0..=layer.width).contains(&inside.x) && (0.0..=layer.height).contains(&inside.y)
+            })
+        };
+        let mut found: Option<(usize, NodeId)> = None;
+        for (depth, node) in self.document.walk(scene, Family::Layer) {
+            if node.node_type() != NodeType::Frame
+                || !selection::is_pickable(&self.document, &node.id)
+                || !holds(&node.id)
+            {
+                continue;
+            }
+            let cut_off = self.document.ancestors(&node.id).any(|above| {
+                above.node_type() != NodeType::Artboard
+                    && above.data.clips() == Some(true)
+                    && !holds(&above.id)
+            });
+            if !cut_off && found.as_ref().is_none_or(|(deepest, _)| depth >= *deepest) {
+                found = Some((depth, node.id.clone()));
+            }
+        }
+        found.map(|(_, id)| id)
+    }
+
     /// The artboard under a point, or when the point is off every artboard,
     /// the one nearest to it.
     pub fn artboard_near(&self, world: Pos2) -> Option<NodeId> {
@@ -324,6 +368,43 @@ pub(crate) mod tests {
 
     fn id(text: &str) -> NodeId {
         NodeId::from(text)
+    }
+
+    #[test]
+    fn the_frame_under_a_point_is_the_deepest_one_that_is_not_cut_off() {
+        let document = io::parse(
+            r##"{"format":"moshionly","version":6,"name":"Test","nodes":[
+            {"id":"ab","parent":null,"index":"a0","type":"artboard","width":1000,"height":1000},
+            {"id":"a","parent":"ab","index":"a0","type":"frame","x":0,"y":0,"width":100,"height":100},
+            {"id":"b","parent":"a","index":"a0","type":"frame","x":50,"y":50,"width":100,"height":100},
+            {"id":"loose","parent":"ab","index":"a1","type":"frame","x":300,"y":0,"width":100,"height":100,"clip":false},
+            {"id":"c","parent":"loose","index":"a0","type":"frame","x":80,"y":0,"width":100,"height":100}
+            ]}"##,
+        )
+        .unwrap();
+        let session = SessionHandle::new(Session::new(document));
+        let editor = Editor::new(
+            session,
+            Renderer::new(FontLibrary::bundled(), AssetLoader::default()),
+        );
+        let scene = id("ab");
+        assert_eq!(editor.frame_at(&scene, pos2(20.0, 20.0)), Some(id("a")));
+        assert_eq!(
+            editor.frame_at(&scene, pos2(75.0, 75.0)),
+            Some(id("b")),
+            "the one nested deeper wins"
+        );
+        assert_eq!(
+            editor.frame_at(&scene, pos2(130.0, 130.0)),
+            None,
+            "b reaches there but a, which clips it, does not"
+        );
+        assert_eq!(editor.frame_at(&scene, pos2(500.0, 500.0)), None);
+        assert_eq!(
+            editor.frame_at(&scene, pos2(420.0, 50.0)),
+            Some(id("c")),
+            "past the edge of a frame that does not clip"
+        );
     }
 
     #[test]

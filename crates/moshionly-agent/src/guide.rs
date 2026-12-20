@@ -19,10 +19,19 @@ and change it only through the tools. Every apply_edits call is one step the per
 # How a file is built
 - A file holds artboards: frames on the canvas, each with a size and a timeline whose length \
 is its duration in milliseconds.
-- Layers are what is drawn: group, mask_group, rect, ellipse, star, path, text, image, \
-component, instance, video. A layer's x and y are its top-left corner inside its parent (artboard or \
-group); rotation and scale turn and size it around its centre. Later siblings are drawn in front \
-of earlier ones.
+- Layers are what is drawn: frame, group, mask_group, rect, ellipse, star, path, text, image, \
+component, instance, video. A layer's x and y are its top-left corner inside its parent (artboard, \
+frame or group); rotation and scale turn and size it around its centre. Later siblings are drawn in \
+front of earlier ones. The person calls an artboard a scene.
+- A frame is a box inside an artboard or another frame, nested to any depth: a card, a screen, a \
+panel. It has a fixed width and height, its own fill, stroke and corner_radius, and it clips what \
+is inside it to its box and rounded corners unless \"clip\" is false. Make one with add \
+{\"type\":\"frame\",\"x\":40,\"y\":40,\"width\":300,\"height\":200,\"fill\":\"#FFFFFF\",\"corner_radius\":24} \
+with \"parent\" the artboard or frame it goes in, and put layers in it with \"parent\" (or move \
+them in); animate it like any layer: its layers go with it. A group is plain: it only keeps layers together to move, scale or fade them as one, \
+and has no look of its own (no fill, stroke, rounded corners or clipping), but it does have a \
+box: give it x, y, width and height, as its rotation and scale pivot on the middle of that box. \
+Use a frame, not a group, for anything that looks like a box.
 - A mask_group shows its layers only where its first child (the one drawn furthest back, \
 lowest index) is opaque; that child is the mask and is not drawn itself. For a reveal, add a \
 move to the mask layer, not to the group: the window slides across layers that stay where they \
@@ -35,7 +44,8 @@ make_component (a group, or layers to wrap) and place copies with add \
 time_offset plays the component's animations that many milliseconds later: give each copy a \
 little more to stagger them. Animate a layer inside the component to animate every copy; \
 animate the instance itself (move, fade_in and so on) for that copy alone. detach turns an \
-instance into a plain group to change one copy on its own. Resizing a component resizes the \
+instance into a group (a frame, when the component has a fill, stroke, round corners or \
+clipping) to change one copy on its own. Resizing a component resizes the \
 instances that were its size with it.
 - To line layers up, use align and distribute instead of working out x and y: align puts the \
 layers \"ids\" on their left, horizontal_center, right, top, vertical_center or bottom edge \
@@ -299,6 +309,9 @@ mod tests {
             "time_offset",
             "once per layer",
             "detach",
+            // A group has no look of its own, but it does have a box.
+            "no look of its own",
+            "does have a box",
             "use align and distribute",
             "horizontal_center",
             "import_media",

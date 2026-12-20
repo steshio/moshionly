@@ -9,7 +9,7 @@ The reference tables in the middle of this document are generated from the code 
 ```json
 {
   "format": "moshionly",
-  "version": 5,
+  "version": 6,
   "name": "Launch teaser",
   "nodes": [
     { "id": "ab12", "parent": null, "index": "a0", "type": "artboard", "name": "Scene 1",
@@ -25,7 +25,7 @@ The reference tables in the middle of this document are generated from the code 
 | Field | Value | Meaning |
 |---|---|---|
 | `format` | `"moshionly"` | Says what the file is. Anything else is refused as "not a Moshionly project". |
-| `version` | whole number | The version of the format. This document describes version 5, which added repeating actions (`repeat`, `alternate` and `repeat_gap` on animations) and scene guides (`guides` on artboards); version 4 added the `glow`, `noise` and `directional_blur` effects and their animations, version 3 video and sound (`video` and `audio`), and version 2 components (`component` and `instance`). Older files are read as they are. |
+| `version` | whole number | The version of the format. This document describes version 6, which added the `frame` layer (older files that have groups used as frames get frames in their place when opened, see [Frames](#frames)); version 5 added repeating actions (`repeat`, `alternate` and `repeat_gap` on animations) and scene guides (`guides` on artboards); version 4 added the `glow`, `noise` and `directional_blur` effects and their animations, version 3 video and sound (`video` and `audio`), and version 2 components (`component` and `instance`). Older files are read as they are. |
 | `name` | string | The name of the project. May be left out. |
 | `nodes` | list of nodes | Everything in the project, as a flat list. |
 
@@ -44,7 +44,7 @@ Every node has these four fields:
 | Field | Value | Meaning |
 |---|---|---|
 | `id` | string | Unique in the file. 1 to 64 characters from `A-Z`, `a-z`, `0-9`, `_` and `-`. Moshionly generates 12 random characters. |
-| `parent` | id or `null` | The node this one is inside. `null` (or left out) for an artboard, which is a root. |
+| `parent` | id or `null` | The node this one is inside. `null` (or left out) for an artboard, which is a root. (An artboard is what the app calls a **scene**.) |
 | `index` | string | Orders the node among its siblings. See below. |
 | `type` | string | One of the layer or animation types in the reference. |
 
@@ -57,7 +57,7 @@ The nodes form trees through `parent`:
 | A node of type | Sits inside |
 |---|---|
 | `artboard` | nothing: `parent` is `null` |
-| any other layer | an `artboard`, a `group`, a `mask_group` or a `component` |
+| any other layer | an `artboard`, a `frame`, a `group`, a `mask_group` or a `component` |
 | any animation | the `artboard` whose timeline it is on, or an `animation_group` in that artboard |
 
 An animation does not sit inside the layer it changes. It is listed in the timeline of the artboard and names its layer in `target` (an `audio` item and an `animation_group` change no layer and have no target). The target must be a layer in the same artboard (for a `fill` animation it may be the artboard itself). Removing a layer removes the layers inside it and every animation that targets any of them.
@@ -117,7 +117,7 @@ When a file is loaded, a group of siblings whose indices are not valid or not al
 
 #### `artboard`
 
-A root frame with a size, a background and its own timeline. Everything else lives inside one.
+A scene: a root with a size, a background and its own timeline. Everything else lives inside one.
 
 | Field | Value | Default | Meaning |
 |---|---|---|---|
@@ -125,9 +125,20 @@ A root frame with a size, a background and its own timeline. Everything else liv
 | `fill` | [paint](#paint) | none | Background. Default: none, a transparent artboard. |
 | `guides` | list of [guide](#guide) | `[]` | Guide lines to line things up with in the editor: layers snap to them while they are moved, resized or drawn. They are measured from the artboard's top-left corner, so they move with it, and they are never drawn into pictures, videos or exports. At most 200. |
 
+#### `frame`
+
+A box inside a scene or another frame, nesting to any depth, with its own fill, stroke and rounded corners; clips the layers inside it to its box unless switched off.
+
+| Field | Value | Default | Meaning |
+|---|---|---|---|
+| `fill` | [paint](#paint) | none | Background drawn behind the children. |
+| `stroke` | [stroke](#stroke) | none | Outline of the box, drawn over the children. |
+| `corner_radius` | [corner_radius](#corner_radius) | `0` | Rounding of the box corners in pixels. |
+| `clip` | boolean | `true` | Whether children are cut off at the (rounded) box. |
+
 #### `group`
 
-A box that holds other layers and moves them together; can clip them and have its own fill, stroke and rounded corners.
+A plain box that holds other layers and moves them together. For a box with its own fill, stroke, rounded corners or clipping, use a frame.
 
 | Field | Value | Default | Meaning |
 |---|---|---|---|
@@ -334,7 +345,7 @@ Changes the paint and width of a layer's stroke.
 
 #### `corner_radius`
 
-Changes the corner rounding of a rect, group or image.
+Changes the corner rounding of a rect, frame, group or image.
 
 | Field | Value | Default | Meaning |
 |---|---|---|---|
@@ -613,9 +624,9 @@ A folder that organises animations on the timeline; it does not change playback.
 | `scale` | every layer except `artboard` |
 | `opacity` | every layer except `artboard` |
 | `resize` | every layer except `artboard` |
-| `fill` | `artboard`, `group`, `rect`, `ellipse`, `star`, `path`, `text`, `component` |
-| `stroke` | `group`, `rect`, `ellipse`, `star`, `path`, `text`, `image`, `component`, `video` |
-| `corner_radius` | `group`, `rect`, `image`, `component`, `video` |
+| `fill` | `artboard`, `frame`, `group`, `rect`, `ellipse`, `star`, `path`, `text`, `component` |
+| `stroke` | `frame`, `group`, `rect`, `ellipse`, `star`, `path`, `text`, `image`, `component`, `video` |
+| `corner_radius` | `frame`, `group`, `rect`, `image`, `component`, `video` |
 | `blur` | every layer except `artboard` |
 | `shadow` | every layer except `artboard` |
 | `glow` | every layer except `artboard` |
@@ -1290,9 +1301,27 @@ Without `alternate` the same action reads 25, 0, 25, 0, 25, 100, 100: it starts 
 
 An artboard's `duration` is the length of its timeline. Animations, videos and sound may end after it; export stops at the duration. A frame can be asked for at any time, also past the end.
 
+## Frames
+
+An `artboard` is the one top-level frame of a design, and the app calls it a **scene**: it owns a timeline, a duration and an export, it shows its name on the canvas, and scenes never nest. A `frame` is the frame that goes inside: in an artboard, or in another frame, to any depth.
+
+```json
+{ "id": "ab12", "parent": null,   "index": "a0", "type": "artboard", "name": "Screen", "width": 400, "height": 300 },
+{ "id": "cd34", "parent": "ab12", "index": "a0", "type": "frame", "name": "Card",
+  "x": 20, "y": 20, "width": 360, "height": 200, "fill": "#FFFFFF", "corner_radius": 16 },
+{ "id": "ef56", "parent": "cd34", "index": "a0", "type": "frame", "name": "Button",
+  "x": 20, "y": 120, "width": 160, "height": 48, "fill": "#0D99FF", "corner_radius": 8, "clip": false }
+```
+
+- A frame has a fixed box, its own `fill`, `stroke` and `corner_radius`, and `clip`, which says whether the layers inside it are cut off at its box. **A frame clips unless it says `"clip": false`**, as a frame in Figma does with Clip content on. A frame draws no name on the canvas, and every animation that works on a group works on a frame.
+- A `group` is plain: a box that holds layers and moves them together. A group can still carry `fill`, `stroke`, `corner_radius` and `clip`, and they are read and drawn as they always were, but a frame is the type for a box with a look.
+- A frame can be a component's content, can be made a component itself, and can be turned into a plain group; a node whose `type` changes between `frame`, `group` and `component` keeps its clipping.
+
+**Older files.** Before version 6 a frame was a group. When a file of version 5 or older is opened, every `group` that has `clip: true`, or a `fill`, a `stroke` or a `corner_radius` that is not 0, becomes a `frame` (with `"clip": false` written for one that did not clip); other groups, mask groups and components are left as they are. A frame is drawn exactly like such a group was, so nothing looks different, and every animation, parent and `source_id` stays as it was. The file is saved as version 6.
+
 ## Components
 
-A `component` is a main component: a box of layers that can be shown again elsewhere, like a group that is reused. It sits in an artboard or a group like any other layer and is drawn there exactly like a `group` with the same fields. An `instance` shows a copy of it:
+A `component` is a main component: a box of layers that can be shown again elsewhere, like a group that is reused. It sits in an artboard, a frame or a group like any other layer and is drawn there exactly like a `group` with the same fields. An `instance` shows a copy of it:
 
 ```json
 { "id": "btn", "parent": "ab12", "index": "a0", "type": "component", "name": "Button",
@@ -1313,7 +1342,7 @@ What an instance shows at a moment is what the component's own type draws (its f
 
 The rules: an instance's `component` must name a `component` layer; a component cannot be inside another component; and no component may show itself, by holding an instance of itself or of a component that shows it. Instances of other components inside a component are fine. Removing a component that instances still show is refused; the editor and the agents' `remove` first *detach* those instances, replacing each with a `group` that looks the same, with copies of the component's layers and of their animations (except that a group from an instance resized out of proportion keeps stroke widths and font sizes, and one from an instance with a negative `time_offset` squeezes the animations under way at 0 ms into what is left of them; the agents' tools warn when that happens). A `group` and a `component` have the same fields, so an update can turn one into the other by setting `type`.
 
-Version 2 of the format added `component` and `instance`, version 3 added `video` and `audio`, version 4 the effects `glow`, `noise` and `directional_blur`, and version 5 added repeating actions and scene guides. An older file is read as it is and saved as the current version.
+Version 2 of the format added `component` and `instance`, version 3 added `video` and `audio`, version 4 the effects `glow`, `noise` and `directional_blur`, version 5 added repeating actions and scene guides, and version 6 added `frame`. An older file is read as it is and saved as the current version, except that its groups that are really frames become frames (see [Frames](#frames)).
 
 ## Lines and arrowheads
 
@@ -1418,7 +1447,8 @@ A plugin that sends a design to Moshionly sends a list of layer nodes in the for
 - `index` may be left out. Siblings then keep the order of the list.
 - `parent` names another node of the list, or is left out for a top-level layer.
 - Only layers are accepted, no animations, and no `video`: video and sound always refer to files on the computer, which a design sent from elsewhere may not do.
-- A top-level `artboard` becomes an artboard, or, when the design is placed inside an existing artboard, a group that clips and keeps the artboard's size and fill.
+- A top-level `artboard` becomes an artboard (a scene), or, when the design is placed inside an existing artboard or frame, a `frame` that keeps the artboard's size and fill and clips what is inside it. Frames inside it stay frames, to any depth.
+- A top-level `frame` (a frame that was nested in the tool it comes from and was sent on its own) becomes an artboard when an artboard can stand for it, that is, when it has no stroke, rounded corners, turn, scale, opacity, blend mode or effects, and otherwise an artboard is made around it. An artboard inside another node of the list is refused: send inner frames as `frame`.
 
 Set `source_id` on every layer to something that identifies it in the tool it comes from, for example `figma:<file key>:<node id>`. When the same design is sent again, Moshionly pairs the old layers with the new ones by `source_id` and moves each layer's animations over to its new version. Layers that share a `source_id` (copies of one component, say) are paired in order: the first old one with the first new one, and so on. Animations of layers that no longer exist are removed, and so are animations of a type that does not work on what a layer has become. A scene that is replaced keeps its place on the canvas, the length of its timeline and its [guides](#guides).
 
@@ -1433,11 +1463,11 @@ This is `crates/moshionly-core/examples/demo.moshi`: a card that fades and slide
 ```json
 {
   "format": "moshionly",
-  "version": 5,
+  "version": 6,
   "name": "Launch day",
   "nodes": [
     {"id":"scene","parent":null,"index":"a0","type":"artboard","name":"Launch day","width":1080,"height":1080,"fill":"#F2F3F5"},
-    {"id":"card","parent":"scene","index":"a0","type":"group","name":"Card","x":240,"y":340,"width":600,"height":400,"shadow":{"color":"#0000002E","y":24,"blur":64},"fill":"#FFFFFF","corner_radius":32,"clip":true},
+    {"id":"card","parent":"scene","index":"a0","type":"frame","name":"Card","x":240,"y":340,"width":600,"height":400,"shadow":{"color":"#0000002E","y":24,"blur":64},"fill":"#FFFFFF","corner_radius":32},
     {"id":"accent","parent":"card","index":"a0","type":"rect","name":"Accent","width":600,"height":12,"fill":{"type":"linear_gradient","start":[0,0.5],"end":[1,0.5],"stops":[{"offset":0,"color":"#0D99FF"},{"offset":1,"color":"#7B61FF"}]}},
     {"id":"title","parent":"card","index":"a1","type":"text","name":"Title","x":48,"y":72,"fill":"#111111","content":"Launch day","font":{"weight":700},"font_size":64},
     {"id":"raised","parent":"card","index":"a2","type":"text","name":"Raised","x":48,"y":196,"fill":"#0D99FF","content":"$12,480 raised","font_size":40},
@@ -1456,7 +1486,7 @@ This is `crates/moshionly-core/examples/demo.moshi`: a card that fades and slide
 The layers:
 
 - `scene` is the artboard, 1080 by 1080. Its `duration` is not written because it is the default, 4000.
-- `card` is a group used as a frame: it has a fill, rounded corners and a shadow, and it clips its children.
+- `card` is a frame: it has a fill, rounded corners and a shadow, and it clips its children (a frame clips unless it says `"clip": false`).
 - `accent`, `title`, `raised` and `dot` are inside the card, so their `x` and `y` are measured from the card's top-left corner. The two texts have no `width` or `height` that matter: their `auto_size` is the default, `width_and_height`, so their boxes follow their text.
 
 The animations, all in the timeline of `scene`:

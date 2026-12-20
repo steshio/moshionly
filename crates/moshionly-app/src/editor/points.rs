@@ -1652,15 +1652,18 @@ mod tests {
 
     #[test]
     fn opening_a_version_five_file_with_a_path_still_works() {
-        // The format has not changed: a path written by the pen opens and
-        // edits as it always did.
+        // A path written by the pen in a version 5 file opens and edits as
+        // it always did, and is saved as the current version.
         let mut editor = editor();
         editing(&mut editor, "tri");
         editor
             .click_points(pos2(150.0, 150.0), Modifiers::NONE, 1.0)
             .unwrap();
         let json = io::to_string(editor.document());
-        assert!(json.contains("\"version\": 5"), "{json}");
+        assert!(
+            json.contains(&format!("\"version\": {}", io::VERSION)),
+            "{json}"
+        );
         assert!(io::parse(&json).is_ok());
     }
 }

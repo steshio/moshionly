@@ -190,7 +190,7 @@ fn example(ty: NodeType) -> Value {
             operation.insert("parent".into(), json!("ARTBOARD_ID"));
         }
         _ if ty.family() == Family::Layer => {
-            operation.insert("parent".into(), json!("ARTBOARD_OR_GROUP_ID"));
+            operation.insert("parent".into(), json!("ARTBOARD_OR_FRAME_ID"));
         }
         // An animation goes on the timeline of its target's artboard.
         _ => {}
@@ -311,7 +311,7 @@ mod tests {
         assert!(!text.contains("\nfont — "), "{text}");
         assert!(!text.contains("Works on these layer types"));
         assert!(text.contains(
-            "{\"op\":\"add\",\"parent\":\"ARTBOARD_OR_GROUP_ID\",\"node\":{\"type\":\"rect\",\"fill\":\"#D9D9D9\"}}"
+            "{\"op\":\"add\",\"parent\":\"ARTBOARD_OR_FRAME_ID\",\"node\":{\"type\":\"rect\",\"fill\":\"#D9D9D9\"}}"
         ), "{text}");
     }
 
@@ -332,7 +332,9 @@ mod tests {
             json!({ "type": "corner_radius" }),
         );
         assert!(
-            text.contains("\nWorks on these layer types: group, rect, image, component, video.\n"),
+            text.contains(
+                "\nWorks on these layer types: frame, group, rect, image, component, video.\n"
+            ),
             "{text}"
         );
     }
@@ -441,7 +443,7 @@ mod tests {
             "{error}"
         );
         assert!(
-            error.contains("The node types are: artboard, group,"),
+            error.contains("The node types are: artboard, frame, group,"),
             "{error}"
         );
         assert!(

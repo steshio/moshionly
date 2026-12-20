@@ -160,6 +160,11 @@ impl<'a> Converter<'a> {
             NodeData::Group(group) => {
                 self.add_group(node, group.clip, comp, parent_index, offset)?;
             }
+            // A frame is drawn as a group that clips unless it is switched
+            // off, and frames in frames clip one inside the other.
+            NodeData::Frame(frame) => {
+                self.add_group(node, frame.clip, comp, parent_index, offset)?;
+            }
             // A component is drawn where it is like a group.
             NodeData::Component(component) => {
                 self.add_group(node, component.clip, comp, parent_index, offset)?;
@@ -330,6 +335,7 @@ impl<'a> Converter<'a> {
         let timeline = self.timeline;
         Some(match &node.data {
             NodeData::Rect(_)
+            | NodeData::Frame(_)
             | NodeData::Group(_)
             | NodeData::Component(_)
             | NodeData::Image(_) => {

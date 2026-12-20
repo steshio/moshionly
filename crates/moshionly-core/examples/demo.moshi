@@ -1,10 +1,10 @@
 {
   "format": "moshionly",
-  "version": 5,
+  "version": 6,
   "name": "Launch day",
   "nodes": [
     {"id":"scene","parent":null,"index":"a0","type":"artboard","name":"Launch day","width":1080,"height":1080,"fill":"#F2F3F5"},
-    {"id":"card","parent":"scene","index":"a0","type":"group","name":"Card","x":240,"y":340,"width":600,"height":400,"shadow":{"color":"#0000002E","y":24,"blur":64},"fill":"#FFFFFF","corner_radius":32,"clip":true},
+    {"id":"card","parent":"scene","index":"a0","type":"frame","name":"Card","x":240,"y":340,"width":600,"height":400,"shadow":{"color":"#0000002E","y":24,"blur":64},"fill":"#FFFFFF","corner_radius":32},
     {"id":"accent","parent":"card","index":"a0","type":"rect","name":"Accent","width":600,"height":12,"fill":{"type":"linear_gradient","start":[0,0.5],"end":[1,0.5],"stops":[{"offset":0,"color":"#0D99FF"},{"offset":1,"color":"#7B61FF"}]}},
     {"id":"title","parent":"card","index":"a1","type":"text","name":"Title","x":48,"y":72,"fill":"#111111","content":"Launch day","font":{"weight":700},"font_size":64},
     {"id":"raised","parent":"card","index":"a2","type":"text","name":"Raised","x":48,"y":196,"fill":"#0D99FF","content":"$12,480 raised","font_size":40},

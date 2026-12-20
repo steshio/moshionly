@@ -762,6 +762,110 @@ fn edits_are_seen_by_the_other_tools_and_by_subscribers() {
     assert_eq!(node["node"]["x"], 10);
 }
 
+#[test]
+fn frames_nest_to_any_depth_as_the_guide_shows() {
+    let tools = demo_tools();
+    let screen = guide_example("Make one with add ");
+    assert_eq!(screen["type"], "frame", "{screen}");
+    let result = apply(
+        &tools,
+        json!([
+            { "op": "add", "temp_id": "outer", "parent": "scene", "node": screen },
+            { "op": "add", "temp_id": "inner", "parent": "outer",
+              "node": { "type": "frame", "name": "Card", "x": 20, "y": 20, "width": 200,
+                        "height": 120, "fill": "#F2F3F5" } },
+            { "op": "add", "temp_id": "innermost", "parent": "inner",
+              "node": { "type": "frame", "width": 80, "height": 40 } },
+            { "op": "add", "temp_id": "bead", "parent": "innermost",
+              "node": { "type": "ellipse", "width": 30, "height": 30 } }
+        ]),
+    );
+    assert_eq!(result["applied"], 4, "{result}");
+    let (outer, inner, innermost, bead) = (
+        created_id(&result, "outer"),
+        created_id(&result, "inner"),
+        created_id(&result, "innermost"),
+        created_id(&result, "bead"),
+    );
+    // Read back: each is a frame, in the one before it, clipping by default.
+    for (id, parent) in [(&inner, &outer), (&innermost, &inner), (&bead, &innermost)] {
+        let node = call(&tools, "get_node", json!({ "id": id }));
+        assert_eq!(node["node"]["parent"], parent.as_str(), "{node}");
+    }
+    let node = call(&tools, "get_node", json!({ "id": outer }));
+    assert_eq!(node["node"]["type"], "frame");
+    assert_eq!(node["node"]["corner_radius"], 24);
+    assert_eq!(node["node"]["fill"], "#FFFFFF");
+    assert_eq!(field(&tools, &outer, "clip"), json!(true));
+    let nested = call(
+        &tools,
+        "query_nodes",
+        json!({ "ids": [outer], "fields": ["name"], "depth": 3 }),
+    );
+    assert_eq!(nested["nodes"][0]["type"], "frame", "{nested}");
+    assert_eq!(
+        nested["nodes"][0]["children"][0]["type"], "frame",
+        "{nested}"
+    );
+    assert_eq!(
+        nested["nodes"][0]["children"][0]["children"][0]["type"], "frame",
+        "{nested}"
+    );
+    // A frame can be told not to clip, and moved into another frame.
+    apply(
+        &tools,
+        json!([
+            { "op": "update", "id": inner, "set": { "clip": false } },
+            { "op": "move", "id": "badge", "parent": outer }
+        ]),
+    );
+    assert_eq!(field(&tools, &inner, "clip"), json!(false));
+    assert_eq!(
+        document(&tools).get(&NodeId::from("badge")).unwrap().parent,
+        Some(NodeId::from(outer.as_str()))
+    );
+}
+
+#[test]
+fn a_scene_cannot_go_in_a_frame_and_the_refusal_points_at_frames() {
+    let tools = demo_tools();
+    let error = refused(
+        &tools,
+        json!([{ "op": "add", "parent": "card",
+                 "node": { "type": "artboard", "width": 100, "height": 100 } }]),
+    );
+    let message = error["message"].as_str().unwrap();
+    assert!(message.contains("add a \"frame\""), "{message}");
+    // A frame cannot be a top-level layer next to the scenes either.
+    let error = refused(
+        &tools,
+        json!([{ "op": "add", "node": { "type": "frame", "width": 100, "height": 100 } }]),
+    );
+    assert_eq!(error["field"], "parent");
+}
+
+#[test]
+fn a_frame_is_cloned_with_what_is_inside_it_and_made_a_component_in_place() {
+    let tools = demo_tools();
+    // The demo's card is a frame, written as a clipped group in the file.
+    let result = apply(
+        &tools,
+        json!([{ "op": "clone", "id": "card", "temp_id": "copy" }]),
+    );
+    let copy = created_id(&result, "copy");
+    assert_eq!(field(&tools, &copy, "type"), json!("frame"));
+    assert_eq!(layer_ids(&tools, &copy).len(), 3);
+    let result = apply(
+        &tools,
+        json!([{ "op": "make_component", "id": "card", "temp_id": "main" }]),
+    );
+    assert_eq!(result["applied"], 1, "{result}");
+    assert_eq!(field(&tools, "card", "type"), json!("component"));
+    // The look it had comes along: the clipping and the rounded corners.
+    assert_eq!(field(&tools, "card", "clip"), json!(true));
+    assert_eq!(field(&tools, "card", "corner_radius"), json!(32));
+}
+
 fn layer_ids(tools: &Tools, parent: &str) -> Vec<String> {
     document(tools)
         .children(&NodeId::from(parent), moshionly_core::Family::Layer)

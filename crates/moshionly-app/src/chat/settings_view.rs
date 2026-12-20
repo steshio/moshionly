@@ -18,7 +18,7 @@ use moshionly_ai::{ApiKey, ProviderKind, ProviderStatus, ReadyState, known_provi
 use super::controller::{Controller, KeyNote};
 use crate::theme::{Theme, Tone, icons};
 use crate::widgets::{
-    ButtonKind, Dropdown, ModalFrame, TextButton, TextField, modal_footer, paint, tooltip,
+    ButtonKind, Dropdown, ModalFrame, TextButton, TextField, modal_footer, paint, switch, tooltip,
 };
 
 /// The width of the settings dialog.
@@ -599,41 +599,6 @@ fn tag(ui: &Ui, left_center: egui::Pos2, text: &str, tone: Tone) -> Rect {
     ui.painter().rect_filled(rect, theme.radius.xs, colors.soft);
     paint::galley_in(ui.painter(), rect, Align2::CENTER_CENTER, galley);
     rect
-}
-
-/// An on and off switch. Returns true when it was flipped.
-fn switch(ui: &mut Ui, rect: Rect, on: &mut bool, name: &str) -> bool {
-    let theme = Theme::of(ui);
-    let c = &theme.color;
-    let response = ui.interact(
-        rect.expand(4.0),
-        ui.make_persistent_id(("switch", name)),
-        Sense::click(),
-    );
-    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, true, *on, name));
-    let flipped = response.clicked();
-    if flipped {
-        *on = !*on;
-    }
-    // On is a solid grey; the accent is not for state.
-    let track = if *on {
-        c.tone(Tone::Neutral).solid
-    } else {
-        c.border_strong
-    };
-    ui.painter().rect_filled(rect, rect.height() / 2.0, track);
-    let knob_x = if *on {
-        rect.right() - rect.height() / 2.0
-    } else {
-        rect.left() + rect.height() / 2.0
-    };
-    ui.painter().circle_filled(
-        pos2(knob_x, rect.center().y),
-        rect.height() / 2.0 - 2.0,
-        Color32::WHITE,
-    );
-    tooltip(response, name, None);
-    flipped
 }
 
 /// The colour of a provider's status dot.

@@ -1,6 +1,6 @@
 //! The commands about components: making one from the selection, placing
 //! instances of it, going from an instance to its main, and detaching an
-//! instance into a plain group.
+//! instance into a group or a frame.
 
 use egui::Pos2;
 use moshionly_core::build;
@@ -103,7 +103,7 @@ impl Shell {
         }
     }
 
-    /// Turns the selected instances into plain groups that look the same,
+    /// Turns the selected instances into groups or frames that look the same,
     /// and selects the groups.
     fn detach_instances(&mut self) {
         let instances = instances_in(self.editor.document(), self.editor.selection.ids());

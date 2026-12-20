@@ -561,8 +561,13 @@ fn clicking_another_layer_comes_out_and_selects_it() {
 
 #[test]
 fn a_project_saved_before_this_still_opens_with_its_paths_editable() {
-    // The file format is the same: a version 5 file with a path in it.
+    // A version 5 file with a path in it still opens, and is saved as the
+    // current version with the path as it was.
     let document = io::parse(PROJECT).expect("opens");
     assert!(document.get(&id("wave")).is_some());
-    assert_eq!(io::VERSION, 5);
+    assert!(PROJECT.contains("\"version\":5"));
+    let saved = io::to_string(&document);
+    assert!(saved.contains(&format!("\"version\": {}", io::VERSION)));
+    let reopened = io::parse(&saved).expect("opens again");
+    assert_eq!(reopened.get(&id("wave")), document.get(&id("wave")));
 }

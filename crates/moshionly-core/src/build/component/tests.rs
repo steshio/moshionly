@@ -315,7 +315,8 @@ fn a_detached_instance_looks_the_same_at_every_time() {
         let result = applied(&document, &edits);
         assert!(!result.contains(&id(instance)));
         let node = result.get(&group).unwrap();
-        assert_eq!(node.node_type(), NodeType::Group);
+        // The card has a fill, a stroke, round corners and clips: a frame.
+        assert_eq!(node.node_type(), NodeType::Frame);
         assert_eq!(result.children(&group, Family::Layer).len(), 1);
         for time in TIMES {
             assert!(
@@ -326,6 +327,50 @@ fn a_detached_instance_looks_the_same_at_every_time() {
             );
         }
     }
+}
+
+#[test]
+fn a_detached_instance_is_a_group_unless_its_component_has_a_look_of_its_own() {
+    // A group has no fill, stroke, round corners or clipping, so a copy of
+    // a component that has one of them is a frame, which can have them.
+    let mut document = sample();
+    document
+        .apply(&[
+            add(
+                json!({ "id": "bare", "parent": "ab", "index": "a4", "type": "component",
+                        "x": 300, "width": 40, "height": 40 }),
+            ),
+            add(
+                json!({ "id": "bare_copy", "parent": "ab", "index": "a5", "type": "instance",
+                        "component": "bare", "x": 300, "y": 200, "width": 40, "height": 40 }),
+            ),
+            add(
+                json!({ "id": "open", "parent": "ab", "index": "a6", "type": "component",
+                        "x": 350, "width": 40, "height": 40, "fill": "#00FF00" }),
+            ),
+            add(
+                json!({ "id": "open_copy", "parent": "ab", "index": "a7", "type": "instance",
+                        "component": "open", "x": 350, "y": 200, "width": 40, "height": 40 }),
+            ),
+        ])
+        .unwrap();
+    let kind = |instance: &str| {
+        let (new, edits) = detach(&document, &id(instance)).unwrap();
+        let result = applied(&document, &edits);
+        let node = result.get(&new).unwrap().clone();
+        (node.node_type(), node.data.clips())
+    };
+    assert_eq!(kind("bare_copy"), (NodeType::Group, Some(false)));
+    // Painted but not clipping: the frame does not clip either.
+    assert_eq!(kind("open_copy"), (NodeType::Frame, Some(false)));
+    assert_eq!(kind("copy"), (NodeType::Frame, Some(true)));
+    // Taking the component away detaches its instances the same way.
+    let removed = applied(&document, &remove(&document, &[id("card")]));
+    let kinds: Vec<_> = removed
+        .child_nodes(&id("ab"), Family::Layer)
+        .map(Node::node_type)
+        .collect();
+    assert!(kinds.contains(&NodeType::Frame), "{kinds:?}");
 }
 
 #[test]
@@ -478,8 +523,8 @@ fn an_instance_resized_out_of_proportion_is_stretched_like_a_group() {
     let document = sample();
     let (group, edits) = detach(&document, &id("wide")).unwrap();
     let result = applied(&document, &edits);
-    let NodeData::Group(look) = &result.get(&group).unwrap().data else {
-        panic!("expected a group");
+    let NodeData::Frame(look) = &result.get(&group).unwrap().data else {
+        panic!("expected a frame: the card has a look of its own");
     };
     assert_eq!((look.layer.width, look.layer.height), (300.0, 50.0));
     assert_eq!(look.stroke.as_ref().map(|stroke| stroke.width), Some(2.0));

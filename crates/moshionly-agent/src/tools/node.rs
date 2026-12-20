@@ -340,9 +340,9 @@ mod tests {
         let node = call(&demo_tools(), "get_node", json!({ "id": "card" }));
         assert_eq!(
             node["node"],
-            json!({ "id": "card", "parent": "scene", "type": "group", "name": "Card",
+            json!({ "id": "card", "parent": "scene", "type": "frame", "name": "Card",
                     "x": 240, "y": 340, "width": 600, "height": 400, "fill": "#FFFFFF",
-                    "corner_radius": 32, "clip": true })
+                    "corner_radius": 32 })
         );
         assert_eq!(node["family"], "layer");
         assert_eq!(

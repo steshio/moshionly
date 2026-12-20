@@ -227,7 +227,7 @@ fn layers_are_wrapped_in_a_new_component() {
 }
 
 #[test]
-fn an_instance_is_detached_into_a_group() {
+fn an_instance_is_detached_into_a_frame_when_its_component_has_a_look_of_its_own() {
     let tools = demo_tools();
     apply(
         &tools,
@@ -246,7 +246,8 @@ fn an_instance_is_detached_into_a_group() {
     );
     assert_eq!(result["summary"], "Detach 1 instance");
     let group = created_id(&result, "own");
-    assert_eq!(node_type(&tools, &group), Some(NodeType::Group));
+    // The demo's card has a fill and round corners, which a group has not.
+    assert_eq!(node_type(&tools, &group), Some(NodeType::Frame));
     assert_eq!(result["created"][0]["detached_from"], json!(copy));
     let document = document(&tools);
     assert!(!document.contains(&copy));
@@ -291,7 +292,7 @@ fn removing_a_component_detaches_its_instances() {
     assert_eq!(
         document
             .nodes()
-            .filter(|node| node.node_type() == NodeType::Group)
+            .filter(|node| node.node_type() == NodeType::Frame)
             .count(),
         2
     );

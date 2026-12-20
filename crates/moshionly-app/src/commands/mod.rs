@@ -198,6 +198,9 @@ commands! {
     Deselect: Edit, "Deselect", None, key(Key::Escape);
     Group: Edit, "Group selection", Some(icons::FOLDER_SIMPLE), cmd(Key::G);
     Ungroup: Edit, "Ungroup", None, cmd_shift(Key::G);
+    // No shortcuts for these two tonight: the shortcuts are settled together.
+    FrameSelection: Edit, "Frame selection", Some(icons::HASH), None;
+    FrameToGroup: Edit, "Frame to group", Some(icons::FOLDER_SIMPLE), None;
     UseAsMask: Edit, "Use as mask", Some(icons::MASK_HAPPY), ctrl_cmd(Key::M);
     RemoveMask: Edit, "Remove mask", None, None;
     BringToFront: Edit, "Bring to front", Some(icons::STACK), cmd_alt(Key::CloseBracket);
@@ -262,6 +265,7 @@ commands! {
 
     ToolSelect: Tools, "Select", Some(icons::CURSOR), key(Key::V);
     ToolArtboard: Tools, "Scene", Some(icons::FRAME_CORNERS), key(Key::A);
+    ToolFrame: Tools, "Frame", Some(icons::HASH), key(Key::F);
     ToolRectangle: Tools, "Rectangle", Some(icons::RECTANGLE), key(Key::R);
     ToolEllipse: Tools, "Ellipse", Some(icons::CIRCLE), key(Key::O);
     // No key for the line: L is still loop playback, and moving that is for the
@@ -704,13 +708,15 @@ mod tests {
             ]
         );
         // "sel" starts "Select all" and "Select", starts a later word of
-        // "Group selection", and is buried inside "Deselect".
+        // "Group selection" and "Frame selection", and is buried inside
+        // "Deselect".
         assert_eq!(
             registry.search("sel"),
             [
                 CommandId::SelectAll,
                 CommandId::ToolSelect,
                 CommandId::Group,
+                CommandId::FrameSelection,
                 CommandId::Deselect
             ]
         );

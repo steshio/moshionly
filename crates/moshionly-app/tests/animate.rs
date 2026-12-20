@@ -1167,7 +1167,7 @@ fn the_edit_page_of_the_actions_panel_scrolls_in_a_short_window() {
     harness.hover_at(over);
     harness.event(egui::Event::MouseWheel {
         unit: egui::MouseWheelUnit::Point,
-        delta: vec2(0.0, -400.0),
+        delta: vec2(0.0, -800.0),
         phase: egui::TouchPhase::Move,
         modifiers: Modifiers::NONE,
         source: egui::MouseWheelSource::Wheel,

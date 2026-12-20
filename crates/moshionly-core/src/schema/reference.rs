@@ -402,10 +402,9 @@ mod tests {
                 .contains("| `align` | `\"left\"`, `\"center\"` or `\"right\"` | `\"left\"` |")
         );
         assert!(reference.contains("| `blend_mode` | [blend_mode](#blend_mode) | `\"normal\"` |"));
-        assert!(
-            reference
-                .contains("| `corner_radius` | `group`, `rect`, `image`, `component`, `video` |")
-        );
+        assert!(reference.contains(
+            "| `corner_radius` | `frame`, `group`, `rect`, `image`, `component`, `video` |"
+        ));
         assert!(!reference.contains("| `audio` |"), "sound has no target");
         assert!(
             reference

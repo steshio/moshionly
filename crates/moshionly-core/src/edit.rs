@@ -65,8 +65,8 @@ pub enum Edit {
     },
     /// Changes fields of a node with a JSON merge patch. Moving or reordering
     /// a node is an update of `parent` and `index`. `id` and `type` cannot
-    /// be changed, except that a `group` and a `component`, which have the
-    /// same fields, can turn into each other.
+    /// be changed, except that a `frame`, a `group` and a `component`, which
+    /// have the same fields, can turn into one another.
     Update {
         /// The node to change.
         id: NodeId,
@@ -571,10 +571,10 @@ fn sort_parents_first(nodes: &mut [&Node]) {
 }
 
 /// Whether a patch may change a node of type `from` to the type `to`: a
-/// group and a component have the same fields and can turn into each
-/// other, which is how a group becomes a component in place.
+/// frame, a group and a component have the same fields and can turn into
+/// each other, which is how a group becomes a component in place.
 fn interchangeable(from: NodeType, to: Option<&Value>) -> bool {
-    let both = [NodeType::Group, NodeType::Component];
+    let both = [NodeType::Frame, NodeType::Group, NodeType::Component];
     both.contains(&from)
         && to
             .and_then(Value::as_str)
@@ -603,6 +603,16 @@ pub(crate) fn patched(node: &Node, patch: &Map<String, Value>) -> Result<Node, P
     }
 
     let mut fields = fields_of(node);
+    // A frame clips unless it says it does not, and a group or a component
+    // the other way round, so a node that turns into another of the three
+    // keeps its clipping by saying so.
+    if let Some(clip) = node.data.clips()
+        && patch
+            .get("type")
+            .is_some_and(|to| to.as_str() != Some(node.node_type().as_str()))
+    {
+        fields.insert("clip".into(), Value::Bool(clip));
+    }
     merge_patch(&mut fields, patch);
     crate::schema::read_node(Value::Object(fields))
 }
@@ -1117,7 +1127,7 @@ mod tests {
             ),
             (
                 add(json!({ "id": "n", "parent": "r1", "index": "a0", "type": "rect" })),
-                "an artboard, a group, a mask_group or a component",
+                "an artboard, a frame, a group, a mask_group or a component",
             ),
             (
                 add(json!({ "id": "n", "index": "a0", "type": "rect" })),
@@ -1423,5 +1433,56 @@ mod tests {
         assert_eq!(read, edits);
         assert_eq!(edits[1].summary(), "update \"n\"");
         assert_eq!(edits[0].summary(), "add rect \"n\"");
+    }
+
+    #[test]
+    fn a_node_that_turns_into_another_group_like_type_keeps_its_clipping() {
+        let mut document = Document::new("Types");
+        document
+            .apply(&[
+                add(json!({ "id": "ab", "index": "a0", "type": "artboard" })),
+                add(json!({ "id": "plain", "parent": "ab", "index": "a0", "type": "group" })),
+                add(json!({ "id": "cut", "parent": "ab", "index": "a1", "type": "group", "clip": true })),
+                add(json!({ "id": "box", "parent": "ab", "index": "a2", "type": "frame" })),
+                add(json!({ "id": "open", "parent": "ab", "index": "a3", "type": "frame", "clip": false })),
+            ])
+            .unwrap();
+        let clips =
+            |document: &Document, id: &str| document.get(&NodeId::from(id)).unwrap().data.clips();
+        document
+            .apply(&[
+                update("plain", json!({ "type": "frame" })),
+                update("cut", json!({ "type": "component" })),
+                update("box", json!({ "type": "group" })),
+                update("open", json!({ "type": "component" })),
+            ])
+            .unwrap();
+        assert_eq!(
+            clips(&document, "plain"),
+            Some(false),
+            "a plain group does not start clipping"
+        );
+        assert_eq!(clips(&document, "cut"), Some(true));
+        assert_eq!(
+            clips(&document, "box"),
+            Some(true),
+            "a frame's clipping is not lost"
+        );
+        assert_eq!(clips(&document, "open"), Some(false));
+        // A patch that sets it wins.
+        document
+            .apply(&[update("plain", json!({ "type": "group", "clip": true }))])
+            .unwrap();
+        assert_eq!(clips(&document, "plain"), Some(true));
+        // A rect is still a rect for good.
+        document
+            .apply(&[add(
+                json!({ "id": "r", "parent": "ab", "index": "a4", "type": "rect" }),
+            )])
+            .unwrap();
+        let error = document
+            .apply(&[update("r", json!({ "type": "frame" }))])
+            .unwrap_err();
+        assert_eq!(error.problem.kind, ProblemKind::Immutable);
     }
 }

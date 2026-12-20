@@ -23,6 +23,9 @@ pub enum Tool {
     Select,
     /// Draw a scene. Its command is still called the artboard tool.
     Artboard,
+    /// Draw a frame, inside the scene under the pointer, and inside the
+    /// deepest frame there is under the pointer in it.
+    Frame,
     /// Draw a rectangle.
     Rectangle,
     /// Draw an ellipse.
@@ -44,9 +47,10 @@ pub enum Tool {
 impl Tool {
     /// Every tool. Order here is the order commands are matched in, not the
     /// tool bar, which is [`ToolGroup::BAR`].
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Select,
         Self::Artboard,
+        Self::Frame,
         Self::Rectangle,
         Self::Ellipse,
         Self::Line,
@@ -56,6 +60,10 @@ impl Tool {
         Self::Text,
         Self::Image,
     ];
+
+    /// The tools that share the scene tile, the scene first. The scene is
+    /// the one shown until the frame is chosen.
+    pub const SCENES: [Self; 2] = [Self::Artboard, Self::Frame];
 
     /// Primitive shapes that share the shapes tile, rectangle first. The
     /// rectangle is the shape shown until another one is chosen.
@@ -72,6 +80,12 @@ impl Tool {
         Self::SHAPES.contains(&self)
     }
 
+    /// Whether this tool draws a scene or a frame, the two that share the
+    /// scene tile.
+    pub fn is_scene_or_frame(self) -> bool {
+        Self::SCENES.contains(&self)
+    }
+
     /// Whether this tool draws a straight line: a path of two anchors.
     pub fn is_line(self) -> bool {
         matches!(self, Self::Line | Self::Arrow)
@@ -83,6 +97,7 @@ impl Tool {
         match self {
             Self::Select => CommandId::ToolSelect,
             Self::Artboard => CommandId::ToolArtboard,
+            Self::Frame => CommandId::ToolFrame,
             Self::Rectangle => CommandId::ToolRectangle,
             Self::Ellipse => CommandId::ToolEllipse,
             Self::Line => CommandId::ToolLine,
@@ -127,10 +142,18 @@ impl ToolGroup {
         imports: &[CommandId::ToolImage, CommandId::ImportMedia],
     };
 
+    /// The scene, then the frame that goes inside a scene. The tile shows
+    /// the one chosen last.
+    pub const SCENES: Self = Self {
+        name: "Scene and frame",
+        tools: &Tool::SCENES,
+        imports: &[],
+    };
+
     /// The tool bar, left to right.
     pub const BAR: [Self; 5] = [
         Self::single("Select", &[Tool::Select]),
-        Self::single("Scene", &[Tool::Artboard]),
+        Self::SCENES,
         Self::SHAPES,
         Self::single("Pen", &[Tool::Pen]),
         Self::single("Text", &[Tool::Text]),
@@ -175,6 +198,17 @@ impl ToolGroup {
         } else {
             self.tools[0]
         }
+    }
+
+    /// The tool of the group that was chosen last, out of `last_chosen`, the
+    /// tools chosen last from the groups of the bar: the first of them the
+    /// group holds, or its first tool when it holds none.
+    pub fn remembered(&self, last_chosen: &[Tool]) -> Tool {
+        last_chosen
+            .iter()
+            .copied()
+            .find(|tool| self.holds(*tool))
+            .unwrap_or(self.tools[0])
     }
 
     /// Width of the group on the bar: the tile, and the caret beside it.
@@ -230,15 +264,17 @@ pub fn tool_bar_rect(canvas: Rect, theme: &Theme) -> Rect {
 /// tool, an entry of a group's menu, or [`CommandId::Actions`] for the
 /// Actions tile.
 ///
-/// `last_shape` is the shape chosen last. The shapes tile shows it unless
-/// the active tool is one of the group's tools. `actions_open` is whether the
-/// Actions panel is showing, which the Actions tile shows as held down.
+/// `last_chosen` holds the tools chosen last from the groups that have a
+/// menu (the last shape, and the scene or the frame): a tile shows the one
+/// of its group unless the active tool is one of the group's tools.
+/// `actions_open` is whether the Actions panel is showing, which the Actions
+/// tile shows as held down.
 pub fn tool_bar(
     ui: &mut Ui,
     canvas: Rect,
     clear: Rect,
     active: Tool,
-    last_shape: Tool,
+    last_chosen: &[Tool],
     actions_open: bool,
     commands: &CommandRegistry,
 ) -> Option<CommandId> {
@@ -274,7 +310,8 @@ pub fn tool_bar(
     bar.spacing_mut().item_spacing.x = theme.space.md;
     bar.add_space((size.tool_bar - size.tool_button) / 2.0);
     for group in &ToolGroup::BAR {
-        if let Some(command) = group_tiles(&mut bar, group, active, last_shape, commands) {
+        let last = group.remembered(last_chosen);
+        if let Some(command) = group_tiles(&mut bar, group, active, last, commands) {
             clicked = Some(command);
         }
     }
@@ -454,12 +491,13 @@ mod tests {
             theme,
         );
         assert_eq!(bar.height(), 48.0);
-        // Padding 8, five tiles of 32, one caret of 16 two away from its
-        // tile, 8 between the groups, then a hairline of 1 with 8 either
-        // side of it and the Actions tile of 32.
+        // Padding 8, five tiles of 32, two carets (the scene tile's and the
+        // shapes tile's) of 16 each two away from its tile, 8 between the
+        // groups, then a hairline of 1 with 8 either side of it and the
+        // Actions tile of 32.
         assert_eq!(
             bar.width(),
-            8.0 + 5.0 * 32.0 + 2.0 + 16.0 + 4.0 * 8.0 + 2.0 * 8.0 + 1.0 + 32.0 + 8.0
+            8.0 + 5.0 * 32.0 + 2.0 * (2.0 + 16.0) + 4.0 * 8.0 + 2.0 * 8.0 + 1.0 + 32.0 + 8.0
         );
     }
 
@@ -494,7 +532,10 @@ mod tests {
             ]
         );
         let names: Vec<&str> = ToolGroup::BAR.iter().map(|group| group.name).collect();
-        assert_eq!(names, ["Select", "Scene", "Shapes", "Pen", "Text"]);
+        assert_eq!(
+            names,
+            ["Select", "Scene and frame", "Shapes", "Pen", "Text"]
+        );
         // No Ask AI, and the image tool is in the shapes menu, not a tile.
         for group in &ToolGroup::BAR {
             assert!(!group.entries().any(|id| id == CommandId::AskAi));
@@ -509,7 +550,7 @@ mod tests {
             .filter(|group| group.has_menu())
             .map(|group| group.name)
             .collect();
-        assert_eq!(with_menu, ["Shapes"]);
+        assert_eq!(with_menu, ["Scene and frame", "Shapes"]);
         let one_import = ToolGroup {
             name: "Pen",
             tools: &[Tool::Pen],
@@ -540,6 +581,39 @@ mod tests {
                 "{id:?}"
             );
         }
+    }
+
+    #[test]
+    fn the_scene_menu_lists_the_scene_then_the_frame() {
+        let entries: Vec<CommandId> = ToolGroup::SCENES.entries().collect();
+        assert_eq!(entries, [CommandId::ToolArtboard, CommandId::ToolFrame]);
+        assert_eq!(CommandId::ToolArtboard.name(), "Scene");
+        assert_eq!(CommandId::ToolFrame.name(), "Frame");
+        // The scene keeps its key, and the frame has its own.
+        assert_eq!(
+            CommandId::ToolArtboard.shortcut_label().as_deref(),
+            Some("A")
+        );
+        assert_eq!(CommandId::ToolFrame.shortcut_label().as_deref(), Some("F"));
+        assert!(Tool::Artboard.is_scene_or_frame() && Tool::Frame.is_scene_or_frame());
+        assert!(!Tool::Rectangle.is_scene_or_frame());
+    }
+
+    #[test]
+    fn the_scene_tile_shows_the_one_chosen_last() {
+        let scenes = ToolGroup::SCENES;
+        // Until the frame is chosen the tile shows the scene.
+        assert_eq!(scenes.shown(Tool::Select, Tool::Artboard), Tool::Artboard);
+        assert_eq!(scenes.shown(Tool::Frame, Tool::Artboard), Tool::Frame);
+        // Leaving the frame tool keeps the frame on the tile.
+        assert_eq!(scenes.shown(Tool::Select, Tool::Frame), Tool::Frame);
+        assert_eq!(scenes.shown(Tool::Rectangle, Tool::Frame), Tool::Frame);
+        // Each group takes its own remembered tool out of the list.
+        let last = [Tool::Star, Tool::Frame];
+        assert_eq!(ToolGroup::SHAPES.remembered(&last), Tool::Star);
+        assert_eq!(scenes.remembered(&last), Tool::Frame);
+        assert_eq!(ToolGroup::BAR[0].remembered(&last), Tool::Select);
+        assert_eq!(scenes.remembered(&[]), Tool::Artboard);
     }
 
     #[test]

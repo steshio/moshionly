@@ -22,17 +22,23 @@
 //! { "moshionly": "easing", "version": 1, "easing": { "type": "bounce", "intensity": 50 } }
 //! ```
 //!
+//! A scene pasted among layers is pasted as a scene, to the right of the
+//! others, unless the caller asks for [`scenes_as_frames`]: then each scene
+//! is a frame in the layers' scene instead, with what was in it nested in
+//! it, and its timeline is added to the end of that scene's own.
+//!
 //! A main component pasted with its instances is a new main that the
 //! pasted instances show. An instance copied without its main keeps
 //! showing it, which works wherever that main is. For a document that does
 //! not have it, the clipboard also carries `"detached"`: the same nodes
-//! with those instances detached into plain groups that look the same,
+//! with those instances detached into groups or frames that look the same,
 //! which are pasted instead, so that nothing is left pointing nowhere.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use moshionly_core::build::{self, ARTBOARD_GAP, Place};
+use moshionly_core::import::scene_as_frame;
 use moshionly_core::model::AnimationGroup;
 use moshionly_core::validate::animation_applies_to;
 use moshionly_core::{Document, Easing, Edit, Family, Node, NodeData, NodeId, NodeType};
@@ -134,7 +140,7 @@ fn outside_mains(nodes: &[Node]) -> HashSet<&NodeId> {
 }
 
 /// The nodes [`copied_nodes`] takes for `ids`, with every instance whose
-/// main is not taken along detached into a plain group, in a scratch copy
+/// main is not taken along detached into a group or a frame, in a scratch copy
 /// of `document`. `None` when no instance needs that.
 fn detached_nodes(document: &Document, ids: &[NodeId]) -> Option<Vec<Node>> {
     let mut nodes = copied_nodes(document, ids);
@@ -191,7 +197,7 @@ pub struct Clipboard {
     /// The copied nodes.
     pub nodes: Vec<Node>,
     /// The same nodes with the instances whose main was not copied along
-    /// detached into plain groups, when there are such instances.
+    /// detached into groups or frames, when there are such instances.
     pub detached: Option<Vec<Node>>,
 }
 
@@ -556,6 +562,37 @@ fn folder_for(
     Ok(id)
 }
 
+/// `nodes` with every scene among them turned into a frame, for pasting the
+/// copied scenes into another scene instead of beside it.
+///
+/// A scene keeps its name, size and background as a frame, with its layers
+/// nested in it, and it is at the corner of what it is pasted into. Its
+/// timeline has no scene to belong to any more: its animations and folders
+/// are left without a parent, as animations of layers copied without their
+/// scene are, and [`paste`] adds them to the end of the timeline of the
+/// scene the frame lands in. An animation that targeted the scene targets
+/// the frame, which has the same id.
+pub fn scenes_as_frames(nodes: &[Node]) -> Vec<Node> {
+    let scenes: HashSet<&NodeId> = nodes
+        .iter()
+        .filter(|node| node.node_type() == NodeType::Artboard)
+        .map(|node| &node.id)
+        .collect();
+    nodes
+        .iter()
+        .map(|node| {
+            if node.node_type() == NodeType::Artboard {
+                return scene_as_frame(node);
+            }
+            let mut copy = node.clone();
+            if node.is_animation() && node.parent.as_ref().is_some_and(|p| scenes.contains(p)) {
+                copy.parent = None;
+            }
+            copy
+        })
+        .collect()
+}
+
 /// The edits that paste `nodes` into `document`.
 ///
 /// Layers go into `parent` (an artboard or a group) at `place`, keeping
@@ -779,6 +816,76 @@ mod tests {
         let (edits, again) = paste(&doc, &nodes, Some(&NodeId::from("ab")), &Place::Last).unwrap();
         doc.apply(&edits).unwrap();
         assert_ne!(again, roots);
+    }
+
+    #[test]
+    fn a_scene_pasted_into_a_scene_becomes_a_frame_with_what_was_in_it() {
+        let source = document();
+        let mut target = io::parse(
+            r##"{"format":"moshionly","version":1,"name":"Other","nodes":[
+            {"id":"main","parent":null,"index":"a0","type":"artboard","width":800,"height":600},
+            {"id":"hero","parent":"main","index":"a0","type":"rect","width":50,"height":50},
+            {"id":"intro","parent":"main","index":"a0","type":"fade_in","target":"hero","start":0,"end":300}
+            ]}"##,
+        )
+        .unwrap();
+        let copied = read(&copy(&source, &[NodeId::from("ab")], None).unwrap())
+            .unwrap()
+            .nodes;
+        let as_frames = scenes_as_frames(&copied);
+        assert!(
+            as_frames
+                .iter()
+                .all(|node| node.node_type() != NodeType::Artboard),
+            "no scene is left to paste"
+        );
+        let (edits, roots) = paste(
+            &target,
+            &as_frames,
+            Some(&NodeId::from("main")),
+            &Place::Last,
+        )
+        .unwrap();
+        target.apply(&edits).unwrap();
+        target.validate().unwrap();
+
+        // One frame in the scene, with the same size, and what was in it.
+        let [frame] = &roots[..] else {
+            panic!("one frame is pasted")
+        };
+        let node = target.get(frame).unwrap();
+        assert_eq!(node.node_type(), NodeType::Frame);
+        assert_eq!(node.parent.as_ref(), Some(&NodeId::from("main")));
+        let layer = node.layer().unwrap();
+        assert_eq!((layer.width, layer.height), (500.0, 500.0));
+        assert_eq!(
+            (layer.x, layer.y),
+            (0.0, 0.0),
+            "at the corner of the scene it went into"
+        );
+        let inside = target.children(frame, Family::Layer);
+        assert_eq!(inside.len(), 2, "the card and the loose rectangle");
+        assert_eq!(target.artboards().len(), 1, "no new scene");
+
+        // The scene's timeline joined the end of the one it went into.
+        let timeline = target.children(&NodeId::from("main"), Family::Animation);
+        assert_eq!(timeline.len(), 1 + 3, "its own fade and the pasted ones");
+        let card = inside
+            .iter()
+            .find(|id| target.get(id).unwrap().node_type() == NodeType::Group)
+            .unwrap();
+        assert_eq!(
+            target.animations_targeting(card).len(),
+            1,
+            "the card still fades in"
+        );
+    }
+
+    #[test]
+    fn layers_among_the_copied_nodes_are_not_touched_when_scenes_become_frames() {
+        let doc = document();
+        let layers = copied_nodes(&doc, &[NodeId::from("card")]);
+        assert_eq!(scenes_as_frames(&layers), layers);
     }
 
     #[test]
@@ -1228,14 +1335,15 @@ mod tests {
         )
         .unwrap();
         let roots = pasted_into(&mut other, &text, "main");
-        // The group came with a group in the place of the instance, which
-        // has the main's look, its dot and the dot's fade.
+        // The group came with a frame in the place of the instance (the main
+        // is red, which a group cannot be), which has the main's look, its
+        // dot and the dot's fade.
         let bag = &roots[0];
         assert_eq!(other.get(bag).unwrap().node_type(), NodeType::Group);
         let inside = other.children(bag, Family::Layer).to_vec();
         assert_eq!(inside.len(), 1);
         let detached = other.get(&inside[0]).unwrap();
-        assert_eq!(detached.node_type(), NodeType::Group);
+        assert_eq!(detached.node_type(), NodeType::Frame);
         assert_eq!(
             detached.data.fill().and_then(|fill| fill.as_solid()),
             Some(moshionly_core::Color::rgb(0xFF, 0, 0))

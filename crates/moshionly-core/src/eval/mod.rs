@@ -547,6 +547,7 @@ impl<'a> Evaluator<'a> {
         let mut mask = None;
         let content = match &node.data {
             NodeData::Group(group) => self.frame(node, group.clip, &state),
+            NodeData::Frame(frame) => self.frame(node, frame.clip, &state),
             NodeData::Component(component) => self.frame(node, component.clip, &state),
             NodeData::Instance(instance) => self.instance(node, instance, &state),
             NodeData::MaskGroup(_) => {
@@ -633,7 +634,7 @@ impl<'a> Evaluator<'a> {
         })
     }
 
-    /// What a group or a component draws: its background, its children
+    /// What a group, a frame or a component draws: its background, its children
     /// (clipped to the box when `clip` is set) and its outline.
     fn frame(&self, node: &Node, clip: bool, state: &LayerState) -> Content {
         self.frame_around(node, clip, state, self.children(&node.id))

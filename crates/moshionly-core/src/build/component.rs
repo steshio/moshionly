@@ -1,5 +1,6 @@
 //! Components: making one, placing instances of it, keeping them the size
-//! of a resized component, and detaching an instance into a plain group.
+//! of a resized component, and detaching an instance into a group (or a
+//! frame, when the component has a look of its own).
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -15,8 +16,8 @@ use crate::edit::{Edit, patched};
 use crate::geometry::Point;
 use crate::id::NodeId;
 use crate::model::{
-    AutoSize, CornerRadius, Family, Group, Instance, LayerProps, Node, NodeData, NodeType, Offset,
-    SizeChange,
+    AutoSize, CornerRadius, Family, FrameLayer, Group, Instance, LayerProps, Node, NodeData,
+    NodeType, Offset, SizeChange,
 };
 
 /// Edits that make a component.
@@ -68,7 +69,10 @@ pub fn make_component(
         }
     }
     if let [only] = top[..]
-        && document.get(only).map(Node::node_type) == Some(NodeType::Group)
+        && matches!(
+            document.get(only).map(Node::node_type),
+            Some(NodeType::Group | NodeType::Frame)
+        )
     {
         return Ok((only.clone(), vec![Edit::set(only, "type", "component")]));
     }
@@ -226,7 +230,9 @@ pub fn instances_follow_mains(document: &Document, edits: &[Edit]) -> Vec<Edit> 
     follow
 }
 
-/// Edits that replace an instance with a plain group that looks the same.
+/// Edits that replace an instance with a group that looks the same, or a
+/// frame when the component has a fill, a stroke, round corners or clipping
+/// (a group has none of them).
 ///
 /// The group takes the instance's place, name, box and effects, and the
 /// animations that targeted the instance. It gets the component's look
@@ -247,7 +253,8 @@ pub fn instances_follow_mains(document: &Document, edits: &[Edit]) -> Vec<Edit> 
 /// it, and one that repeats stops repeating. [`detach_losses`] says
 /// beforehand whether either happens.
 ///
-/// Returns the id of the new group with the edits.
+/// Returns the id of the new group (a frame, when the component has a look
+/// of its own) with the edits.
 pub fn detach(document: &Document, instance: &NodeId) -> Result<(NodeId, Vec<Edit>), BuildError> {
     detach_with(document, instance, &mut |_| NodeId::generate())
 }
@@ -281,16 +288,26 @@ fn detach_with(
     let main_artboard = artboard_of(&main.id)?;
     let fit = Fit::between(&component.layer, &instance.layer);
 
-    // The group, in the instance's place, with the component's look.
+    // The group, in the instance's place, with the component's look. A
+    // component that has a look of its own (a fill, a stroke, round corners
+    // or clipping) leaves a frame, which can have one; a plain one a group.
     let group_id = fresh(instance_id);
-    let mut look = Group::from(component.clone());
+    let mut look = FrameLayer::from(component.clone());
     look.layer = instance.layer.clone();
     fit.scale_look(&mut look);
+    let plain = look.fill.is_none()
+        && look.stroke.is_none()
+        && look.corner_radius == CornerRadius::default()
+        && !look.clip;
     let mut edits = vec![Edit::add(Node {
         id: group_id.clone(),
         parent: Some(parent),
         index: node.index.clone(),
-        data: look.into(),
+        data: if plain {
+            Group::from(look).into()
+        } else {
+            look.into()
+        },
     })];
 
     // Copies of the component's layers.
@@ -465,7 +482,7 @@ fn inner_animations<'a>(document: &'a Document, main: &NodeId, artboard: &NodeId
 }
 
 /// Edits that detach every instance that would lose its component when
-/// the nodes `removed` go, so that their look is kept as plain groups. A
+/// the nodes `removed` go, so that their look is kept as groups. A
 /// component inside a removed node goes too. Instances that go themselves
 /// are left alone. With the edits comes what detaching cannot keep of
 /// each instance (see [`detach_with_losses`]).
@@ -694,7 +711,7 @@ impl Fit {
     }
 
     /// Scales what the group draws itself, when the content is scaled evenly.
-    fn scale_look(self, look: &mut Group) {
+    fn scale_look(self, look: &mut FrameLayer) {
         let Fit::Even(scale) = self else {
             return;
         };

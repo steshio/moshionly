@@ -63,6 +63,14 @@ macro_rules! named_default {
 }
 
 named_default!(
+    /// Whether a frame cuts its children off at its box: it does, as a
+    /// frame in Figma does.
+    frame_clip,
+    is_frame_clip,
+    bool,
+    true
+);
+named_default!(
     /// Stroke width in pixels.
     stroke_width,
     is_stroke_width,

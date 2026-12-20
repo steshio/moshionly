@@ -18,6 +18,7 @@ mod section;
 mod segmented;
 mod slider;
 mod splitter;
+mod switch;
 mod text_field;
 mod toast;
 mod tooltip;
@@ -41,6 +42,7 @@ pub use segmented::{
 };
 pub use slider::{Slider, slider_value, slider_with_value, slider_with_value_mixed};
 pub use splitter::{Grow, resized, splitter};
+pub use switch::switch;
 pub use text_field::{NameEdit, TextField, TextFieldResponse, name_field, search_field};
 pub use toast::{Toast, ToastKind, Toasts};
 pub use tooltip::tooltip;

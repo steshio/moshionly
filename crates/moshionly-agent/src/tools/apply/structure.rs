@@ -210,7 +210,7 @@ fn clone_layer(
         (Parent::Root, _) => {
             return Err(ToolError::argument(
                 args.field("parent"),
-                "Only artboards sit next to artboards on the canvas. Name the artboard or group \
+                "Only artboards sit next to artboards on the canvas. Name the artboard, frame or group \
                  the copy goes in as \"parent\".",
             ));
         }

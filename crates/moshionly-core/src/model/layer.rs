@@ -232,8 +232,11 @@ impl Guide {
 /// A group: a box that holds other layers and moves them together.
 ///
 /// Children are positioned relative to the group's top-left corner. The box
-/// is explicit, not derived from the children, and can have its own fill,
-/// stroke and rounded corners, like a frame.
+/// is explicit, not derived from the children. A group is plain: for a box
+/// with its own fill, stroke, rounded corners or clipping, use a
+/// [`FrameLayer`]. The fields below are what older files wrote on groups;
+/// they are still read, and drawn, exactly as before, and a file that is
+/// opened turns the groups that use them into frames (see `io::VERSION`).
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Group {
@@ -252,6 +255,125 @@ pub struct Group {
     /// Whether children are cut off at the (rounded) box. Default false.
     #[serde(default, skip_serializing_if = "defaults::is_default")]
     pub clip: bool,
+}
+
+/// A frame: a box that holds other layers and has a look of its own, and
+/// nests inside other frames and scenes to any depth.
+///
+/// Children are positioned relative to the frame's top-left corner. The box
+/// is explicit, not derived from the children. A frame has its own fill,
+/// stroke and rounded corners and, unlike a [`Group`], it cuts its children
+/// off at the box when `clip` is on, which it is unless it is switched off.
+/// A frame has no name label on the canvas: only a scene does.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FrameLayer {
+    /// The shared layer properties.
+    #[serde(flatten)]
+    pub layer: LayerProps,
+    /// Background drawn behind the children. Default: none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fill: Option<Paint>,
+    /// Outline of the box, drawn over the children. Default: none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stroke: Option<Stroke>,
+    /// Rounding of the box corners in pixels. Default 0.
+    #[serde(default, skip_serializing_if = "defaults::is_default")]
+    pub corner_radius: CornerRadius,
+    /// Whether children are cut off at the (rounded) box. Default true.
+    #[serde(
+        default = "defaults::frame_clip",
+        skip_serializing_if = "defaults::is_frame_clip"
+    )]
+    pub clip: bool,
+}
+
+impl Default for FrameLayer {
+    fn default() -> Self {
+        Self {
+            layer: LayerProps::default(),
+            fill: None,
+            stroke: None,
+            corner_radius: CornerRadius::default(),
+            clip: defaults::frame_clip(),
+        }
+    }
+}
+
+impl From<Group> for FrameLayer {
+    fn from(group: Group) -> Self {
+        let Group {
+            layer,
+            fill,
+            stroke,
+            corner_radius,
+            clip,
+        } = group;
+        Self {
+            layer,
+            fill,
+            stroke,
+            corner_radius,
+            clip,
+        }
+    }
+}
+
+impl From<FrameLayer> for Component {
+    fn from(frame: FrameLayer) -> Self {
+        let FrameLayer {
+            layer,
+            fill,
+            stroke,
+            corner_radius,
+            clip,
+        } = frame;
+        Self {
+            layer,
+            fill,
+            stroke,
+            corner_radius,
+            clip,
+        }
+    }
+}
+
+impl From<Component> for FrameLayer {
+    fn from(component: Component) -> Self {
+        let Component {
+            layer,
+            fill,
+            stroke,
+            corner_radius,
+            clip,
+        } = component;
+        Self {
+            layer,
+            fill,
+            stroke,
+            corner_radius,
+            clip,
+        }
+    }
+}
+
+impl From<FrameLayer> for Group {
+    fn from(frame: FrameLayer) -> Self {
+        let FrameLayer {
+            layer,
+            fill,
+            stroke,
+            corner_radius,
+            clip,
+        } = frame;
+        Self {
+            layer,
+            fill,
+            stroke,
+            corner_radius,
+            clip,
+        }
+    }
 }
 
 /// A mask group: its first child (lowest index) is an alpha mask for the rest.

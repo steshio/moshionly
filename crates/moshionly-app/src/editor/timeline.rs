@@ -32,6 +32,7 @@ use crate::{
 pub fn layer_icon(ty: NodeType) -> &'static str {
     match ty {
         NodeType::Artboard => icons::FRAME_CORNERS,
+        NodeType::Frame => icons::HASH,
         NodeType::Group => icons::FOLDER_SIMPLE,
         NodeType::MaskGroup => icons::INTERSECT,
         NodeType::Rect => icons::RECTANGLE,
@@ -585,6 +586,10 @@ mod tests {
             layer_icon(NodeType::Component),
             layer_icon(NodeType::Instance)
         );
+        // A frame, a plain group and a scene each look different in the
+        // layers panel and the timeline's label column.
+        assert_ne!(layer_icon(NodeType::Frame), layer_icon(NodeType::Group));
+        assert_ne!(layer_icon(NodeType::Frame), layer_icon(NodeType::Artboard));
         assert_eq!(action_tone(NodeType::TextIn), Tone::Amber);
     }
 }

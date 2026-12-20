@@ -288,16 +288,26 @@ impl Editor {
     }
 
     /// Adds a line or an arrow from `start` to `end` on the canvas, into
-    /// `artboard`. Returns its id. It is drawn in dark ink, two pixels
-    /// wide, with no fill, and an arrow has a triangle at its end.
+    /// `holder`: a scene, or a frame in one. Returns its id. It is drawn in
+    /// dark ink, two pixels wide, with no fill, and an arrow has a triangle
+    /// at its end.
     pub fn add_line(
         &mut self,
         tool: Tool,
         start: Pos2,
         end: Pos2,
-        artboard: Option<&NodeId>,
+        holder: Option<&NodeId>,
     ) -> Result<NodeId, CreateError> {
-        let artboard = artboard.ok_or(CreateError::NoArtboard)?;
+        let holder = holder.ok_or(CreateError::NoArtboard)?;
+        let scene = self
+            .document
+            .artboard_of(holder)
+            .map(|scene| scene.id.clone())
+            .ok_or(CreateError::NoArtboard)?;
+        let parent = self
+            .document
+            .world_transform(holder)
+            .ok_or(CreateError::NoArtboard)?;
         let (base, end_style) = match tool {
             Tool::Arrow => ("Arrow", EndStyle::TriangleArrow),
             _ => ("Line", EndStyle::None),
@@ -317,7 +327,7 @@ impl Editor {
             }),
             path: PathData::default(),
         };
-        let (id, mut edits) = build::add_layer(&self.document, artboard, layer)?;
+        let (id, mut edits) = build::add_layer(&self.document, holder, layer)?;
         // Place it like any move of an end: one edit that knows the parent.
         let item = Item {
             id: id.clone(),
@@ -330,12 +340,12 @@ impl Editor {
             scale: 1.0,
             origin: {
                 let board = self
-                    .artboard_rect(artboard)
+                    .artboard_rect(&scene)
                     .ok_or(CreateError::NoArtboard)?
                     .min;
                 Point::new(f64::from(board.x), f64::from(board.y))
             },
-            parent: Affine::IDENTITY,
+            parent,
             auto_size: None,
             scales_contents: false,
         };

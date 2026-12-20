@@ -1,6 +1,6 @@
 # Moshionly for Figma
 
-A Figma plugin that sends your design to [Moshionly](../../README.md) as real, editable layers: frames, shapes, text and images arrive as Moshionly artboards, groups, shapes, text and images, ready to animate. When you change the design in Figma later, send it again and Moshionly swaps in the new version **without losing the animations** you added.
+A Figma plugin that sends your design to [Moshionly](../../README.md) as real, editable layers: frames, shapes, text and images arrive as Moshionly scenes, frames, groups, shapes, text and images, ready to animate. When you change the design in Figma later, send it again and Moshionly swaps in the new version **without losing the animations** you added.
 
 ## Install
 
@@ -34,18 +34,18 @@ Layers are matched by where they came from: the Figma file and the layer's own i
 - Renaming, restyling, moving and resizing layers keeps their animations, and so does moving a layer into another group.
 - A layer you delete in Figma and draw again is a new layer: its old animations are dropped.
 - Send from the same Figma file. A copy of the file (**Duplicate**) has new identities.
-- Frames on the canvas become artboards, and an artboard can only be replaced by an artboard: keep the frame a frame.
-- Layers in the selection that never came over before are added as new artboards to the right of all your artboards, keeping their arrangement among themselves. The ones that came over before are updated where they already are.
-- A frame moved into another frame in Figma, or out onto the canvas, comes over once as a new copy, because a frame on the canvas and a frame inside another one are different kinds of layer in Moshionly. Later sends update that copy.
+- Frames on the canvas become scenes, and a scene can only be replaced by a scene: keep the frame on the canvas. A frame inside another frame comes over as a frame layer, and a frame layer is only replaced by a frame layer.
+- Layers in the selection that never came over before are added as new scenes to the right of all your scenes, keeping their arrangement among themselves. The ones that came over before are updated where they already are.
+- A frame moved into another frame in Figma, or out onto the canvas, comes over once as a new copy, because a frame on the canvas is a scene in Moshionly and a frame inside another one is a frame layer, which are different kinds of layer. Nothing is refused: the old copy stays where it was, and later sends update the new one.
 
-To get a second, separate copy instead, duplicate the artboard in Moshionly.
+To get a second, separate copy instead, duplicate the scene in Moshionly.
 
 ## What comes over
 
 | In Figma | In Moshionly |
 |---|---|
-| A frame on the canvas (also a component or an instance there) | An artboard at the same place on the canvas |
-| A frame, component or instance inside another layer | A group with the frame's fill, stroke, corner radius and clipping |
+| A frame on the canvas (also a component or an instance there) | A scene at the same place on the canvas |
+| A frame, component or instance inside another layer, at any depth | A frame layer with the frame's fill, stroke, corner radius, size and **Clip content** setting, nested the way it is in Figma |
 | A group | A group |
 | A group made with **Use as mask**, or a mask among other layers | A mask group |
 | Rectangle | Rectangle, with each corner's radius |
@@ -54,7 +54,7 @@ To get a second, separate copy instead, duplicate the artboard in Moshionly.
 | Polygon, line, vector, boolean shape | A pen path with the exact outline (a boolean shape becomes its result) |
 | Text | Text with its font, weight, italic, size, line height, letter spacing, alignment, box sizing and case |
 | Rectangle filled with an image | Image, with its corner radius and stroke |
-| Image fill of a frame | An image at the back of the frame's group, plus a tint layer for any colour painted over it |
+| Image fill of a frame | An image at the back of the frame, plus a tint layer for any colour painted over it |
 | Solid fills, linear and radial gradients | The same paint, gradients exactly where Figma draws them |
 | Stroke | One stroke with its width, inside / centre / outside, line ends (flat, round, square) and corner joins |
 | Arrowheads and markers on a vector (line arrow, triangle arrow, reversed triangle, circle, diamond) | The start and end style of the stroke, one for each end. A line has the same on both ends (see below) |
@@ -74,7 +74,7 @@ Each of these is listed in the panel's notes when it happens.
 - **Mixed text styles**: Moshionly text has one style, so the whole text takes the style of most of its characters. The note lists the other styles. **Justified** text is aligned left; **underline**, **strikethrough**, **small caps**, **list bullets**, **paragraph spacing** and **truncation** with "…" are left out.
 - **Auto line height** becomes 120% of the font size, which is close for most fonts.
 - **Smoothed corners** become plain round corners.
-- **A frame on the canvas** cannot turn, fade or have a shadow as an artboard; when it has round corners, a stroke, effects, opacity or a blend mode, those go on a group just inside the artboard, and a shadow is cut off at the artboard's edge. An artboard always cuts off what sticks out of it, even when **Clip content** is off for the frame in Figma. A turned frame arrives upright.
+- **A frame on the canvas** cannot turn, fade or have a shadow as a scene; when it has round corners, a stroke, effects, opacity or a blend mode, those go on a frame layer just inside the scene, and a shadow is cut off at the scene's edge. A scene always cuts off what sticks out of it, even when **Clip content** is off for the frame in Figma. A turned frame arrives upright.
 - **A background image** of a frame that is cropped, tiled or adjusted covers the frame instead.
 - **Blend modes** linear burn and linear dodge become multiply and screen.
 - **Luminance masks** mask by transparency.
@@ -144,7 +144,7 @@ Check the output with Moshionly's own import code (Node and Rust):
 plugins/figma/acceptance/run.sh
 ```
 
-It converts the fixture designs, runs each through the checks behind the app's `/import`, imports it as new artboards, into an artboard, and once more over itself after animating every layer (every animation must survive), and checks that `fixtures/core-fields.json` still matches core. When core's node types change, rewrite that file with `cargo run --manifest-path plugins/figma/acceptance/Cargo.toml -- fields plugins/figma/fixtures/core-fields.json`.
+It converts the fixture designs, runs each through the checks behind the app's `/import`, imports it as new scenes, into a scene, and once more over itself after animating every layer (every animation must survive), and checks that `fixtures/core-fields.json` still matches core. When core's node types change, rewrite that file with `cargo run --manifest-path plugins/figma/acceptance/Cargo.toml -- fields plugins/figma/fixtures/core-fields.json`.
 
 ### What the plugin sends
 
@@ -167,6 +167,6 @@ It converts the fixture designs, runs each through the checks behind the app's `
 }
 ```
 
-`nodes` are layers in Moshionly's node format ([docs/file-format.md](../../docs/file-format.md)), parents before children, siblings back to front, with Figma's node ids as temporary ids. Every layer has `source_id` = `figma:<file key>:<node id>`; layers the plugin adds for part of a node append `/<part>` (`/frame`, `/fill`, `/overlay`, `/mask`). Images are always embedded `data:` URIs. The panel sends no `mode`: Moshionly puts layers that came over before in place of their earlier versions and adds the rest (the format still accepts `mode`, `new_artboards` or `replace_matching`, as a hint that Moshionly ignores). **Copy** puts the same JSON on the clipboard.
+`nodes` are layers in Moshionly's node format ([docs/file-format.md](../../docs/file-format.md)), parents before children, siblings back to front, with Figma's node ids as temporary ids. A scene is the type `artboard` in that format, and a frame layer is the type `frame`. Every layer has `source_id` = `figma:<file key>:<node id>`; layers the plugin adds for part of a node append `/<part>` (`/frame`, `/fill`, `/overlay`, `/mask`). Images are always embedded `data:` URIs. The panel sends no `mode`: Moshionly puts layers that came over before in place of their earlier versions and adds the rest (the format still accepts `mode`, `new_artboards` or `replace_matching`, as a hint that Moshionly ignores). **Copy** puts the same JSON on the clipboard.
 
 In fixtures, which are JSON, Figma's mixed value (`figma.mixed`) is written as the string `"MIXED"`, and text runs that Figma reports through `getStyledTextSegments` are listed under `styledTextSegments`.

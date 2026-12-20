@@ -153,7 +153,7 @@ test('mirrored text, unknown layers and video are sent as pictures', async () =>
   assert.match(messages, /no video fills/);
 });
 
-test('a frame’s image fill becomes an image at the back of its group', async () => {
+test('a frame’s image fill becomes an image at the back of its frame', async () => {
   const hero = F.frame(
     {
       name: 'Hero',
@@ -170,14 +170,14 @@ test('a frame’s image fill becomes an image at the back of its group', async (
   assert.deepEqual(
     result.layers.map((layer) => [layer.id, layer.type, layer.parent]),
     [
-      [hero.id, 'group', result.nodes[0].id],
+      [hero.id, 'frame', result.nodes[0].id],
       [hero.id + '/fill', 'image', hero.id],
       [hero.id + '/overlay', 'rect', hero.id],
       [hero.children[0].id, 'text', hero.id],
     ],
   );
-  const [group, image, tint] = result.layers;
-  assert.equal(group.fill, '#000000', 'the paint under the image');
+  const [body, image, tint] = result.layers;
+  assert.equal(body.fill, '#000000', 'the paint under the image');
   assert.equal(image.name, 'Hero image');
   assert.equal(image.fit, 'contain');
   assert.equal(image.corner_radius, 16);
