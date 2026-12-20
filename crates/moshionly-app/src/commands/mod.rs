@@ -241,7 +241,8 @@ commands! {
     ZoomIn: View, "Zoom in", Some(icons::MAGNIFYING_GLASS_PLUS), cmd(Key::Plus);
     ZoomOut: View, "Zoom out", Some(icons::MAGNIFYING_GLASS_MINUS), cmd(Key::Minus);
     ZoomToFit: View, "Zoom to fit", Some(icons::ARROWS_IN_SIMPLE), shift(Key::Num1);
-    ZoomTo100: View, "Zoom to 100%", None, cmd(Key::Num0);
+    // ⇧0 as in Figma; ⌘0, which this had before, is an alternate.
+    ZoomTo100: View, "Zoom to 100%", None, shift(Key::Num0);
     ShowRulers: View, "Show rulers", Some(icons::RULER), shift(Key::R);
     ShowGuides: View, "Show guides", None, cmd(Key::Semicolon);
     LockGuides: View, "Lock guides", Some(icons::LOCK_SIMPLE), None;
@@ -263,21 +264,25 @@ commands! {
     NextFrame: Playback, "Next frame", Some(icons::CARET_RIGHT), key(Key::Period);
     BackTenFrames: Playback, "Back ten frames", Some(icons::CARET_DOUBLE_LEFT), shift(Key::Comma);
     AheadTenFrames: Playback, "Ahead ten frames", Some(icons::CARET_DOUBLE_RIGHT), shift(Key::Period);
-    ToggleLoop: Playback, "Loop playback", Some(icons::REPEAT), key(Key::L);
+    // L is the Line tool, as in Figma, so loop has a key of its own.
+    ToggleLoop: Playback, "Loop playback", Some(icons::REPEAT), alt(Key::L);
 
     ToolSelect: Tools, "Select", Some(icons::CURSOR), key(Key::V);
-    ToolArtboard: Tools, "Scene", Some(icons::FRAME_CORNERS), key(Key::A);
+    // S is the Scene tool here and Slice in Figma, on purpose: scenes are what
+    // this app is drawn on (see `CommandId::figma_difference`).
+    ToolArtboard: Tools, "Scene", Some(icons::FRAME_CORNERS), key(Key::S);
     ToolFrame: Tools, "Frame", Some(icons::HASH), key(Key::F);
     ToolRectangle: Tools, "Rectangle", Some(icons::RECTANGLE), key(Key::R);
     ToolEllipse: Tools, "Ellipse", Some(icons::CIRCLE), key(Key::O);
-    // No key for the line: L is still loop playback, and moving that is for the
-    // shortcuts to settle together. Shift and L is the arrow, as in Figma.
-    ToolLine: Tools, "Line", Some(icons::LINE_SEGMENT), None;
+    // Shift and L is the arrow, as in Figma.
+    ToolLine: Tools, "Line", Some(icons::LINE_SEGMENT), key(Key::L);
     ToolArrow: Tools, "Arrow", Some(icons::ARROW_UP_RIGHT), shift(Key::L);
-    ToolStar: Tools, "Star", Some(icons::STAR), key(Key::S);
+    // No key, as in Figma: S is the Scene tool.
+    ToolStar: Tools, "Star", Some(icons::STAR), None;
     ToolPen: Tools, "Pen", Some(icons::PEN_NIB), key(Key::P);
     ToolText: Tools, "Text", Some(icons::TEXT_T), key(Key::T);
-    ToolImage: Tools, "Image", Some(icons::IMAGE), key(Key::I);
+    // I is for the eyedropper, which does not exist yet.
+    ToolImage: Tools, "Image", Some(icons::IMAGE), cmd_shift(Key::K);
     AskAi: Tools, "Ask AI", Some(icons::SPARKLE), None;
     ConnectAgent: Tools, "Connect an agent…", Some(icons::ROBOT), None;
 }
@@ -296,13 +301,36 @@ impl CommandId {
             Modifiers::SHIFT,
             Key::Exclamationmark,
         )];
+        // ⌘0 was Zoom to 100% before ⇧0 was, and is not shown.
+        const ZOOM_100: &[KeyboardShortcut] =
+            &[KeyboardShortcut::new(Modifiers::COMMAND, Key::Num0)];
         match self {
             // On most layouts "+" is Shift and "=", so accept the bare key too.
             Self::ZoomIn => ZOOM_IN,
+            Self::ZoomTo100 => ZOOM_100,
             Self::ZoomToFit => ZOOM_FIT,
             Self::Delete => DELETE,
             Self::Actions => ACTIONS,
             _ => &[],
+        }
+    }
+
+    /// What is not the same as in Figma about this command's key, in a
+    /// sentence for the list of shortcuts, or `None` when Figma has the same
+    /// key for it, or has nothing like it. Only the differences that are on
+    /// purpose are listed.
+    pub fn figma_difference(self) -> Option<&'static str> {
+        match self {
+            Self::ToolArtboard => {
+                Some("S picks the Scene tool here, on purpose. In Figma it picks the Slice tool.")
+            }
+            Self::SwitchMode => {
+                Some("Figma does not use M. Here it switches between Design and Animate.")
+            }
+            Self::ToggleLoop => Some(
+                "Figma has no loop playback, and L is the Line tool in both, so loop has a key of its own.",
+            ),
+            _ => None,
         }
     }
 
@@ -802,23 +830,28 @@ mod tests {
             frame(&ctx, &mut registry, press(Modifiers::COMMAND, Key::Z)),
             [CommandId::Undo]
         );
-        // L is still loop playback; the arrow is Shift and L, as in Figma.
+        // L is the line, the arrow is Shift and L as in Figma, and loop
+        // playback is Option and L.
         assert_eq!(
             frame(&ctx, &mut registry, press(Modifiers::NONE, Key::L)),
-            [CommandId::ToggleLoop]
+            [CommandId::ToolLine]
         );
         assert_eq!(
             frame(&ctx, &mut registry, press(Modifiers::SHIFT, Key::L)),
             [CommandId::ToolArrow]
         );
-        // ⌘S saves; plain S is the star tool.
+        assert_eq!(
+            frame(&ctx, &mut registry, press(Modifiers::ALT, Key::L)),
+            [CommandId::ToggleLoop]
+        );
+        // ⌘S saves; plain S is the scene tool.
         assert_eq!(
             frame(&ctx, &mut registry, press(Modifiers::COMMAND, Key::S)),
             [CommandId::Save]
         );
         assert_eq!(
             frame(&ctx, &mut registry, press(Modifiers::NONE, Key::S)),
-            [CommandId::ToolStar]
+            [CommandId::ToolArtboard]
         );
     }
 
@@ -993,8 +1026,10 @@ mod tests {
                 [CommandId::Actions]
             );
         }
-        // A plain P typed there is a letter, not the Pen.
+        // A plain P typed there is a letter, not the Pen, and Option and L
+        // types a character too.
         assert!(typing(&ctx, &mut registry, press(Modifiers::NONE, Key::P)).is_empty());
+        assert!(typing(&ctx, &mut registry, press(Modifiers::ALT, Key::L)).is_empty());
     }
 
     #[test]
@@ -1127,9 +1162,8 @@ mod tests {
     fn option_with_a_tool_key_aligns_and_leaves_the_tool_alone() {
         let ctx = Context::default();
         let mut registry = CommandRegistry::new();
-        // A, S and V are tools on their own.
+        // S and V are tools on their own; A is not one any more.
         for (alone, with_alt, align) in [
-            (Key::A, Key::A, CommandId::AlignLeft),
             (Key::S, Key::S, CommandId::AlignBottom),
             (Key::V, Key::V, CommandId::AlignVerticalCenter),
         ] {
@@ -1142,6 +1176,11 @@ mod tests {
                 [command_for_key(alone).unwrap()]
             );
         }
+        assert_eq!(
+            frame(&ctx, &mut registry, press(Modifiers::ALT, Key::A)),
+            [CommandId::AlignLeft]
+        );
+        assert!(frame(&ctx, &mut registry, press(Modifiers::NONE, Key::A)).is_empty());
         // Even while the command cannot run, the tool does not take its key.
         registry.set_enabled(CommandId::AlignLeft, false);
         assert!(frame(&ctx, &mut registry, press(Modifiers::ALT, Key::A)).is_empty());
@@ -1241,6 +1280,66 @@ mod tests {
         assert_eq!(registry.hint(CommandId::AlignTop), None);
         registry.set_hint(CommandId::AlignLeft, None);
         assert_eq!(registry.hint(CommandId::AlignLeft), None);
+    }
+
+    #[test]
+    fn the_keys_are_figmas() {
+        let ctx = Context::default();
+        let mut registry = CommandRegistry::new();
+        let command_shift = Modifiers::COMMAND | Modifiers::SHIFT;
+        let mut expect = |modifiers: Modifiers, key: Key, ran: &[CommandId]| {
+            assert_eq!(
+                frame(&ctx, &mut registry, press(modifiers, key)),
+                ran,
+                "{modifiers:?} {key:?}"
+            );
+        };
+        // The tools. S is the Scene tool on purpose (Slice in Figma), A picks
+        // nothing, F is the frame, L the line, ⇧L the arrow and I nothing
+        // until the eyedropper exists. The image tool is ⇧⌘K, and Import
+        // image or SVG… keeps ⇧⌘I.
+        expect(Modifiers::NONE, Key::S, &[CommandId::ToolArtboard]);
+        expect(Modifiers::NONE, Key::A, &[]);
+        expect(Modifiers::NONE, Key::F, &[CommandId::ToolFrame]);
+        expect(Modifiers::NONE, Key::L, &[CommandId::ToolLine]);
+        expect(Modifiers::SHIFT, Key::L, &[CommandId::ToolArrow]);
+        expect(Modifiers::NONE, Key::I, &[]);
+        expect(command_shift, Key::K, &[CommandId::ToolImage]);
+        expect(command_shift, Key::I, &[CommandId::ImportImage]);
+        // Loop playback is nobody's but ours: Option and L.
+        expect(Modifiers::ALT, Key::L, &[CommandId::ToggleLoop]);
+        // ⇧0 is 100%, and ⌘0 still is.
+        expect(Modifiers::SHIFT, Key::Num0, &[CommandId::ZoomTo100]);
+        expect(Modifiers::COMMAND, Key::Num0, &[CommandId::ZoomTo100]);
+        // Group and Ungroup are as they were, and Enter still edits the
+        // points of a path.
+        expect(Modifiers::COMMAND, Key::G, &[CommandId::Group]);
+        expect(command_shift, Key::G, &[CommandId::Ungroup]);
+        expect(Modifiers::NONE, Key::Enter, &[CommandId::EditPoints]);
+        // ⌘P and ⌘K both open the Actions panel.
+        expect(Modifiers::COMMAND, Key::P, &[CommandId::Actions]);
+        expect(Modifiers::COMMAND, Key::K, &[CommandId::Actions]);
+        // M is ours, and the Star tool has no key.
+        expect(Modifiers::NONE, Key::M, &[CommandId::SwitchMode]);
+        assert_eq!(CommandId::ToolStar.shortcut(), None);
+    }
+
+    #[test]
+    fn the_keys_that_differ_from_figma_say_so() {
+        let differ: Vec<CommandId> = CommandId::ALL
+            .iter()
+            .copied()
+            .filter(|id| id.figma_difference().is_some())
+            .collect();
+        // S is the Scene tool, M switches the tab, and loop has its own key.
+        assert_eq!(
+            differ,
+            [
+                CommandId::SwitchMode,
+                CommandId::ToggleLoop,
+                CommandId::ToolArtboard
+            ]
+        );
     }
 
     #[test]

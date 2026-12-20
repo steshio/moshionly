@@ -1415,6 +1415,7 @@ impl Shell {
                 Some((command, reason.to_owned()))
             })
             .collect();
+        let loop_shortcut = CommandId::ToggleLoop.shortcut_label();
         let timeline = paint_side(ui, floating, "timeline", layout.timeline, |ui| {
             Timeline::new(&mut self.timeline, &groups)
                 .disabled_commands(&disabled)
@@ -1425,6 +1426,7 @@ impl Shell {
                 .playing(self.playback.is_playing())
                 .follow_playhead(self.playback.is_playing())
                 .looping(self.looping)
+                .loop_shortcut(loop_shortcut.as_deref())
                 .snapping(self.snapping)
                 .show(ui, layout.timeline)
         });

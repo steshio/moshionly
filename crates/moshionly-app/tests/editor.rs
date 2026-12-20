@@ -606,11 +606,20 @@ fn shape_shortcuts_update_the_toolbar_shape() {
         harness.state().shape_tool(),
         moshionly_app::shell::Tool::Ellipse
     );
-    harness.key_press(Key::S);
+    // L is the line, and the tile shows it. S is the scene tool, not the
+    // star: it leaves the shape the tile shows alone.
+    harness.key_press(Key::L);
     harness.run();
     assert_eq!(
         harness.state().shape_tool(),
-        moshionly_app::shell::Tool::Star
+        moshionly_app::shell::Tool::Line
+    );
+    harness.key_press(Key::S);
+    harness.run();
+    assert_eq!(harness.state().tool(), moshionly_app::shell::Tool::Artboard);
+    assert_eq!(
+        harness.state().shape_tool(),
+        moshionly_app::shell::Tool::Line
     );
     harness.key_press(Key::R);
     harness.run();

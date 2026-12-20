@@ -217,6 +217,25 @@ fn find(nodes: &[moshionly_core::SceneNode], id: &str) -> Option<f32> {
 }
 
 #[test]
+fn the_loop_button_tooltip_shows_its_key() {
+    let mut harness = demo();
+    let at = harness.get_by_label("Loop playback").rect().center();
+    harness.hover_at(at);
+    for _ in 0..60 {
+        harness.step();
+    }
+    let key = if cfg!(target_os = "macos") {
+        "⌥L"
+    } else {
+        "Alt+L"
+    };
+    assert!(
+        harness.query_by_label(key).is_some(),
+        "the tooltip names the key of loop playback"
+    );
+}
+
+#[test]
 fn playing_moves_the_playhead_with_the_clock_and_stops_at_the_end() {
     let mut harness = demo();
     harness.key_press(Key::End);
@@ -224,7 +243,8 @@ fn playing_moves_the_playhead_with_the_clock_and_stops_at_the_end() {
     assert_eq!(harness.state().editor().playhead(), 4000.0);
     harness.key_press(Key::Home);
     harness.run();
-    harness.key_press(Key::L);
+    // Loop playback is Option and L: L is the line tool.
+    harness.key_press_modifiers(Modifiers::ALT, Key::L);
     harness.run();
     // Space plays: from the start, a sixtieth of a second a frame.
     harness.key_press(Key::Space);

@@ -64,6 +64,7 @@ pub struct Timeline<'a> {
     duration: f64,
     playing: bool,
     looping: bool,
+    loop_shortcut: Option<&'a str>,
     snapping: bool,
     follow: bool,
     disabled: &'a [(BarCommand, String)],
@@ -89,6 +90,7 @@ impl<'a> Timeline<'a> {
             duration: 0.0,
             playing: false,
             looping: false,
+            loop_shortcut: None,
             snapping: true,
             follow: false,
             disabled: &[],
@@ -139,6 +141,13 @@ impl<'a> Timeline<'a> {
         self
     }
 
+    /// The key that turns looping on and off, shown in the loop button's
+    /// tooltip.
+    pub fn loop_shortcut(mut self, shortcut: Option<&'a str>) -> Self {
+        self.loop_shortcut = shortcut;
+        self
+    }
+
     /// Whether dragged things snap, for the snapping button.
     pub fn snapping(mut self, snapping: bool) -> Self {
         self.snapping = snapping;
@@ -166,6 +175,7 @@ impl<'a> Timeline<'a> {
             duration,
             playing,
             looping,
+            loop_shortcut,
             snapping,
             follow,
             disabled,
@@ -656,10 +666,13 @@ impl<'a> Timeline<'a> {
         header::transport(
             ui,
             &layout,
-            playhead,
-            duration,
-            playing,
-            looping,
+            &header::Transport {
+                playhead,
+                duration,
+                playing,
+                looping,
+                loop_shortcut,
+            },
             &mut events,
         );
         header::zoom_controls(ui, &layout, state, snapping, &mut events);

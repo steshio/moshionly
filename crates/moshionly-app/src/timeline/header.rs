@@ -19,18 +19,36 @@ use crate::{
 /// Least distance between two ruler labels, in points.
 const LABEL_SPACING: f32 = 72.0;
 
+/// What the transport shows.
+pub(super) struct Transport<'a> {
+    /// The current time, in milliseconds.
+    pub playhead: f64,
+    /// The length of the scene, in milliseconds.
+    pub duration: f64,
+    /// Whether the animation is playing.
+    pub playing: bool,
+    /// Whether playback loops.
+    pub looping: bool,
+    /// The key that turns loop playback on and off, for the button's tooltip.
+    pub loop_shortcut: Option<&'a str>,
+}
+
 /// The transport and the time readout, above the label column: Play or
 /// Pause, Loop, then the time. Jumping to the start and the end is for the
 /// keys (Home and End) and the commands, not buttons.
 pub(super) fn transport(
     ui: &mut Ui,
     layout: &TimelineLayout,
-    playhead: f64,
-    duration: f64,
-    playing: bool,
-    looping: bool,
+    shown: &Transport<'_>,
     events: &mut Vec<TimelineEvent>,
 ) {
+    let Transport {
+        playhead,
+        duration,
+        playing,
+        looping,
+        loop_shortcut,
+    } = *shown;
     let theme = Theme::of(ui);
     let c = &theme.color;
     let rect = layout.transport;
@@ -54,15 +72,14 @@ pub(super) fn transport(
     if bar.add(IconButton::new(icon).tooltip(tip)).clicked() {
         events.push(TimelineEvent::PlayToggled { playing: !playing });
     }
-    if bar
-        .add(
-            IconButton::new(icons::REPEAT)
-                .selected(looping)
-                .dimmed(!looping)
-                .tooltip("Loop playback"),
-        )
-        .clicked()
-    {
+    let mut repeat = IconButton::new(icons::REPEAT)
+        .selected(looping)
+        .dimmed(!looping)
+        .tooltip("Loop playback");
+    if let Some(shortcut) = loop_shortcut {
+        repeat = repeat.shortcut(shortcut);
+    }
+    if bar.add(repeat).clicked() {
         events.push(TimelineEvent::LoopToggled { looping: !looping });
     }
     bar.add_space(theme.space.sm);
