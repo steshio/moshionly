@@ -19,6 +19,7 @@ use super::images::ImageCache;
 use super::messages::{self, ListAction, ListView};
 use super::picker::{self, Origin, PickerState, SheetView};
 use super::{AgentStatus, Queued};
+use crate::commands::pressed_with_shift_or_alt;
 use crate::shell::AgentLight;
 use crate::theme::{Theme, icons};
 use crate::widgets::{ButtonKind, TextButton, divider, paint, tooltip};
@@ -639,7 +640,10 @@ fn keys(ui: &mut Ui, state: &mut PanelState, window_open: bool, answering: bool)
             state.picker.open(origin);
         }
     }
-    if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::L)) {
+    // Only a bare ⌘L: ⇧⌘L is Lock layer, which is the editor's.
+    if ui.input_mut(|i| {
+        !pressed_with_shift_or_alt(i, Key::L) && i.consume_key(Modifiers::COMMAND, Key::L)
+    }) {
         if state.picker.open {
             state.picker.close();
         }
