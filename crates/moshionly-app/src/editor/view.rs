@@ -6,10 +6,11 @@
 //! rotated box and text has the size it is drawn at.
 
 use egui::{Modifiers, Pos2, Rect, Vec2, pos2, vec2};
+use moshionly_core::eval::{inside_id, split_inside_id};
 use moshionly_core::{Family, NodeId, NodeType, Point};
 
 use super::Editor;
-use super::selection::{self, Pick};
+use super::selection::{self, Pick, Picked};
 use crate::viewport::OrientedBox;
 
 /// How far, in screen points, a click may miss a thin line and still hit it.
@@ -153,6 +154,11 @@ impl Editor {
         if let Some(drawn) = self.drawn_box_of(id) {
             return Some(drawn);
         }
+        // A layer inside a copy that is not drawn has no box of its own:
+        // the main's box is not where this copy shows it.
+        if self.selection.is_inside_layer(&self.document, id) {
+            return None;
+        }
         let artboard = self.document.artboard_of(id)?.id.clone();
         let origin = self.artboard_rect(&artboard)?.min;
         let node = self.document.get(id)?;
@@ -177,11 +183,26 @@ impl Editor {
         if let Some(rect) = self.artboard_rect(id) {
             return Some(OrientedBox::from_rect(rect));
         }
-        let artboard = self.document.artboard_of(id)?.id.clone();
+        let artboard = self.artboard_of_shown(id)?.id.clone();
         let origin = self.artboard_rect(&artboard)?.min;
         let scene = self.scene(&artboard)?;
-        let bounds = self.renderer.bounds_of(&scene, id)?;
+        // A layer of the copy being gone into is told apart in its scene.
+        let shown = match self.selection.inside() {
+            Some(instance) if self.selection.is_inside_layer(&self.document, id) => {
+                inside_id(instance, id)
+            }
+            _ => id.clone(),
+        };
+        let bounds = self.renderer.bounds_of(&scene, &shown)?;
         Some(box_from_corners(bounds.corners, origin))
+    }
+
+    /// Whether `id` is not drawn on the canvas for being hidden, or being
+    /// inside a layer that is. A layer inside the copy being gone into is
+    /// drawn or not by what the copy shows, which its box says.
+    pub fn is_hidden_on_canvas(&self, id: &NodeId) -> bool {
+        !self.selection.is_inside_layer(&self.document, id)
+            && selection::is_hidden(&self.document, id)
     }
 
     /// The box the selection handles go on: the selected node's own box,
@@ -193,7 +214,7 @@ impl Editor {
             .selection
             .ids()
             .iter()
-            .filter(|id| !selection::is_hidden(&self.document, id))
+            .filter(|id| !self.is_hidden_on_canvas(id))
             .cloned()
             .collect();
         match ids.as_slice() {
@@ -207,9 +228,10 @@ impl Editor {
         }
     }
 
-    /// The layer a click at `world` would select. `zoom` sets how far a
-    /// thin line may be missed.
-    pub fn layer_at(&mut self, world: Pos2, pick: Pick, zoom: f32) -> Option<NodeId> {
+    /// The layer a click at `world` would select, and the copy of a
+    /// component it is a layer of when the click is inside the one that is
+    /// gone into. `zoom` sets how far a thin line may be missed.
+    pub fn layer_at(&mut self, world: Pos2, pick: Pick, zoom: f32) -> Option<Picked> {
         let artboard = self.artboard_at(world)?;
         let origin = self.artboard_rect(&artboard)?.min;
         let scene = self.scene(&artboard)?;
@@ -218,8 +240,26 @@ impl Editor {
         let reach = f64::from(HIT_REACH / zoom.max(1e-3));
         let hits = self.renderer.hit_test_within(&scene, point, reach);
         let selected = self.selection.ids().to_vec();
-        hits.iter()
-            .find_map(|leaf| selection::pick(&self.document, leaf, &selected, pick))
+        let opened = self.selection.inside().cloned();
+        hits.iter().find_map(|leaf| {
+            // A layer inside the copy that is gone into: the click picks
+            // among the layers of its main.
+            if let (Some(instance), Some((from, layer))) = (&opened, split_inside_id(leaf))
+                && &from == instance
+            {
+                let main = self.document.get(instance)?.component()?;
+                return selection::pick_inside(&self.document, main, &layer, &selected, pick).map(
+                    |id| Picked {
+                        id,
+                        inside: Some(instance.clone()),
+                    },
+                );
+            }
+            // What is selected inside a copy is not selected for the layers
+            // outside it, where the main's layers are laid out again.
+            let outside: &[NodeId] = if opened.is_some() { &[] } else { &selected };
+            selection::pick(&self.document, leaf, outside, pick).map(Picked::plain)
+        })
     }
 
     /// Updates the selection for a click at `world`: shift adds or removes,
@@ -235,18 +275,20 @@ impl Editor {
         };
         let target = self.layer_at(world, pick, zoom).or_else(|| {
             // An artboard with nothing in it is picked by its inside.
-            self.artboard_at(world).filter(|id| {
-                self.document.children(id, Family::Layer).is_empty()
-                    && !selection::is_held(&self.document, id)
-            })
+            self.artboard_at(world)
+                .filter(|id| {
+                    self.document.children(id, Family::Layer).is_empty()
+                        && !selection::is_held(&self.document, id)
+                })
+                .map(Picked::plain)
         });
         if let Some(artboard) = self.artboard_at(world) {
             self.artboard = Some(artboard);
         }
         match (target, modifiers.shift) {
-            (Some(id), true) => self.selection.toggle(id),
-            (Some(id), false) => {
-                self.selection.select(id);
+            (Some(picked), true) => self.selection.toggle_picked(picked),
+            (Some(picked), false) => {
+                self.selection.select_picked(picked);
                 self.actions.clear();
             }
             (None, true) => {}
@@ -255,20 +297,71 @@ impl Editor {
     }
 
     /// Updates the selection for a double click at `world`: one level into
-    /// the selected group. Returns the text layer to edit when the double
-    /// click lands on a text layer that was already selected.
+    /// the selected group. A double click on a copy of a component that is
+    /// selected goes into it: the layer of its main under the pointer is
+    /// selected, as a layer of this copy. Returns the text layer to edit
+    /// when the double click lands on a text layer that was already
+    /// selected.
     pub fn double_click(&mut self, world: Pos2, zoom: f32) -> Option<NodeId> {
         let before = self.selection.ids().to_vec();
+        let was_inside = self.selection.inside().is_some();
         let target = self.layer_at(world, Pick::EnterGroup, zoom)?;
-        let is_text = self
-            .document
-            .get(&target)
-            .is_some_and(|node| node.node_type() == NodeType::Text);
-        if is_text && before.contains(&target) {
-            return Some(target);
+        if target.inside.is_none() && !was_inside {
+            let is_instance = self
+                .document
+                .get(&target.id)
+                .is_some_and(|node| node.node_type() == NodeType::Instance);
+            // The copy was selected by the click that began the double
+            // click: go into it.
+            if is_instance
+                && before.contains(&target.id)
+                && self.enter_copy(&target.id, world, zoom)
+            {
+                return None;
+            }
         }
-        self.selection.select(target);
+        let is_text = target.inside.is_none()
+            && self
+                .document
+                .get(&target.id)
+                .is_some_and(|node| node.node_type() == NodeType::Text);
+        if is_text && before.contains(&target.id) {
+            return Some(target.id);
+        }
+        self.selection.select_picked(target);
         None
+    }
+
+    /// Goes into the copy `instance` and selects the layer of its main
+    /// that is under `world` there. Returns whether there was one: when
+    /// the pointer is on nothing but what the main draws itself (its
+    /// background), the copy is not gone into.
+    pub fn enter_copy(&mut self, instance: &NodeId, world: Pos2, zoom: f32) -> bool {
+        let is_copy = self
+            .document
+            .get(instance)
+            .is_some_and(|node| node.node_type() == NodeType::Instance);
+        if !is_copy {
+            return false;
+        }
+        let before = self.selection.clone();
+        // The scene tells the layers inside the copy apart only once the
+        // selection says it is gone into.
+        self.selection.select_inside(instance.clone(), []);
+        let found = self
+            .layer_at(world, Pick::Normal, zoom)
+            .filter(|picked| picked.inside.as_ref() == Some(instance));
+        match found {
+            Some(picked) => {
+                self.selection.select_picked(picked);
+                self.actions.clear();
+                true
+            }
+            None => {
+                self.selection = before;
+                false
+            }
+        }
     }
 
     /// The layers a marquee over `rect` catches: the top-level layers of
@@ -307,7 +400,9 @@ impl Editor {
     /// The layer the pointer is over, as a click would pick it, for the
     /// hover outline.
     pub fn update_hover(&mut self, world: Option<Pos2>, zoom: f32) {
-        self.hover = world.and_then(|world| self.layer_at(world, Pick::Normal, zoom));
+        self.hover = world
+            .and_then(|world| self.layer_at(world, Pick::Normal, zoom))
+            .map(|picked| picked.id);
     }
 }
 
@@ -356,6 +451,28 @@ pub(crate) mod tests {
             {"id":"turned","parent":"ab","index":"a1","type":"rect","x":600,"y":600,"width":200,"height":100,"rotation":45,"fill":"#00FF00"},
             {"id":"loose","parent":"ab","index":"a2","type":"rect","x":700,"y":100,"width":50,"height":50,"fill":"#0000FF"},
             {"id":"ab2","parent":null,"index":"a1","type":"artboard","x":1100,"width":500,"height":500}
+            ]}"##,
+        )
+        .unwrap();
+        let session = SessionHandle::new(Session::new(document));
+        Editor::new(
+            session,
+            Renderer::new(FontLibrary::bundled(), AssetLoader::default()),
+        )
+    }
+
+    /// One artboard with a card component (a title and a red bar along its
+    /// bottom edge, nothing behind them) at (100, 100), and a copy of the
+    /// card at (500, 100). The bar of the copy is at world (500, 180) to
+    /// (700, 200).
+    pub(crate) fn editor_with_a_copy() -> Editor {
+        let document = io::parse(
+            r##"{"format":"moshionly","version":6,"name":"Test","nodes":[
+            {"id":"ab","parent":null,"index":"a0","type":"artboard","width":1000,"height":1000,"fill":"#FFFFFF"},
+            {"id":"main","parent":"ab","index":"a0","type":"component","name":"Card","x":100,"y":100,"width":200,"height":100},
+            {"id":"title","parent":"main","index":"a0","type":"text","x":10,"y":10,"width":100,"height":30,"content":"Buy","font_size":24,"fill":"#000000"},
+            {"id":"bar","parent":"main","index":"a1","type":"rect","x":0,"y":80,"width":200,"height":20,"fill":"#FF0000"},
+            {"id":"copy","parent":"ab","index":"a1","type":"instance","component":"main","x":500,"y":100,"width":200,"height":100}
             ]}"##,
         )
         .unwrap();
@@ -585,5 +702,84 @@ pub(crate) mod tests {
         editor.update_hover(None, 1.0);
         assert_eq!(editor.hover, None);
         let _ = Arc::clone(editor.document());
+    }
+
+    #[test]
+    fn a_double_click_on_a_selected_copy_goes_into_it_and_selects_the_layer_there() {
+        let mut editor = editor_with_a_copy();
+        let on_the_bar = pos2(600.0, 190.0);
+        editor.click(on_the_bar, Modifiers::NONE, 1.0);
+        assert_eq!(editor.selection.ids(), [id("copy")]);
+        assert_eq!(editor.selection.inside(), None);
+        assert_eq!(editor.double_click(on_the_bar, 1.0), None);
+        assert_eq!(editor.selection.ids(), [id("bar")]);
+        assert_eq!(editor.selection.inside(), Some(&id("copy")));
+        // The layer's box is where the copy draws it, not where the main
+        // draws it.
+        let bar = editor.box_of(&id("bar")).unwrap();
+        assert_eq!(
+            bar.bounds(),
+            Rect::from_min_size(pos2(500.0, 180.0), vec2(200.0, 20.0))
+        );
+        assert_eq!(editor.selection_box().unwrap().bounds(), bar.bounds());
+        // The canvas is the one of the artboard the copy is on.
+        assert_eq!(editor.artboard(), Some(&id("ab")));
+    }
+
+    #[test]
+    fn a_double_click_off_the_layers_of_a_copy_does_not_go_into_it() {
+        let mut editor = editor_with_a_copy();
+        // Inside the copy's box, on nothing the main draws.
+        let on_nothing = pos2(680.0, 130.0);
+        editor.click(pos2(600.0, 190.0), Modifiers::NONE, 1.0);
+        assert_eq!(editor.double_click(on_nothing, 1.0), None);
+        assert_eq!(editor.selection.inside(), None);
+        // A copy that is not selected is selected, not gone into, by a
+        // double click.
+        editor.selection.clear();
+        assert_eq!(editor.double_click(pos2(600.0, 190.0), 1.0), None);
+        assert_eq!(editor.selection.ids(), [id("copy")]);
+        assert_eq!(editor.selection.inside(), None);
+    }
+
+    #[test]
+    fn clicks_inside_a_copy_pick_its_layers_and_a_click_outside_leaves_it() {
+        let mut editor = editor_with_a_copy();
+        editor.click(pos2(600.0, 190.0), Modifiers::NONE, 1.0);
+        editor.double_click(pos2(600.0, 190.0), 1.0);
+        // The title of the copy, then back to the bar.
+        editor.click(pos2(520.0, 120.0), Modifiers::NONE, 1.0);
+        assert_eq!(editor.selection.ids(), [id("title")]);
+        assert_eq!(editor.selection.inside(), Some(&id("copy")));
+        editor.click(pos2(600.0, 190.0), Modifiers::SHIFT, 1.0);
+        assert_eq!(editor.selection.ids(), [id("title"), id("bar")]);
+        // The main's own layers, drawn elsewhere, are not the copy's.
+        editor.click(pos2(200.0, 190.0), Modifiers::NONE, 1.0);
+        assert_eq!(editor.selection.inside(), None);
+        assert_eq!(editor.selection.ids(), [id("main")]);
+        // Going in again and clicking on nothing lets the selection go.
+        editor.click(pos2(600.0, 190.0), Modifiers::NONE, 1.0);
+        editor.double_click(pos2(600.0, 190.0), 1.0);
+        editor.click(pos2(900.0, 900.0), Modifiers::NONE, 1.0);
+        assert!(editor.selection.is_empty());
+        assert_eq!(editor.selection.inside(), None);
+    }
+
+    #[test]
+    fn the_scene_tells_the_layers_of_the_copy_being_gone_into_apart() {
+        let mut editor = editor_with_a_copy();
+        let artboard = id("ab");
+        let outside = editor.scene(&artboard).unwrap();
+        editor.selection.select_inside(id("copy"), [id("bar")]);
+        let inside = editor.scene(&artboard).unwrap();
+        assert!(!Arc::ptr_eq(&outside, &inside), "evaluated again");
+        assert!(
+            Arc::ptr_eq(&inside, &editor.scene(&artboard).unwrap()),
+            "cached"
+        );
+        editor.selection.clear();
+        let left = editor.scene(&artboard).unwrap();
+        assert!(!Arc::ptr_eq(&inside, &left), "evaluated again once left");
+        assert!(Arc::ptr_eq(&left, &editor.scene(&artboard).unwrap()));
     }
 }

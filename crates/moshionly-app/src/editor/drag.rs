@@ -86,6 +86,11 @@ impl Editor {
     /// included), and not inside another selected node (which carries
     /// them along).
     pub(crate) fn drag_ids(&self) -> Vec<NodeId> {
+        // Inside a copy of a component the layers are the main's: they are
+        // not moved, resized or turned in one copy.
+        if self.selection.inside().is_some() {
+            return Vec::new();
+        }
         let ids = self.selection.ids();
         ids.iter()
             .filter(|id| {
@@ -177,6 +182,9 @@ impl Editor {
     /// selection is copied first and the copies move (Alt-drag). Opens the
     /// gesture.
     pub fn begin_move(&mut self, world: Pos2, duplicate: bool) -> Option<Drag> {
+        if self.selection.inside().is_some() {
+            return None;
+        }
         if duplicate {
             let ids: Vec<NodeId> = self.drag_items().into_iter().map(|item| item.id).collect();
             if ids.is_empty() {

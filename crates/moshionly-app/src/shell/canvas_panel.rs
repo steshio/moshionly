@@ -10,7 +10,7 @@ use crate::{
     canvas::{RenderKey, plan},
     commands::CommandId,
     editor::{
-        Pick,
+        Pick, Picked,
         create::{CreateDrag, CreateError, click_origin, tool_type},
         drag::Drag,
         gradient::GradientDrag,
@@ -313,7 +313,7 @@ impl Shell {
             .selection
             .ids()
             .iter()
-            .filter(|id| !selection::is_hidden(self.editor.document(), id))
+            .filter(|id| !self.editor.is_hidden_on_canvas(id))
             .cloned()
             .collect();
         if ids.len() > 1 {
@@ -330,6 +330,12 @@ impl Shell {
                 .into_iter()
                 .map(|path| (path.points, path.stops))
                 .collect();
+        } else if self.editor.selection.inside().is_some() {
+            // Inside a copy of a component a layer can be changed but not
+            // moved or resized, which belong to the main: it is outlined,
+            // with no handles.
+            overlays.outlines.extend(self.editor.selection_box());
+            overlays.show_size = false;
         } else if let Some(line) = self.editor.handled_line() {
             // A line is held by its two ends, not by a box around them.
             overlays.line = Some([line.start, line.end]);
@@ -345,7 +351,7 @@ impl Shell {
         }
         if let Some(hover) = self.editor.hover.clone()
             && !self.editor.selection.contains(&hover)
-            && !selection::is_hidden(self.editor.document(), &hover)
+            && !self.editor.is_hidden_on_canvas(&hover)
         {
             overlays.hover = self.editor.box_of(&hover);
         }
@@ -712,8 +718,8 @@ impl Shell {
             .selection_box()
             .is_some_and(|selection| selection.contains(world));
         let menu = if let Some(target) = target {
-            if !self.editor.selection.contains(&target) {
-                self.editor.selection.select(target);
+            if !self.editor.selection.contains(&target.id) {
+                self.editor.selection.select_picked(target);
             }
             MenuTarget::Layers
         } else if in_selection_box && !self.editor.selection.is_empty() {
@@ -1044,7 +1050,7 @@ impl Shell {
             ids.contains(id) || ids.iter().any(|other| document.is_ancestor(other, id))
         };
         let moves = match target {
-            Some(target) if selected(&target) => true,
+            Some(target) if selected(&target.id) => true,
             Some(target) => {
                 self.select_for_drag(target, modifiers);
                 true
@@ -1064,7 +1070,7 @@ impl Shell {
             // like a frame; on any other scene the drag selects its layers.
             None => match self.editor.scene_to_move(world) {
                 Some(scene) => {
-                    self.select_for_drag(scene.clone(), modifiers);
+                    self.select_for_drag(Picked::plain(scene.clone()), modifiers);
                     self.editor.set_artboard(Some(scene));
                     true
                 }
@@ -1079,11 +1085,11 @@ impl Shell {
     }
 
     /// Selects `id` for a drag that started on it. Shift adds or removes it.
-    fn select_for_drag(&mut self, id: NodeId, modifiers: Modifiers) {
+    fn select_for_drag(&mut self, picked: Picked, modifiers: Modifiers) {
         if modifiers.shift {
-            self.editor.selection.toggle(id);
+            self.editor.selection.toggle_picked(picked);
         } else {
-            self.editor.selection.select(id);
+            self.editor.selection.select_picked(picked);
         }
     }
 
@@ -1209,9 +1215,10 @@ impl Shell {
         self.guides.clear();
     }
 
-    /// Starts a marquee at `world`. Shift keeps what is selected.
+    /// Starts a marquee at `world`. Shift keeps what is selected, except
+    /// layers inside a copy of a component, which are let go of.
     fn start_marquee(&mut self, world: Pos2, modifiers: Modifiers) {
-        let base = if modifiers.shift {
+        let base = if modifiers.shift && self.editor.selection.inside().is_none() {
             self.editor.selection.ids().to_vec()
         } else {
             self.editor.selection.clear();
