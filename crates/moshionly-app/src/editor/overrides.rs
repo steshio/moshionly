@@ -10,7 +10,7 @@
 
 use moshionly_core::build::{self, Reset, layer_as_shown};
 use moshionly_core::model::{LayerOverride, OverrideProperty};
-use moshionly_core::{Node, NodeId, NodeType};
+use moshionly_core::{Family, Node, NodeId, NodeType};
 
 use super::Editor;
 use super::describe::display_name;
@@ -33,7 +33,68 @@ pub struct InsideCopy {
     pub changed: Vec<OverrideProperty>,
 }
 
+/// A layer of a main that one of its copies changes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChangedLayer {
+    /// The layer, which is the main's.
+    pub id: NodeId,
+    /// What the layer is called in the main.
+    pub name: String,
+    /// The properties the copy changes on it, in the order the inspector
+    /// lists them.
+    pub properties: Vec<OverrideProperty>,
+}
+
 impl Editor {
+    /// The layers of its main that the copy `instance` changes, in the
+    /// order of the main's layer tree, with what it changes on each: the
+    /// way to a change on a layer the canvas cannot pick, such as one the
+    /// copy hides. Nothing for what is not a copy, and for changes that
+    /// name a layer that is not in the main.
+    pub fn changed_layers(&self, instance: &NodeId) -> Vec<ChangedLayer> {
+        let Some(node) = self.document.get(instance) else {
+            return Vec::new();
+        };
+        let (Some(main), Some(overrides)) = (node.component(), node.data.overrides()) else {
+            return Vec::new();
+        };
+        self.document
+            .walk(main, Family::Layer)
+            .filter_map(|(_, layer)| {
+                let change = overrides.get(&layer.id)?;
+                Some(ChangedLayer {
+                    id: layer.id.clone(),
+                    name: display_name(layer),
+                    properties: change.properties(),
+                })
+            })
+            .collect()
+    }
+
+    /// Goes into the copy `instance` and selects `layer` of its main
+    /// there, drawn or not. Returns whether `instance` is a copy of a
+    /// component that has the layer.
+    pub fn select_in_copy(&mut self, instance: &NodeId, layer: &NodeId) -> bool {
+        let shows_it = self
+            .document
+            .get(instance)
+            .and_then(|node| node.component())
+            .is_some_and(|main| self.document.is_ancestor(main, layer));
+        if shows_it {
+            self.selection
+                .select_inside(instance.clone(), [layer.clone()]);
+            self.actions.clear();
+        }
+        shows_it
+    }
+
+    /// Takes every change the copy `instance` makes to `layer` off it, so
+    /// that the layer follows the main again there, whatever is selected.
+    /// One undo step. Returns whether anything was changed.
+    pub fn reset_layer_of(&mut self, instance: &NodeId, layer: &NodeId) -> Result<bool, String> {
+        self.reset(instance, &[Reset::Layer(layer.clone())], "Reset changes")
+    }
+
     /// The selected layers as the copy being gone into shows them, with
     /// what it changes on them. `None` unless the selection is inside a
     /// copy.
@@ -300,6 +361,61 @@ mod tests {
         assert_eq!(editor.changes_in_selection(), 0);
         assert_eq!(editor.reset_changes(), Ok(false));
         assert_eq!(editor.undo_label().as_deref(), Some("Undo Reset changes"));
+    }
+
+    #[test]
+    fn the_layers_a_copy_changes_are_listed_in_the_order_of_the_main() {
+        let mut editor = changed_copy();
+        let listed = editor.changed_layers(&id("copy"));
+        let names: Vec<(&str, &str)> = listed
+            .iter()
+            .map(|layer| (layer.id.as_str(), layer.name.as_str()))
+            .collect();
+        assert_eq!(names, [("title", "Buy"), ("bar", "Rectangle")]);
+        assert_eq!(
+            listed[0].properties,
+            [OverrideProperty::Opacity, OverrideProperty::Content]
+        );
+        assert_eq!(listed[1].properties, [OverrideProperty::Visibility]);
+        // What is not a copy, or changes nothing, lists nothing.
+        assert!(editor.changed_layers(&id("main")).is_empty());
+        assert!(editor.changed_layers(&id("nothing")).is_empty());
+        editor.reset_changes().unwrap();
+        editor.selection.select(id("copy"));
+        editor.reset_changes().unwrap();
+        assert!(editor.changed_layers(&id("copy")).is_empty());
+    }
+
+    #[test]
+    fn a_layer_the_copy_hides_is_selected_inside_the_copy_from_the_list() {
+        let mut editor = changed_copy();
+        editor.selection.select(id("copy"));
+        assert!(editor.select_in_copy(&id("copy"), &id("bar")));
+        assert_eq!(editor.selection.inside(), Some(&id("copy")));
+        assert_eq!(editor.selection.ids(), [id("bar")]);
+        let inside = editor.inside_copy().unwrap();
+        assert_eq!(inside.changed, [OverrideProperty::Visibility]);
+        // Not a layer of that copy's main, or not a copy: nothing happens.
+        editor.selection.select(id("copy"));
+        assert!(!editor.select_in_copy(&id("copy"), &id("ab")));
+        assert!(!editor.select_in_copy(&id("main"), &id("bar")));
+        assert!(!editor.select_in_copy(&id("nothing"), &id("bar")));
+        assert_eq!(editor.selection.ids(), [id("copy")]);
+        assert_eq!(editor.selection.inside(), None);
+    }
+
+    #[test]
+    fn one_layer_of_a_copy_is_reset_whatever_is_selected() {
+        let mut editor = changed_copy();
+        editor.selection.select(id("copy"));
+        assert_eq!(editor.reset_layer_of(&id("copy"), &id("bar")), Ok(true));
+        assert_eq!(
+            overrides(&editor),
+            json!({ "title": { "content": "Sell", "opacity": 50.0 } })
+        );
+        assert_eq!(editor.reset_layer_of(&id("copy"), &id("bar")), Ok(false));
+        assert_eq!(editor.undo_label().as_deref(), Some("Undo Reset changes"));
+        assert_eq!(editor.selection.ids(), [id("copy")], "still at the copy");
     }
 
     #[test]

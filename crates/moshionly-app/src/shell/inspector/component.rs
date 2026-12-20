@@ -15,12 +15,29 @@ use crate::{
         inspect::{Inspected, set_all, tidy},
     },
     theme::{Theme, Tone, icons},
-    widgets::{ButtonKind, TextButton, control_row, property_row, section},
+    widgets::{ButtonKind, IconButton, TextButton, control_row, property_row, section},
 };
 
 /// The furthest an instance's time offset goes either way: an hour, in
 /// milliseconds.
 const MAX_OFFSET: f64 = 3_600_000.0;
+
+/// The most layers listed under a copy as changed in it.
+const MAX_LISTED: usize = 12;
+
+/// The longest name of a layer shown in the list of what a copy changes,
+/// in characters.
+const LONGEST_NAME: usize = 22;
+
+/// `name` cut to fit a button, with an ellipsis when it is cut.
+fn shortened(name: &str) -> String {
+    let name = name.trim();
+    if name.chars().count() <= LONGEST_NAME {
+        return name.to_owned();
+    }
+    let kept: String = name.chars().take(LONGEST_NAME - 1).collect();
+    format!("{}…", kept.trim_end())
+}
 
 /// The Component section, when every selected layer is an instance or
 /// every selected layer is a main component.
@@ -99,11 +116,18 @@ fn instance_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspected<'_>)
     let main = main_label(&document, &mains);
     // The same rule as the Go to main component command's.
     let can_go = shown_main(&document, &ids).is_some();
-    // What the copies change in the layers of their main.
+    // What the copies change in the layers of their main, and for one copy
+    // the layers it changes: a layer the copy hides cannot be clicked on
+    // the canvas, so this is the way back to it.
     let changes = bind.editor.changes_in_selection();
+    let changed_layers = match ids.as_slice() {
+        [copy] => bind.editor.changed_layers(copy),
+        _ => Vec::new(),
+    };
     let mut open = bind.state.open.component;
     let mut changed = None;
     let (mut go, mut detach, mut reset) = (false, false, false);
+    let (mut select, mut reset_layer) = (None, None);
     section(
         ui,
         "Component",
@@ -155,10 +179,54 @@ fn instance_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspected<'_>)
                     ui,
                     &format!(
                         "{} changed from the main component. Double-click the copy \
-                         to see which.",
-                        changed_count(changes)
+                         to see which{}",
+                        changed_count(changes),
+                        if changed_layers.is_empty() {
+                            "."
+                        } else {
+                            ", or pick a layer here."
+                        }
                     ),
                 );
+                for layer in changed_layers.iter().take(MAX_LISTED) {
+                    control_row(ui, |ui| {
+                        let name = shortened(&layer.name);
+                        let what = layer
+                            .properties
+                            .iter()
+                            .map(|property| property.label())
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        let tooltip = format!("Changed here: {what}. Select it in this copy");
+                        if ui
+                            .add(
+                                TextButton::new(&name)
+                                    .kind(ButtonKind::Quiet)
+                                    .tooltip(&tooltip),
+                            )
+                            .clicked()
+                        {
+                            select = Some(layer.id.clone());
+                        }
+                        let reset_name = format!("Reset changes to {name}");
+                        if ui
+                            .add(
+                                IconButton::new(icons::ARROW_COUNTER_CLOCKWISE)
+                                    .dimmed(true)
+                                    .tooltip(&reset_name),
+                            )
+                            .clicked()
+                        {
+                            reset_layer = Some(layer.id.clone());
+                        }
+                    });
+                }
+                if changed_layers.len() > MAX_LISTED {
+                    note(
+                        ui,
+                        &format!("and {} more layers.", changed_layers.len() - MAX_LISTED),
+                    );
+                }
                 control_row(ui, |ui| {
                     reset = ui
                         .add(
@@ -175,6 +243,16 @@ fn instance_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspected<'_>)
     bind.state.open.component = open;
     if reset {
         bind.out.commands.push(CommandId::ResetChanges);
+    }
+    if let [copy] = ids.as_slice() {
+        if let Some(layer) = select {
+            bind.editor.select_in_copy(copy, &layer);
+        }
+        if let Some(layer) = reset_layer
+            && let Err(message) = bind.editor.reset_layer_of(copy, &layer)
+        {
+            bind.out.error = Some(message);
+        }
     }
     if let Some((response, value)) = changed {
         bind.field(&response, "Change time offset", || {
@@ -247,6 +325,21 @@ mod tests {
         assert_eq!(main_summary(0), "Main component · 0 instances");
         assert_eq!(main_summary(1), "Main component · 1 instance");
         assert_eq!(main_summary(3), "Main component · 3 instances");
+    }
+
+    #[test]
+    fn a_long_layer_name_is_cut_to_fit_a_button() {
+        assert_eq!(shortened("  Buy now "), "Buy now");
+        let exact = "x".repeat(LONGEST_NAME);
+        assert_eq!(shortened(&exact), exact, "just fits");
+        let cut = shortened("abcdefghijklmnopqrstuvwxyz");
+        assert_eq!(cut, "abcdefghijklmnopqrstu…");
+        assert_eq!(cut.chars().count(), LONGEST_NAME);
+        // No space is left hanging in front of the ellipsis.
+        assert_eq!(
+            shortened("A very long name for a layer"),
+            "A very long name for…"
+        );
     }
 
     #[test]

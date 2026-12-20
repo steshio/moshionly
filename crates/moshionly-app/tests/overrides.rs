@@ -306,6 +306,83 @@ fn a_whole_layer_and_a_whole_copy_are_reset_with_their_buttons() {
 }
 
 #[test]
+fn a_layer_the_copy_hides_is_reached_again_from_the_list_under_the_copy() {
+    let mut harness = harness();
+    let copy = card_and_a_copy(&mut harness);
+    // The copy says new words, and hides the accent bar, which the canvas
+    // cannot pick any more.
+    go_into(&mut harness, &copy, TITLE);
+    type_words(&mut harness, " sold out");
+    let bar = screen(&harness, BAR);
+    click(&mut harness, bar);
+    harness.get_by_label("Visible").click();
+    harness.run();
+    assert_eq!(
+        overrides_of(&harness, &copy),
+        json!({ "title": { "content": "Launch day sold out" }, "accent": { "hidden": true } })
+    );
+    // Out of the copy and away from it, then back to the copy alone.
+    harness.key_press(Key::Escape);
+    harness.run();
+    harness.key_press(Key::Escape);
+    harness.run();
+    let title = screen(&harness, TITLE);
+    click(&mut harness, title);
+    assert_eq!(selection(&harness), std::slice::from_ref(&copy));
+    assert_eq!(inside(&harness), None);
+
+    // The panel lists the layers this copy changes, by their names.
+    harness.get_by_label_contains("Reset changes to Title");
+    harness.get_by_label_contains("Reset changes to Accent");
+    // Picking the hidden bar goes into the copy with it selected, and its
+    // switch is the way back.
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, "Accent")
+        .click();
+    harness.run();
+    assert_eq!(selection(&harness), [id("accent")]);
+    assert_eq!(inside(&harness), Some(copy.clone()));
+    harness.get_by_label("Visible").click();
+    harness.run();
+    assert_eq!(
+        overrides_of(&harness, &copy),
+        json!({ "title": { "content": "Launch day sold out" } }),
+        "shown again, so the copy follows the main there"
+    );
+}
+
+#[test]
+fn a_layer_the_copy_changes_is_reset_from_the_list_without_going_into_the_copy() {
+    let mut harness = harness();
+    let copy = card_and_a_copy(&mut harness);
+    go_into(&mut harness, &copy, TITLE);
+    type_words(&mut harness, " sold out");
+    let bar = screen(&harness, BAR);
+    click(&mut harness, bar);
+    harness.get_by_label("Visible").click();
+    harness.run();
+    harness.key_press(Key::Escape);
+    harness.run();
+    assert_eq!(selection(&harness), std::slice::from_ref(&copy));
+
+    press_button(&mut harness, "Reset changes to Accent");
+    assert_eq!(
+        overrides_of(&harness, &copy),
+        json!({ "title": { "content": "Launch day sold out" } })
+    );
+    // Still at the copy, not inside it, and one undo step brings it back.
+    assert_eq!(selection(&harness), std::slice::from_ref(&copy));
+    assert_eq!(inside(&harness), None);
+    assert!(harness.query_by_label("Reset changes to Accent").is_none());
+    harness.state_mut().editor_mut().undo().unwrap();
+    harness.run();
+    assert_eq!(
+        overrides_of(&harness, &copy),
+        json!({ "title": { "content": "Launch day sold out" }, "accent": { "hidden": true } })
+    );
+}
+
+#[test]
 fn the_main_updates_every_copy_except_what_a_copy_changed() {
     let mut harness = harness();
     let copy = card_and_a_copy(&mut harness);
