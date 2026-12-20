@@ -89,6 +89,8 @@ impl Shell {
             CommandId::Duplicate => self.duplicate(),
             CommandId::Group => self.group(),
             CommandId::Ungroup => self.ungroup(),
+            CommandId::FrameSelection => self.frame_selection(),
+            CommandId::FrameToGroup => self.frame_to_group(),
             CommandId::UseAsMask => self.use_as_mask(),
             CommandId::RemoveMask => self.remove_mask(),
             CommandId::EditPoints => self.toggle_point_edit(),
@@ -310,6 +312,21 @@ impl Shell {
         for problem in assets::adopt_files(&mut nodes, self.editor.project_file()) {
             self.toasts.push(Toast::warning(problem));
         }
+        // A scene that is pasted onto a scene, with a layer of it selected
+        // or the pointer over it, goes in as a frame; otherwise it is a new
+        // scene beside the others, so that copying a scene and pasting
+        // makes a copy of it.
+        let into_a_scene = match at {
+            Some(world) => self.editor.artboard_at(world).is_some(),
+            None => a_layer_is_selected(&document, &self.editor),
+        };
+        let pasted_scenes = nodes
+            .iter()
+            .any(|node| node.node_type() == NodeType::Artboard);
+        if into_a_scene && pasted_scenes {
+            nodes = clipboard::scenes_as_frames(&nodes);
+            self.toasts.push(Toast::info(SCENE_PASTED_AS_FRAME));
+        }
         let (parent, place, beside_own_main) = match at {
             Some(world) => {
                 let scene = self.editor.artboard_near(world);
@@ -430,6 +447,44 @@ impl Shell {
     fn group(&mut self) {
         let ids = self.editor.selection.ids().to_vec();
         self.make_group(&ids, GroupKind::Group, "Group");
+    }
+
+    /// Puts the selected layers in a new frame and selects it. The frame has
+    /// no fill and clips what it holds, so what is drawn looks as it did,
+    /// except where a layer reached outside the box that now holds it.
+    fn frame_selection(&mut self) {
+        let ids = self.editor.selection.ids().to_vec();
+        self.make_group(&ids, GroupKind::Frame, "Frame selection");
+    }
+
+    /// Turns the selected frames into plain groups, in place and keeping
+    /// what is in them: the frame's fill, outline, rounded corners and
+    /// clipping are given up, as a group has none. Selects them again.
+    fn frame_to_group(&mut self) {
+        let document = std::sync::Arc::clone(self.editor.document());
+        let frames: Vec<NodeId> = self
+            .editor
+            .selection
+            .ids()
+            .iter()
+            .filter(|id| is_frame(&document, id))
+            .cloned()
+            .collect();
+        let mut working = (*document).clone();
+        let mut edits = Vec::new();
+        for frame in &frames {
+            if let Ok(more) = build::frame_to_group(&working, frame)
+                && working.apply(&more).is_ok()
+            {
+                edits.extend(more);
+            }
+        }
+        if edits.is_empty() {
+            return;
+        }
+        // The same layers stay selected: a frame turned into a group keeps
+        // its id.
+        self.apply_or_toast("Frame to group", &edits);
     }
 
     /// Makes the selection a mask group and selects it: the backmost layer
@@ -592,6 +647,13 @@ fn is_group(document: &Document, id: &NodeId) -> bool {
     })
 }
 
+/// Whether `id` is a frame.
+fn is_frame(document: &Document, id: &NodeId) -> bool {
+    document
+        .get(id)
+        .is_some_and(|node| node.node_type() == NodeType::Frame)
+}
+
 /// The layers a mask group is made of for the selection: the selected
 /// layers that are not inside another selected one, or, when just one layer
 /// is selected, that layer and the layers in front of it in its parent,
@@ -673,6 +735,10 @@ fn mask_groups(document: &Document, selected: &[NodeId]) -> Vec<NodeId> {
 
 /// What is said when Paste or Paste here finds nothing to paste.
 const NOTHING_COPIED: &str = "Copy something first.";
+
+/// What is said when a copied scene was pasted into a scene: it comes in as
+/// a frame there. A scene is only a scene on its own.
+const SCENE_PASTED_AS_FRAME: &str = "The scene went into this scene as a frame.";
 
 /// What is said when a pasted instance of a main component, which cannot
 /// show inside that main, is put next to it instead.
@@ -777,6 +843,17 @@ fn selected_paste_target(document: &Document, editor: &Editor) -> (Option<NodeId
         }
     }
     (editor.artboard().cloned(), Place::Last)
+}
+
+/// Whether the selection ends in a layer inside a scene rather than a scene
+/// or nothing: what a paste goes into, as a frame when it brings a scene.
+fn a_layer_is_selected(document: &Document, editor: &Editor) -> bool {
+    editor
+        .selection
+        .ids()
+        .last()
+        .and_then(|id| document.get(id))
+        .is_some_and(|node| node.is_layer() && node.node_type() != NodeType::Artboard)
 }
 
 /// Says that what was copied is not what the command pastes.
@@ -1000,6 +1077,7 @@ pub(super) fn enable_edit_commands(registry: &mut CommandRegistry, editor: &Edit
     name_edit_commands(registry, editor);
     for id in [
         CommandId::Group,
+        CommandId::FrameSelection,
         CommandId::BringToFront,
         CommandId::BringForward,
         CommandId::SendBackward,
@@ -1010,6 +1088,10 @@ pub(super) fn enable_edit_commands(registry: &mut CommandRegistry, editor: &Edit
     registry.set_enabled(
         CommandId::Ungroup,
         ids.iter().any(|id| is_group(document, id)),
+    );
+    registry.set_enabled(
+        CommandId::FrameToGroup,
+        ids.iter().any(|id| is_frame(document, id)),
     );
     let mask = mask_plan(document, ids);
     registry.set_enabled(CommandId::UseAsMask, mask.is_ok());
@@ -1134,7 +1216,18 @@ pub(super) fn explain_edit_commands(registry: &mut CommandRegistry) {
         (CommandId::Duplicate, "Select something to duplicate."),
         (CommandId::Delete, "Select something to delete."),
         (CommandId::Group, "Select layers to put in a group."),
-        (CommandId::Ungroup, "Select a group to take apart."),
+        (
+            CommandId::Ungroup,
+            "Select a group or a frame to take apart.",
+        ),
+        (
+            CommandId::FrameSelection,
+            "Select layers to put in a frame.",
+        ),
+        (
+            CommandId::FrameToGroup,
+            "Select a frame to turn into a group.",
+        ),
         (CommandId::UseAsMask, SELECT_A_MASK),
         (
             CommandId::RemoveMask,

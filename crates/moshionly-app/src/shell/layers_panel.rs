@@ -234,7 +234,9 @@ pub(super) fn layers_panel(ui: &mut Ui, panel: &mut LayersPanel<'_>) -> LayersOu
                     for id in [
                         CommandId::Duplicate,
                         CommandId::Group,
+                        CommandId::FrameSelection,
                         CommandId::Ungroup,
+                        CommandId::FrameToGroup,
                         CommandId::UseAsMask,
                         CommandId::RemoveMask,
                     ] {
@@ -651,6 +653,35 @@ mod tests {
     use moshionly_core::io;
 
     use super::*;
+
+    #[test]
+    fn a_frame_row_has_the_frame_icon_that_no_group_or_scene_row_has() {
+        let document = io::parse(
+            r##"{"format":"moshionly","version":6,"name":"Test","nodes":[
+            {"id":"ab","parent":null,"index":"a0","type":"artboard","name":"Scene"},
+            {"id":"outer","parent":"ab","index":"a0","type":"frame","name":"Outer"},
+            {"id":"inner","parent":"outer","index":"a0","type":"frame","name":"Inner"},
+            {"id":"dot","parent":"inner","index":"a0","type":"ellipse","name":"Dot"},
+            {"id":"plain","parent":"ab","index":"a1","type":"group","name":"Plain"}
+            ]}"##,
+        )
+        .unwrap();
+        let mut state = TreeState::default();
+        state.set_expanded(&document, &NodeId::from("outer"), true);
+        state.set_expanded(&document, &NodeId::from("inner"), true);
+        let rows = layer_rows(&document, &state, "");
+        let icon_of = |id: &str| {
+            let row = rows.iter().find(|row| row.id.as_str() == id).unwrap();
+            row_icon(row)
+        };
+        // Frames at any depth have the frame icon.
+        assert_eq!(icon_of("outer"), layer_icon(NodeType::Frame));
+        assert_eq!(icon_of("inner"), layer_icon(NodeType::Frame));
+        assert_ne!(icon_of("outer"), layer_icon(NodeType::Group));
+        assert_ne!(icon_of("outer"), layer_icon(NodeType::Artboard));
+        assert_eq!(icon_of("plain"), layer_icon(NodeType::Group));
+        assert_eq!(icon_of("dot"), layer_icon(NodeType::Ellipse));
+    }
 
     #[test]
     fn the_mask_of_a_mask_group_has_the_mask_icon_and_no_other_row_does() {

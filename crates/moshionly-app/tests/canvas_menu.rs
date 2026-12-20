@@ -119,7 +119,7 @@ fn scene_name(harness: &Harness<'_, Shell>) -> Pos2 {
 }
 
 /// The lines the ticket asks of the menu of a layer.
-const LAYER_LINES: [&str; 18] = [
+const LAYER_LINES: [&str; 20] = [
     "Cut",
     "Copy",
     "Paste",
@@ -127,7 +127,9 @@ const LAYER_LINES: [&str; 18] = [
     "Duplicate",
     "Delete",
     "Group selection",
+    "Frame selection",
     "Ungroup",
+    "Frame to group",
     "Bring to front",
     "Bring forward",
     "Send backward",
@@ -142,7 +144,8 @@ const LAYER_LINES: [&str; 18] = [
 
 #[test]
 fn a_right_click_on_a_layer_opens_a_menu_at_the_pointer_and_group_groups_it() {
-    let mut harness = harness();
+    // A window tall enough for the whole menu to open below the pointer.
+    let mut harness = harness_in(Settings::default(), vec2(1440.0, 1800.0));
     let at = on_card(&harness);
     right_click(&mut harness, at);
 
@@ -195,12 +198,15 @@ fn lines_that_cannot_run_are_greyed_out_and_say_why() {
     let mut harness = harness();
     let at = on_card(&harness);
     right_click(&mut harness, at);
-    // A group can be taken apart, and is not a component or an instance.
+    // The card is a frame: a frame can be taken apart like a group, and
+    // turned into a group, and is not a component or an instance.
     let enabled = |harness: &Harness<'_, Shell>, label: &str| {
         !harness.get_by_label(label).accesskit_node().is_disabled()
     };
     assert!(enabled(&harness, "Ungroup"));
+    assert!(enabled(&harness, "Frame to group"));
     assert!(enabled(&harness, "Group selection"));
+    assert!(enabled(&harness, "Frame selection"));
     assert!(!enabled(&harness, "Go to main component"));
     assert!(!enabled(&harness, "Detach instance"));
 
@@ -228,12 +234,13 @@ fn lines_that_cannot_run_are_greyed_out_and_say_why() {
     right_click(&mut harness, dot);
     assert_eq!(selection(&harness), [NodeId::from("dot")]);
     assert!(!enabled(&harness, "Ungroup"));
+    assert!(!enabled(&harness, "Frame to group"));
     let line = harness.get_by_label("Ungroup").rect().center();
     harness.hover_at(line);
     harness.run_steps(40);
     assert!(
         harness
-            .query_by_label("Select a group to take apart.")
+            .query_by_label("Select a group or a frame to take apart.")
             .is_some(),
         "the reason shows"
     );

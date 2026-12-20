@@ -177,7 +177,7 @@ impl FrameSource for RendererFrames {
         let mut region = request.crop.unwrap_or(artboard);
         if let Some(drawn) = drawn {
             let around = intersection(&padded(&drawn, LAYER_MARGIN), &artboard)
-                .ok_or_else(|| HostError::Failed("the layer is outside its artboard".into()))?;
+                .ok_or_else(|| HostError::Failed("the layer is outside its scene".into()))?;
             region = intersection(&region, &around).ok_or_else(|| {
                 HostError::Failed("the crop does not overlap the layer; crop elsewhere".into())
             })?;

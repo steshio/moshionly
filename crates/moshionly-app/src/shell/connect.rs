@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use egui::{Context, Frame, Margin, RichText, ScrollArea, Ui, UserAttentionType, ViewportCommand};
 use moshionly_agent::Tools;
 use moshionly_agent::import::{EnvelopeError, FORMAT, ImportTarget, PendingImport, read_envelope};
+use moshionly_core::NodeType;
 use moshionly_export::CancelToken;
 
 use super::{QUIT_PATIENCE, Shell};
@@ -185,8 +186,15 @@ impl Shell {
     /// of their earlier versions and keep their animations; the rest become
     /// new artboards. Returns whether it was added.
     pub fn import_design(&mut self, pending: &PendingImport) -> bool {
+        self.import_design_to(pending, &ImportTarget::ReplaceMatching)
+    }
+
+    /// Adds a design as [`import_design`](Self::import_design) does, to
+    /// `target`: a design sent from the plugin goes where it came from or
+    /// becomes new scenes, and one pasted into a scene goes in that scene.
+    fn import_design_to(&mut self, pending: &PendingImport, target: &ImportTarget) -> bool {
         self.finish_work_in_progress();
-        match pending.apply(self.editor.session(), &ImportTarget::ReplaceMatching) {
+        match pending.apply(self.editor.session(), target) {
             Ok(outcome) => {
                 if self.editor.sync() {
                     self.after_document_change();
@@ -226,6 +234,30 @@ impl Shell {
         }
     }
 
+    /// Where a design pasted from the plugin goes: into the scene or frame
+    /// of a selected layer, as a frame there (a Figma frame is a frame
+    /// inside a scene), unless it came over before, which updates that copy
+    /// as a sent design does. With no layer selected it is added as a sent
+    /// design is: updating what came over before, or as new scenes.
+    fn pasted_design_target(&self, pending: &PendingImport) -> ImportTarget {
+        let document = self.editor.document();
+        let holder = self
+            .editor
+            .selection
+            .ids()
+            .last()
+            .and_then(|id| document.get(id))
+            .filter(|node| node.is_layer() && node.node_type() != NodeType::Artboard)
+            .and_then(|node| match node.node_type().holds_layers() {
+                true => Some(node.id.clone()),
+                false => node.parent.clone(),
+            });
+        match holder {
+            Some(holder) if !pending.came_over_before(document) => ImportTarget::Into(holder),
+            _ => ImportTarget::ReplaceMatching,
+        }
+    }
+
     /// Adds a design pasted from the plugin's Copy button, as a sent one is.
     /// Returns false when `text` is not an import envelope at all.
     pub(super) fn paste_envelope(&mut self, text: &str) -> bool {
@@ -234,7 +266,8 @@ impl Shell {
         }
         match read_envelope(text.as_bytes()) {
             Ok(pending) => {
-                self.import_design(&pending);
+                let target = self.pasted_design_target(&pending);
+                self.import_design_to(&pending, &target);
                 true
             }
             // Layers that merely mention the word are pasted as layers.

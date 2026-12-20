@@ -31,7 +31,7 @@ use crate::{
     widgets::{
         ColorField, ColorResponse, Dropdown, IconButton, LABEL_WIDTH, MenuItem, NumericResponse,
         Rgba, control_row, pair, popup_frame, property_row, section, segmented_mixed,
-        slider_with_value_mixed,
+        slider_with_value_mixed, switch,
     },
 };
 
@@ -93,8 +93,25 @@ fn is_open_path(node: &Node) -> bool {
 /// The grey a new fill starts with.
 const NEW_FILL: Color = Color::rgb(0xD9, 0xD9, 0xD9);
 
-/// Whether a node's type has the property `field`.
+/// Whether the inspector offers the property `field` of the node: its type
+/// has it. A plain group is the exception for its fill, outline and rounded
+/// corners: files can still give one, and a frame is the box that has them
+/// (see [`Group`](moshionly_core::model::Group)), so a group shows them only
+/// when it already has one, to change or take away.
 pub(super) fn has_field(node: &Node, field: &str) -> bool {
+    if node.node_type() == NodeType::Group {
+        match field {
+            "fill" => return node.data.fill().is_some(),
+            "stroke" => return node.data.stroke().is_some(),
+            "corner_radius" => {
+                return node
+                    .data
+                    .corner_radius()
+                    .is_some_and(|radius| !radius.is_zero());
+            }
+            _ => {}
+        }
+    }
     schema::field_names(node.node_type())
         .iter()
         .any(|name| name == field)
@@ -122,6 +139,9 @@ pub(super) fn design_tab(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspected
         artboard_section(ui, bind, inspected);
     }
     layout_section(ui, bind, inspected);
+    if inspected.any_of(NodeType::Frame) {
+        frame_section(ui, bind, inspected);
+    }
     if !inspected.all_of(NodeType::Artboard) {
         appearance_section(ui, bind, inspected);
     }
@@ -317,6 +337,7 @@ fn layout_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspected<'_>) {
         inspected
             .nodes()
             .iter()
+            .filter(|node| has_field(node, "corner_radius"))
             .filter_map(|node| node.data.corner_radius())
             .map(|r| r.radii()),
     )
@@ -634,13 +655,53 @@ fn star_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspected<'_>) {
     }
 }
 
+/// Whether a frame clips what is inside it, and the switch that changes it.
+///
+/// A frame clips what is inside it by default, as a frame in Figma does;
+/// switched off, layers show where they stick out of it. The fill, outline
+/// and corner radius of a frame are the same sections every box has. With
+/// several frames selected that disagree, the switch shows off and turns
+/// them all on.
+fn frame_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspected<'_>) {
+    let ids = inspected.ids_where(|node| node.node_type() == NodeType::Frame);
+    let Some(clips) = inspected.read(|node| match &node.data {
+        NodeData::Frame(frame) => Some(frame.clip),
+        _ => None,
+    }) else {
+        return;
+    };
+    let mut on = *clips.value() && !clips.is_mixed();
+    let mut flipped = false;
+    let mut open = bind.state.open.frame;
+    section(
+        ui,
+        "Frame",
+        &mut open,
+        |_| {},
+        |ui| {
+            property_row(ui, "Clip content", |ui| {
+                let at = ui.available_rect_before_wrap();
+                let rect = Rect::from_center_size(
+                    pos2(at.left() + 14.0, at.center().y),
+                    Vec2::new(28.0, 16.0),
+                );
+                flipped = switch(ui, rect, &mut on, "Clip content");
+            });
+        },
+    );
+    bind.state.open.frame = open;
+    if flipped {
+        bind.apply("Clip content", &set_all(&ids, "clip", on));
+    }
+}
+
 /// Adding a fill to the layers that have none, or taking it from all.
 enum FillToggle {
     Add,
     Remove,
 }
 
-/// The paint inside shapes, text and groups.
+/// The paint inside shapes, text and frames.
 fn fill_section(ui: &mut Ui, bind: &mut Bind<'_>, inspected: &Inspected<'_>) {
     let ids = inspected
         .ids_where(|node| has_field(node, "fill") && node.node_type() != NodeType::Artboard);

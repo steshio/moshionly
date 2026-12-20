@@ -155,6 +155,10 @@ pub struct Shell {
     /// The primitive shape last chosen, shown on the shape button while
     /// some other tool is active. Rectangle until one is chosen.
     shape: Tool,
+    /// The scene tool or the frame tool, whichever was chosen last, shown on
+    /// the scene button while some other tool is active. The scene until
+    /// the frame is chosen.
+    scene_tool: Tool,
     /// The pictures of the artboards.
     pictures: CanvasRenderer,
     /// Which rows of the layer list are open.
@@ -401,6 +405,7 @@ impl Shell {
             overlay_at_frame_start: false,
             editor: Editor::new(session, renderer),
             shape: Tool::Rectangle,
+            scene_tool: Tool::Artboard,
             pictures,
             tree: TreeState::default(),
             layer_query: String::new(),
@@ -557,6 +562,12 @@ impl Shell {
     /// one of the shapes, otherwise the shape chosen last.
     pub fn shape_tool(&self) -> Tool {
         ToolGroup::SHAPES.shown(self.editor.tool, self.shape)
+    }
+
+    /// What the tool bar's scene tile shows: the active tool when it is the
+    /// scene or the frame tool, otherwise the one chosen last.
+    pub fn scene_tile_tool(&self) -> Tool {
+        ToolGroup::SCENES.shown(self.editor.tool, self.scene_tool)
     }
 
     /// The canvas camera.
@@ -2045,6 +2056,9 @@ impl Shell {
         if tool.is_shape() {
             self.shape = tool;
         }
+        if tool.is_scene_or_frame() {
+            self.scene_tool = tool;
+        }
         if tool == Tool::Image {
             self.import_image_dialog(ctx);
         } else {
@@ -2310,6 +2324,8 @@ fn ends_a_canvas_drag(id: CommandId) -> bool {
             | CommandId::ClearGuides
             | CommandId::Group
             | CommandId::Ungroup
+            | CommandId::FrameSelection
+            | CommandId::FrameToGroup
             | CommandId::UseAsMask
             | CommandId::RemoveMask
             | CommandId::BringToFront
@@ -2350,6 +2366,7 @@ fn tool_cursor(tool: Tool) -> CursorIcon {
         Tool::Select => CursorIcon::Default,
         Tool::Text => CursorIcon::Text,
         Tool::Artboard
+        | Tool::Frame
         | Tool::Rectangle
         | Tool::Ellipse
         | Tool::Line

@@ -347,6 +347,17 @@ fn the_edit_menu_lists_both_commands_with_the_shortcut() {
     harness.run_steps(6);
     assert!(!greyed(&harness, "Use as mask"));
     assert!(greyed(&harness, "Remove mask"), "no mask is selected");
+    // The page is long: scroll it until the line is inside the panel.
+    let over = harness.get_by_label("Cut").rect().center();
+    harness.hover_at(over);
+    harness.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, -200.0),
+        phase: egui::TouchPhase::Move,
+        modifiers: Modifiers::NONE,
+        source: egui::MouseWheelSource::Wheel,
+    });
+    harness.run_steps(10);
     let line = harness.get_by_label("Use as mask").rect().center();
     click(&mut harness, line);
     assert_eq!(undo_label(&harness).as_deref(), Some("Undo Use as mask"));

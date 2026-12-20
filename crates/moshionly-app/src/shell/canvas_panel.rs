@@ -203,7 +203,7 @@ impl Shell {
                     canvas,
                     clear,
                     tool,
-                    self.shape,
+                    &[self.shape, self.scene_tool],
                     self.actions.is_open(),
                     &self.commands,
                 ),

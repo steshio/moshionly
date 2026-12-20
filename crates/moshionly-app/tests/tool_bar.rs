@@ -115,11 +115,12 @@ impl Dialogs for CancelsImages {
     }
 }
 
-/// The labels of the bar's tiles and the shapes caret, left to right, and
-/// last the Actions tile.
-const TILES: [&str; 7] = [
+/// The labels of the bar's tiles and the carets of the scene and shapes
+/// tiles, left to right, and last the Actions tile.
+const TILES: [&str; 8] = [
     "Select",
     "Scene",
+    "Scene and frame",
     "Rectangle",
     "Shapes",
     "Pen",
@@ -169,7 +170,8 @@ fn the_tiles_are_the_tools_in_order_with_no_ask_ai_or_image_button() {
         for gone in ["Ask AI", "Image", "Ellipse", "Star"] {
             assert!(harness.query_by_label(gone).is_none(), "{layout:?}: {gone}");
         }
-        // Only the shapes have a caret.
+        // Only the scene tile and the shapes tile have a caret.
+        assert_eq!(harness.get_all_by_label("Scene and frame").count(), 1);
         assert_eq!(harness.get_all_by_label("Shapes").count(), 1);
         // The bar sits at the bottom of the canvas the panels leave clear.
         let clear = layout_of(&harness).clear;
